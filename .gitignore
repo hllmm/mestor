@@ -1,0 +1,10 @@
+/.superpowers/
+/.validation/
+/target/
+/apps/android/android/.gradle/
+/apps/android/android/build/
+/apps/android/android/src/main/jniLibs/
+**/local.properties
+**/.cxx/
+*.keystore
+*.jks
