@@ -14,7 +14,7 @@
 
 Repository root: `C:\Users\pc\Desktop\cet`. No Cargo workspace exists at planning time. The [product roadmap](2026-11-06-mestor-implementation-roadmap.md) supplies the later account, messaging, release, provider, and attachment tasks. The [design baseline](../specs/2026-11-06-mestor-design.md) distinguishes confirmed scope from proposed engineering defaults.
 
-Only planning documents, ignore rules, and the brainstorming preview exist now. All code blocks below are instructions for future execution; none of these build/test results are claimed. Treat native-library compile success, native-screen launch, upstream crypto tests, live onion connectivity, and real account interoperability as different evidence categories.
+At planning time, only documents, ignore rules, and the brainstorming preview existed. Code blocks below describe the planned commands; actual execution evidence is recorded in [platform-probe.md](../../build/platform-probe.md), [environment.md](../../build/environment.md), and the [dependency ledger](../../architecture/dependencies.md). Windows and both Android native builds now pass; the Android x64 emulator runs the probe. The dependency adoption gate remains open because the audit found unresolved advisories and maintenance findings. Physical arm64 runtime and production account/network integration remain unverified. Treat these evidence categories separately.
 
 Execute the numbered tasks in order using PowerShell 7. Each checkbox is one action; compilation/download/test commands can take longer than the normal two-to-five-minute editing action. Commit only listed files. Never stage `.validation`, local SDK paths, real device identifiers, private keys, or credentials. Root ignore rules already exclude validation/build/native-library outputs and local Android signing files.
 
@@ -405,6 +405,10 @@ $sdkManager = $managers[0].FullName
 if ($LASTEXITCODE -ne 0) { throw 'Android SDK/NDK installation failed' }
 $env:ANDROID_HOME = $sdkRoot
 $env:ANDROID_NDK_HOME = Join-Path $sdkRoot 'ndk/27.0.12077973'
+$env:NDK_HOME = $env:ANDROID_NDK_HOME
+$env:ANDROID_JAR = Join-Path $sdkRoot 'platforms/android-35/android.jar'
+$env:JAVA_HOME = Join-Path $env:ProgramFiles 'Java/jdk-17'
+if (-not (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin/javac.exe'))) { throw 'Install/select JDK 17 first' }
 if (-not (Test-Path -LiteralPath $env:ANDROID_NDK_HOME)) { throw 'Pinned NDK missing' }
 cargo install cargo-ndk --version 4.1.2 --locked
 if ($LASTEXITCODE -ne 0) { throw 'cargo-ndk installation failed' }
@@ -506,7 +510,7 @@ Expected: official wrapper files and `distributionSha256Sum` in wrapper properti
 $previousRustFlags = $env:RUSTFLAGS
 try {
     $env:RUSTFLAGS = (@($previousRustFlags, '-C link-arg=-Wl,-z,max-page-size=16384') -join ' ').Trim()
-    cargo ndk -t arm64-v8a -t x86_64 -p 26 -o apps/android/android/src/main/jniLibs build -p mestor-platform-probe --lib --locked
+    cargo ndk -t arm64-v8a -t x86_64 --platform 26 -o apps/android/android/src/main/jniLibs build -p mestor-platform-probe --lib --locked
     if ($LASTEXITCODE -ne 0) { throw 'Android native-library build failed' }
 } finally {
     $env:RUSTFLAGS = $previousRustFlags

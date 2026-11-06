@@ -2,7 +2,7 @@
 
 Validation date: 2026-11-06
 
-This records Task 2 source acquisition/adoption risks and Task 3 Windows upstream cryptographic validation for the private Mestor platform-validation probe. It is not release authorization, legal advice, an upstream support agreement, a completed Mestor authentication/messenger implementation, or the full dependency audit assigned to Task 6. Task 2 ran no upstream builds/tests; Task 3 evidence and its limits are separated below.
+This records source acquisition, upstream cryptographic tests, and the Task 6 locked-graph audit for the private Mestor platform-validation probe. Tasks are recorded separately below. The probe is not an account or messenger implementation; distribution and production adoption gates remain open.
 
 ## Adoption summary
 
@@ -243,5 +243,36 @@ All source references in this subsection are to v0.106.2 commit `850942581c06fa6
 
 - Local source and resolution evidence is under ignored `.validation/upstream/`; it is not release content and must not be committed.
 - `cargo tree` was used only to answer the two advisory-path questions above. Prior review-time lock resolutions in the ignored checkouts were reused on resumption with `cargo +1.98.1 tree --manifest-path <existing-checkout>/Cargo.toml --locked --offline --no-default-features --features ristretto255,argon2,std -e normal -i crypto-bigint`, and with `-i ctutils` for the remediation checkout. All three queries succeeded without changing the locks or downloading/installing dependencies. This was not a build, test, `cargo audit`, exhaustive feature/target matrix, native-binary inventory, or full license audit.
-- Task 3 ran only the two pinned upstream library suites recorded above. Broader upstream integration/feature coverage and all Mestor adapter acceptance remain outstanding. Task 4 and subsequent work to define/test the Mestor probe, audit exact locked dependency graphs/notices, package Android artifacts, and validate runtime behavior were not started here. No main-plan task statuses were changed.
+- At the end of Task 3, only the two pinned upstream library suites recorded above had run. Broader upstream integration/feature coverage and all Mestor adapter acceptance remain outstanding. Subsequent probe and audit work is recorded in the continuation below and in `docs/build/platform-probe.md`.
 - OPAQUE adoption stays blocked until the remediated revision is explicitly approved through those gates. libsignal/Slint adoption and all external distribution stay conditional on the same exact-graph and source-offer review.
+
+## Task 6 — Locked graph audit, 2026-11-06
+
+Reproduce with `tools/validation/audit-dependencies.ps1` from this worktree. It captures stdout, stderr, and exit codes under ignored `.validation/dependencies/`, checks the lockfile hash, and fails when advisory findings remain. `deny.toml` selects Windows x64 and Android arm64/x64, permits the recorded AGPL/GPL licensing route, restricts Git sources to the two Signal repositories, and contains no advisory ignores. These settings are for validation, not release approval.
+
+The tracked [machine-readable ledger](dependency-validation.json) records immutable Git sources, report hashes, versions, and results. Cargo 1.98.1 read the existing lockfile without changing SHA-256 `3D77257BB4BC57D5E04A561606841F39FBF7600861C99A66F18D4FFFE8E64AB4`. The full metadata inventory contains 920 packages, including optional and other-platform entries. Actual per-target `cargo tree` inventories contain 597 unique package lines on Windows, 603 on Android arm64, and 604 on Android x64, including build/dev dependencies. Cargo metadata can overapproximate activated optional features; native-path conclusions below use the target trees rather than metadata nodes alone.
+
+### Executed checks
+
+- `cargo-audit 0.22.2`, advisory DB commit `309392b18f6b17022f82c701f300433126901068`, database updated 2026-11-06 at 18:34:32 +03:00: **exit 1**, two vulnerabilities and two unmaintained-package warnings.
+- `cargo-deny 0.20.2 check advisories licenses sources`: **exit 1**. Four advisory errors remain; license checks reported zero errors across 641 checked packages and source checks reported zero errors. Package-license metadata checks do not provide native-library notices or corresponding source.
+- Target feature trees and inverse queries completed. `openssl-sys` and `native-tls` queries returned 101 because the packages are absent; their diagnostics are retained, not counted as failed builds or installed to satisfy a query.
+
+### Findings and adoption disposition
+
+| Finding | Locked path | Disposition |
+| --- | --- | --- |
+| [RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html), `crypto-bigint 0.5.5` | `opaque-ke 4.0.1` / `voprf 0.5.0` → `elliptic-curve 0.13.8` | **Production OPAQUE blocked.** The patched line is >=0.7.6; changing the transitive pin cannot satisfy the old API. Retain the separate remediated-source review; no local crypto patch or ignore. |
+| [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html), `rsa 0.9.10` | Arti via `tor-llcrypto` and `ssh-key-fork-arti` | **Open production transport gate.** No patched version is listed. The inspected Tor wrapper documents public-key verification for clients but also exposes private-key/signing methods. A complete selected-feature call-path review is still required; package presence alone neither proves exploitability nor justifies suppression. |
+| [RUSTSEC-2024-0436](https://rustsec.org/advisories/RUSTSEC-2024-0436.html), `paste 1.0.15` | Arti paths including `slotmap-careful` and Unix `pwd-grp` | **Open maintenance finding.** Upgrade upstream dependency paths or record a narrowly scoped adoption decision before production. This is an unmaintained notice, not a reported cryptographic vulnerability. |
+| [RUSTSEC-2026-0441](https://rustsec.org/advisories/RUSTSEC-2026-0441.html), `pin-utils 0.1.1` | `spin_on` via Slint macros and Android Skia | **Open maintenance finding.** Track upstream replacement; do not silently fork or blanket-ignore. |
+
+### Native graph and licensing route
+
+- One SQLite FFI package resolves: `libsqlite3-sys 0.38.2`, through the shared `rusqlite 0.40.2` used by both the probe and `tor-dirmgr`. The bundled SQLite feature is active. No duplicate SQLite native package was found.
+- One Rustls version resolves: `0.23.46`, with `ring`, `std`, `tls12`, and logging. `tor-rtcompat 0.48.0` uses Tokio/Rustls. Neither OpenSSL/native-TLS packages nor the AWS-LC provider occur in the selected target package inventories. `run_probe` explicitly installs the Ring provider; this is not evidence of an established live Tor connection.
+- Windows uses Slint's software renderer and has no selected Skia path. Android selects `i-slint-renderer-skia 1.18.1` → `skia-safe` / `skia-bindings 0.153.3`. Its prebuilt/native artifacts need their own notices and source inventory; their MIT Rust wrapper metadata is insufficient.
+- `libsignal-protocol`, `libsignal-core`, `libsignal-debug`, and `signal-crypto` retain commit `850942581c06fa65c0323fd52029afa02fa1a1ba`. Their `spqr 1.6.0` dependency is pinned in the lockfile to `06959b4708f9b7b1e94d0f8cc835f3958c077e94`. Both Git repositories are explicitly allowed; unexpected Git/registry sources fail the source check.
+- Select AGPL-3.0-only for Mestor/Signal packages, GPL-3.0-only for Slint, and a permitted SPDX branch for other packages as checked by `deny.toml`. Preserve MPL file notices/source where applicable, Ring's ISC/Apache/BoringSSL notices, bundled SQLite provenance, and the exact Skia third-party inventory. A complete corresponding-source bundle, native notices, and license texts are still required before external distribution. No binaries are published by this task.
+
+**Task 6 result: audit executed with open findings; adoption gate remains blocked.** Windows/Android build results can advance independently as private probe evidence. Production password/backup integration and release claims must wait for the unresolved adoption and runtime gates.

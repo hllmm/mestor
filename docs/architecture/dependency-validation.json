@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "capturedUtc": "2026-11-06T16:27:19.7270544Z",
+  "toolchain": "1.98.1",
+  "lockSha256": "3D77257BB4BC57D5E04A561606841F39FBF7600861C99A66F18D4FFFE8E64AB4",
+  "lockUnchanged": true,
+  "tools": {
+    "ndk": "4.1.2",
+    "audit": "0.22.2",
+    "deny": "0.20.2"
+  },
+  "advisoryDatabase": {
+    "advisory-count": 1422,
+    "last-commit": "309392b18f6b17022f82c701f300433126901068",
+    "last-updated": "2026-11-06T18:34:32+03:00"
+  },
+  "metadataPackageCount": 920,
+  "targets": [
+    {
+      "treeSha256": "4227DE6B6BD87EDB6C52F3B2EF2F36BC3DD47C1C0151C9F3CEFDDE7CAEB529D2",
+      "treePackageCount": 597,
+      "triple": "x86_64-pc-windows-msvc"
+    },
+    {
+      "treeSha256": "8CF38D49C4CF0320B9E7CC807ABF00CC517BC13D1C7FED41CC0F94774F68F9A6",
+      "treePackageCount": 603,
+      "triple": "aarch64-linux-android"
+    },
+    {
+      "treeSha256": "2E1179AB807D103F88309A683CB843E96360058C3DD139301D6DB6EC063AD91F",
+      "treePackageCount": 604,
+      "triple": "x86_64-linux-android"
+    }
+  ],
+  "gitSources": [
+    {
+      "package": "libsignal-core",
+      "source": "git+https://github.com/signalapp/libsignal.git?tag=v0.106.2#850942581c06fa65c0323fd52029afa02fa1a1ba",
+      "version": "0.1.0"
+    },
+    {
+      "package": "libsignal-debug",
+      "source": "git+https://github.com/signalapp/libsignal.git?tag=v0.106.2#850942581c06fa65c0323fd52029afa02fa1a1ba",
+      "version": "0.1.0"
+    },
+    {
+      "package": "libsignal-protocol",
+      "source": "git+https://github.com/signalapp/libsignal.git?tag=v0.106.2#850942581c06fa65c0323fd52029afa02fa1a1ba",
+      "version": "0.1.0"
+    },
+    {
+      "package": "signal-crypto",
+      "source": "git+https://github.com/signalapp/libsignal.git?tag=v0.106.2#850942581c06fa65c0323fd52029afa02fa1a1ba",
+      "version": "0.1.0"
+    },
+    {
+      "package": "spqr",
+      "source": "git+https://github.com/signalapp/SparsePostQuantumRatchet.git?tag=v1.6.0#06959b4708f9b7b1e94d0f8cc835f3958c077e94",
+      "version": "1.6.0"
+    }
+  ],
+  "findings": [
+    {
+      "package": "crypto-bigint",
+      "disposition": "OPEN; no advisory ignore",
+      "id": "RUSTSEC-2026-0387",
+      "kind": "vulnerability",
+      "title": "Multiple timing variability issues in operations intended to be constant-time"
+    },
+    {
+      "package": "paste",
+      "disposition": "OPEN; no advisory ignore",
+      "id": "RUSTSEC-2024-0436",
+      "kind": "unmaintained",
+      "title": "paste - no longer maintained"
+    },
+    {
+      "package": "pin-utils",
+      "disposition": "OPEN; no advisory ignore",
+      "id": "RUSTSEC-2026-0441",
+      "kind": "unmaintained",
+      "title": "`pin-utils` is unmaintained"
+    },
+    {
+      "package": "rsa",
+      "disposition": "OPEN; no advisory ignore",
+      "id": "RUSTSEC-2023-0071",
+      "kind": "vulnerability",
+      "title": "Marvin Attack: potential key recovery through timing sidechannels"
+    }
+  ],
+  "checks": {
+    "advisories": {
+      "errors": 4,
+      "helps": 0,
+      "notes": 0,
+      "warnings": 0
+    },
+    "licenses": {
+      "errors": 0,
+      "helps": 641,
+      "notes": 0,
+      "warnings": 0
+    },
+    "sources": {
+      "errors": 0,
+      "helps": 0,
+      "notes": 5,
+      "warnings": 0
+    }
+  }
+}

@@ -43,7 +43,10 @@ slint::slint! {
         in property <string> status: "Checking local persistence...";
         in-out property <string> input-status: "Press the button to check native input.";
         VerticalBox {
-            padding: 24px;
+            padding-top: 24px + root.safe-area-insets.top;
+            padding-bottom: 24px + root.safe-area-insets.bottom;
+            padding-left: 24px + root.safe-area-insets.left;
+            padding-right: 24px + root.safe-area-insets.right;
             spacing: 16px;
             Text { text: "Mestor"; font-size: 28px; }
             Text { text: root.status; wrap: word-wrap; }

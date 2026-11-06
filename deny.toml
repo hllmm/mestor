@@ -1,0 +1,40 @@
+[graph]
+targets = [
+    "x86_64-pc-windows-msvc",
+    "aarch64-linux-android",
+    "x86_64-linux-android",
+]
+
+[advisories]
+ignore = []
+
+[licenses]
+# Validation follows the recorded AGPL package / GPL Slint route.
+# This checks package metadata; native notices and source offers remain a release gate.
+allow = [
+    "AGPL-3.0-only",
+    "GPL-3.0-only",
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = [
+    "https://github.com/signalapp/libsignal.git",
+    "https://github.com/signalapp/SparsePostQuantumRatchet.git",
+]
+required-git-spec = "tag"

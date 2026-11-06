@@ -2,7 +2,7 @@
 
 Validation date: 2026-11-06
 
-This records the host prerequisite evidence for platform-validation Task 1. No emulator was booted and no upstream build or test has been run yet.
+This records the host prerequisite evidence for platform-validation Task 1 and subsequent changes below. The initial inventory preceded upstream builds and emulator startup.
 
 ## PowerShell preflight
 
@@ -60,3 +60,25 @@ Visual Studio Community 2026 version `18.3.11505.172` provided the x64 MSVC deve
 The initial developer-environment probe resolved `cl.exe` and the MSVC `link.exe`, but `where.exe clang` and `where.exe protoc` reported that neither tool could be found. The official `LLVM.LLVM` 23.1.5 and `Google.Protobuf` 36.2 WinGet packages were then installed successfully. Both installer hashes were verified by WinGet.
 
 After installation, `where.exe cl`, `where.exe link`, `where.exe clang`, and `where.exe protoc` all resolved in the x64 MSVC developer environment. The MSVC linker appeared before Git's unrelated `link.exe`. Because this session inherited a pre-install PATH, the verification explicitly added `C:\Program Files\LLVM\bin` and the installed WinGet protobuf `bin` directory to PATH. The protobuf package registered its user PATH entry; LLVM's `bin` directory must also be present on PATH when invoking `clang` by name.
+
+## Platform-validation continuation, 2026-11-06
+
+The workspace now pins Rust/Cargo **1.98.1** in `rust-toolchain.toml`, matching the selected libsignal revision. The original 1.94 inventory above describes the initial environment, not the toolchain used for the probe.
+
+| Added or selected component | Version / result |
+| --- | --- |
+| `cargo-audit` | 0.22.2, installed with `--locked` |
+| `cargo-deny` | 0.20.2, installed with `--locked` |
+| `cargo-ndk` | 4.1.2, installed with `--locked` |
+| Android NDK | 27.0.12077973, installed alongside 25.0.8775105 |
+| Android SDK / build tools | Platform 35 / 35.0.0 |
+| Gradle / Android Gradle Plugin | 8.9 / 8.7.3 |
+| Gradle distribution SHA-256 | `d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab` |
+| Java compiler/runtime for Android build | JDK 17.0.12, explicitly selected through `JAVA_HOME` |
+| Emulator runtime | Existing Pixel_8 AVD; actual ABI/API and runtime results are recorded in `platform-probe.md` |
+
+The inherited `JAVA_HOME` pointed to Android Studio's JBR 25.0.3 while `java` on PATH reported 17.0.12. Gradle 8.9 failed with the former. Use a JDK 17 developer environment; `build-android.ps1` validates `JAVA_HOME` rather than relying on PATH. No global Java or Android configuration was changed.
+
+For Windows-hosted native compilation, enter the x64 Visual Studio developer environment and include LLVM's `bin` and `protoc` on PATH. `build-android.ps1` temporarily selects the pinned SDK/NDK and API-35 Java stubs, restores its environment changes, and always rebuilds both native ABIs before packaging. It uses `cargo ndk --platform 26`; lowercase `-p` means Cargo package selection in cargo-ndk 4.1.2 and is incorrect for the API level. Slint's Java helper needs `ANDROID_JAR` pointing to SDK 35 even though native code targets minimum API 26.
+
+Audit outcome: two vulnerability advisories and two maintenance findings remain open. See `../architecture/dependencies.md` and `dependency-validation.json` for the exact graph and advisory database revision.

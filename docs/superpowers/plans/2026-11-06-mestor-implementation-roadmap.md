@@ -83,6 +83,8 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 **Entry:** current empty project and design baseline. **Executable plan:** [platform validation](2026-11-06-mestor-platform-validation.md).
 
+**Execution update, 2026-11-06:** Windows and both Android native probe builds pass. The x64 Android emulator passes startup, touch input, and force-stop/relaunch checks. The locked dependency audit has two vulnerability and two maintenance findings; physical arm64 runtime, production adoption, and native distribution notices remain open. See [executed platform evidence](../../build/platform-probe.md) and the [dependency ledger](../../architecture/dependencies.md). The Subproject 0 exit gate is not yet complete.
+
 - [ ] **P0.1 — Record tools and upstream evidence.** Create `docs/build/environment.md`, `docs/architecture/dependencies.md`, and a machine-readable version/commit ledger. Inspect the exact transitive graph, licenses, target support, advisories, and library maintenance. Record rejected options and why.
 - [ ] **P0.2 — Prove native builds.** Build and launch the same small Slint screen on Windows and Android; compile/link Arti, OPAQUE, and the E2EE candidate in both target artifacts. A cross-compile alone is not a device runtime test.
 - [ ] **P0.3 — Run upstream crypto tests.** Exercise selected upstream OPAQUE/E2EE tests and vectors on the host. Demonstrate serialized-session round-trip and selected E2EE state behavior before fixing application key formats in the next subproject.
