@@ -1,4 +1,5 @@
 /.superpowers/
+/.worktrees/
 /.validation/
 /target/
 /apps/android/android/.gradle/
