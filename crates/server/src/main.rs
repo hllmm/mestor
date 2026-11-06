@@ -53,13 +53,14 @@ fn main() -> std::process::ExitCode {
     match result {
         Ok(report) => {
             eprintln!(
-                "Server stopped: completed={}, rejected={}, protocol_errors={}, timeouts={}, task_failures={}, tls_errors={}",
+                "Server stopped: completed={}, rejected={}, protocol_errors={}, timeouts={}, task_failures={}, tls_errors={}, transport_errors={}",
                 report.completed,
                 report.rejected_at_capacity,
                 report.protocol_errors,
                 report.timeouts,
                 report.task_failures,
-                report.tls_errors
+                report.tls_errors,
+                report.transport_errors
             );
             std::process::ExitCode::SUCCESS
         }

@@ -19,6 +19,7 @@ pub enum ChannelError {
     TooLarge,
     Configuration,
     Handshake,
+    CertificateRejected,
     Timeout,
     Protocol,
     Exporter,

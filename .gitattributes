@@ -1,2 +1,5 @@
 apps/android/android/gradlew text eol=lf
 apps/android/android/gradlew.bat text eol=crlf
+*.sh text eol=lf
+*.py text eol=lf
+docs/build/linux-server-validation.json text eol=lf

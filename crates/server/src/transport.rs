@@ -28,7 +28,9 @@ pub async fn read_request(
     match reader.read(&mut prefix[..1]).await {
         Ok(0) => return Ok(None),
         Ok(_) => {}
-        Err(error) => return Err(read_error(error)),
+        // No frame prefix has started. For TLS, UnexpectedEof here can mean a
+        // peer omitted close_notify; it does not prove a truncated MSTR frame.
+        Err(error) => return Err(ReadFailure::Io(error.kind())),
     }
     reader
         .read_exact(&mut prefix[1..])

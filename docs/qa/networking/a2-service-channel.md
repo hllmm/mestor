@@ -1,5 +1,9 @@
 # A2 authenticated service channel — 2026-11-06
 
+This is the earlier increment's evidence. The subsequent [native Linux run](a2-linux-server.md)
+resolves the recorded Linux build blocker and adds stricter certificate-error
+classification; its current counts are 69 Windows / 45 selected Linux tests.
+
 ## Result and scope
 
 The private-implementation construction in [ADR 0002](../../architecture/adrs/0002-authenticated-service-channel.md)

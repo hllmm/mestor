@@ -111,7 +111,7 @@
     }
   ],
   "serverLinuxGraph": {
-    "scope": "Server/protocol/service-channel normal and build graph only; Linux check blocked by missing GNU C cross compiler for Ring; no Linux runtime",
+    "scope": "Normal/build graph audit plus native Ubuntu/WSL2 release build, tests and local Linux onion runtime; no VPS qualification",
     "target": "x86_64-unknown-linux-gnu",
     "reportSha256": "543A6587699D77A8A1955BC66277289B3BBCB1906DDE3E6F6B5AAA70D7E1B650",
     "checks": {
@@ -138,7 +138,15 @@
       "mestor-platform-probe",
       "mestor-embedded-tor"
     ],
-    "excludeDev": true
+    "excludeDev": true,
+    "nativeValidation": {
+      "report": "docs/build/linux-server-validation.json",
+      "platform": "Ubuntu 26.04.1 LTS on WSL2, unprivileged user",
+      "testsPassed": 45,
+      "capturedUtc": "2026-11-06T19:36:41.983968Z",
+      "reportSha256": "5C7710A1F8981D845DB7A8593BEE1CA3AACA204F1F698B7336274721144BEA62",
+      "binarySha256": "C3B31341B1315A2E45160B21A2B3092077CAD7E5EE9D3FF81C93BADE0CA2428F"
+    }
   },
   "checks": {
     "advisories": {

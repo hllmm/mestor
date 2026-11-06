@@ -73,7 +73,7 @@ async fn wrong_ca_and_wrong_hostname_fail_before_verified_channel() {
         let server = ServerEndpoint::new(trust(), CERT, KEY).unwrap();
         let (a, b) = tokio::io::duplex(16_384);
         let (result, _) = tokio::join!(endpoint.connect(a), server.accept(b));
-        assert!(matches!(result, Err(ChannelError::Handshake)));
+        assert!(matches!(result, Err(ChannelError::CertificateRejected)));
     }
 }
 
@@ -133,5 +133,13 @@ async fn plaintext_never_becomes_a_verified_service_channel() {
     let (mut a, b) = tokio::io::duplex(16_384);
     a.write_all(b"MSTR plaintext probe").await.unwrap();
     let result = server.accept(b).await;
+    assert!(matches!(result, Err(ChannelError::Handshake)));
+}
+
+#[tokio::test]
+async fn transport_failure_is_not_reported_as_certificate_rejection() {
+    let (a, b) = tokio::io::duplex(16_384);
+    drop(b);
+    let result = ClientEndpoint::new(trust()).unwrap().connect(a).await;
     assert!(matches!(result, Err(ChannelError::Handshake)));
 }

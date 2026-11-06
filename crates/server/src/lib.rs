@@ -229,6 +229,7 @@ async fn serve_inner(
         timeouts = report.timeouts,
         task_failures = report.task_failures,
         tls_errors = report.tls_errors,
+        transport_errors = report.transport_errors,
         "server shell stopped"
     );
     match accept_error {

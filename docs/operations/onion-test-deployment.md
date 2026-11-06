@@ -1,8 +1,10 @@
 # Manual Linux onion test deployment
 
 This is an operator runbook for the A1 protocol shell and A2 transport qualification.
-It has **not been executed on a Linux host**. It does not deploy accounts, credentials,
-encrypted messaging, backups, an enrollment service, or a release-ready server.
+The functional Linux sequence has been exercised on local Ubuntu/WSL2 with private
+per-user paths and a verified expert bundle; see [Linux evidence](../qa/networking/a2-linux-server.md).
+The package/dedicated-user/systemd/VPS variants below remain manual guidance.
+Accounts, encrypted messaging and a release-ready host are not delivered.
 
 ## Host and process layout
 
@@ -14,6 +16,9 @@ the server Rust code is recorded separately in [A1 evidence](../build/a1-server.
 The TLS server now also builds Ring's native code and needs a working Linux C
 compiler/toolchain. The Windows-host Linux check of this increment failed because
 `x86_64-linux-gnu-gcc` is absent; the earlier pure-Rust A1 check is historical.
+Native Ubuntu/WSL2 validation now passes with GCC 15.2.0 and Rust 1.98.1 via
+`tools/validation/linux-server.sh`. This does not establish portability to other
+Linux distributions or replace testing on the selected VPS.
 
 Install C Tor from a maintained distribution package and run it under the package's
 dedicated unprivileged Tor user. On Debian-like systems the package/service is

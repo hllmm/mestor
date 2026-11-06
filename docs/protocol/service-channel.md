@@ -82,3 +82,7 @@ parsing is bounded. Protocol frame limits remain unchanged; response writes flus
 TLS output inside the write deadline. TLS failures produce alerts/closure, not MSTR
 errors. Wrapper errors/Debug print coarse categories, not paths, addresses, keys,
 bindings or payloads. Upstream logging still needs native integration review.
+`CertificateRejected` identifies a Rustls invalid-certificate result without exposing
+its details; generic transport/handshake failure is never treated as proof that a CA
+was rejected. EOF before any new MSTR prefix is transport failure, including an
+unclean TLS close; EOF after a prefix begins remains a framing truncation error.

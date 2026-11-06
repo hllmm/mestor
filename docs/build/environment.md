@@ -100,3 +100,16 @@ The Linux server now depends on Ring's native build, so its new `cargo check` at
 fails for missing `x86_64-linux-gnu-gcc` on this Windows host. The A1 result above
 does not establish the TLS server build. A Linux C toolchain/link/runtime and actual
 Linux onion deployment remain open. See [TLS execution evidence](../qa/networking/a2-service-channel.md).
+
+## Native Linux/WSL continuation
+
+The existing Ubuntu 26.04.1 WSL2 distribution now has Rust/Cargo 1.98.1,
+Clippy/rustfmt and GCC 15.2.0/C development tools. Native GNU/Linux tests (45),
+denied-warning Clippy and release linking pass; Windows regression checks pass 69
+tests. The Linux release server and verified Linux C Tor sidecar were exercised
+through Windows embedded Arti, including typed wrong-CA controls and restarts.
+The old Windows cross-compiler failure is historical; the Windows GNU cross compiler
+is still absent and is not used by this workflow. [Linux evidence](../qa/networking/a2-linux-server.md)
+and [artifact ledger](linux-server-validation.json) record the WSL scope, versions,
+hashes and remaining native app/physical-device/VPS qualification. Android checks
+still use NDK 27.0.12077973; no APK/NativeActivity result is added here.

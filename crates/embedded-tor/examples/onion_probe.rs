@@ -1,10 +1,10 @@
 //! Operator-only transport qualification harness. No account requests or secrets.
-use mestor_embedded_tor::{EmbeddedTor, OnionService, TorConfig};
+use mestor_embedded_tor::{EmbeddedTor, OnionService, TorConfig, TorError};
 use mestor_protocol::frame::{
     Request, RequestId, RequestMessage, ResponseMessage, decode_response, encode_request,
     validate_body_length,
 };
-use mestor_service_channel::{ClientEndpoint, ServiceTrust};
+use mestor_service_channel::{ChannelError, ClientEndpoint, ServiceTrust};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -19,24 +19,37 @@ fn main() {
 
 fn run() -> Result<(), ()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() != 2 {
-        eprintln!("usage: onion_probe <private-storage-root> <trusted-service-record.json>");
+    if args.len() != 2 && !(args.len() == 4 && args[2] == "--reject-ca") {
+        eprintln!(
+            "usage: onion_probe <private-storage-root> <trusted-service-record.json> [--reject-ca <wrong-ca-record.json>]"
+        );
         return Err(());
     }
     let trust = ServiceTrust::load(std::path::Path::new(&args[1])).map_err(|e| eprintln!("{e}"))?;
     let service =
         OnionService::new(trust.hostname(), trust.port()).map_err(|error| eprintln!("{error}"))?;
     let endpoint = ClientEndpoint::new(trust).map_err(|e| eprintln!("{e}"))?;
+    let reject_endpoint = if args.len() == 4 {
+        let trust =
+            ServiceTrust::load(std::path::Path::new(&args[3])).map_err(|e| eprintln!("{e}"))?;
+        Some(ClientEndpoint::new(trust).map_err(|e| eprintln!("{e}"))?)
+    } else {
+        None
+    };
     let config =
         TorConfig::new(service, PathBuf::from(&args[0])).map_err(|error| eprintln!("{error}"))?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| eprintln!("runtime initialization failed"))?
-        .block_on(probe(config, endpoint))
+        .block_on(probe(config, endpoint, reject_endpoint))
 }
 
-async fn probe(config: TorConfig, endpoint: ClientEndpoint) -> Result<(), ()> {
+async fn probe(
+    config: TorConfig,
+    endpoint: ClientEndpoint,
+    reject_endpoint: Option<ClientEndpoint>,
+) -> Result<(), ()> {
     let started = Instant::now();
     let client = EmbeddedTor::new(config)
         .await
@@ -98,6 +111,24 @@ async fn probe(config: TorConfig, endpoint: ClientEndpoint) -> Result<(), ()> {
             .await
             .map_err(|_| eprintln!("stream shutdown failed"))?;
         eprintln!("verified TLS onion hello/ping passed; connection {attempt}");
+    }
+    if let Some(endpoint) = reject_endpoint {
+        // Use the same Arti instance and destination after the positive controls.
+        // A transport failure is inconclusive, not a passed certificate test.
+        match client.connect_authenticated(&endpoint).await {
+            Err(TorError::ServiceChannel(ChannelError::CertificateRejected)) => {
+                eprintln!("wrong CA rejected before application traffic");
+            }
+            Err(error) => {
+                eprintln!("negative CA check inconclusive: {error}");
+                return Err(());
+            }
+            Ok(channel) => {
+                let _ = channel.close().await;
+                eprintln!("negative CA check failed: service was accepted");
+                return Err(());
+            }
+        }
     }
     eprintln!(
         "transport probe passed ({} ms)",

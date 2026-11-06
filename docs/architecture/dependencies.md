@@ -403,3 +403,19 @@ the workspace passes 67 tests. Real Windows and Android x64 shell-process TLS/on
 exchanges and wrong-CA failures pass. No real account endpoint or production OPAQUE
 adoption is enabled; [execution evidence](../qa/networking/a2-service-channel.md)
 retains the Linux-toolchain, native lifecycle, physical-device and release holds.
+
+## Native Linux server qualification — 2026-11-06
+
+The missing Windows GNU cross compiler is now avoided by building and running
+directly on the existing Ubuntu 26.04.1/WSL2 environment. Rust 1.98.1/GCC 15.2.0
+pass 45 selected-package tests, Clippy and release linking. A Linux onion sidecar
+and Linux release server pass Windows embedded-Arti/TLS controls and controlled
+restarts. The source/feature boundary and both Android checks pass. No Cargo version,
+feature or lockfile change was made; the previously recorded raw findings remain.
+
+[The artifact ledger](../build/linux-server-validation.json) and
+[Linux execution report](../qa/networking/a2-linux-server.md) extend the current
+audit ledger with native build/runtime scope. The verified Linux expert bundle is
+a QA hosting tool, not an application distribution. Local WSL qualification and an
+idle/light RSS observation do not establish external VPS capacity, native app lifecycle,
+physical ARM64 support or complete source/notice/distribution compliance.

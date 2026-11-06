@@ -130,3 +130,49 @@ async fn pending_tls_uses_the_existing_admission_budget_and_shutdown_path() {
     assert_eq!(report.peak_tasks, 1);
     assert_eq!(report.rejected_at_capacity, 1);
 }
+
+#[tokio::test]
+async fn unclean_tls_close_before_a_new_frame_is_a_transport_failure() {
+    let server = RunningTls::start(1).await;
+    let endpoint = ClientEndpoint::new(trust()).unwrap();
+    let mut client = endpoint
+        .connect(TcpStream::connect(server.address).await.unwrap())
+        .await
+        .unwrap();
+    let hello = Request::new(
+        RequestId::new(1).unwrap(),
+        RequestMessage::Hello {
+            min_minor: 0,
+            max_minor: 0,
+        },
+    );
+    client
+        .write_all(&encode_request(&hello).unwrap())
+        .await
+        .unwrap();
+    client.flush().await.unwrap();
+    assert!(matches!(
+        support::response(&mut client).await.message,
+        ResponseMessage::Hello { .. }
+    ));
+    // Deliberately omit close_notify. The prior response ensures no partial
+    // application prefix is pending before the abrupt underlying TCP EOF.
+    drop(client);
+    // With one permit, a new verified channel proves the first task completed.
+    // Capacity rejections during reaping are expected; retries are bounded.
+    let next = timeout(Duration::from_secs(2), async {
+        loop {
+            let tcp = TcpStream::connect(server.address).await.unwrap();
+            if let Ok(channel) = endpoint.connect(tcp).await {
+                break channel;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let _ = next.close().await;
+    let report = server.finish().await;
+    assert_eq!(report.protocol_errors, 0);
+    assert_eq!(report.transport_errors, 1);
+}

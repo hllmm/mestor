@@ -1,0 +1,41 @@
+{
+  "scope": "Native Linux server/protocol/channel only; not Windows/Android or VPS qualification",
+  "kernel": "6.6.87.2-microsoft-standard-WSL2",
+  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "gcc": "15.2.0",
+  "lockSha256": "46A85073B12AD18EE75CDDE1BEF5225EAFB8466A3C90FDCF08C630A41352B973",
+  "binarySha256": "C3B31341B1315A2E45160B21A2B3092077CAD7E5EE9D3FF81C93BADE0CA2428F",
+  "binaryBytes": 3077000,
+  "testsPassed": 45,
+  "clippyPassed": true,
+  "releaseBuildPassed": true,
+  "reports": {
+    "linux-tests.log": "4AF4D05909B117210B9CDE7AB8A502886E2835384B7D108500C91911E948A234",
+    "linux-clippy.log": "CC38C894638E81539044FFBE06BADC79A8CB31C7C680476DBAD5903B18AB9E68",
+    "linux-release.log": "40E230947E75DF97B94C092C3645D3BA8B8ED3EF4E417DE8340B0ACDC89D352E",
+    "linux-elf.txt": "FA00128171DAF9D560D32E7C54BF38E587E5DC3D04DCF1281A835265C15348F3",
+    "linux-linkage.txt": "020EE10A77C3775144AD180A2B84C4BB6AB82FC6E1EB1D033D6406A5CCA62576"
+  },
+  "capturedUtc": "2026-11-06T19:36:41.9839680Z",
+  "environment": "Ubuntu 26.04.1 LTS on WSL2, unprivileged user",
+  "windowsWorkspaceTestsPassed": 69,
+  "runtime": {
+    "linuxOnionHosted": true,
+    "windowsEmbeddedArtiTlsControl": "two Hello/Ping streams and CertificateRejected negative control on one Arti instance",
+    "windowsProbeTotalMs": 15130,
+    "bootstrapMs": 4031,
+    "controlledServerShutdown": "completed=3, rejected=0, protocol_errors=0, timeouts=0, task_failures=0, tls_errors=1, transport_errors=0",
+    "listener": "127.0.0.1:9847 only; no 9050 listener observed",
+    "hostRestartTrustAndOnionHashesUnchanged": true,
+    "processesStopped": true,
+    "observedRssKiB": 4096,
+    "observedThreads": 1,
+    "resourceScope": "Idle/light functional run only; not a load or VPS capacity result"
+  },
+  "limitations": [
+    "WSL2 host, not an external VPS or portability baseline",
+    "Native Windows/Android app lifecycle and physical ARM64 remain unqualified",
+    "Earlier standalone negative probes timed out/failed before TLS and are inconclusive",
+    "Three raw dependency findings and distribution/source-notice holds remain"
+  ]
+}

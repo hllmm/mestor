@@ -68,7 +68,15 @@ impl ClientEndpoint {
         )
         .await
         .map_err(|_| ChannelError::Timeout)?
-        .map_err(|_| ChannelError::Handshake)?;
+        .map_err(|error| {
+            match error
+                .get_ref()
+                .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+            {
+                Some(rustls::Error::InvalidCertificate(_)) => ChannelError::CertificateRejected,
+                _ => ChannelError::Handshake,
+            }
+        })?;
         VerifiedChannel::new(stream.into(), self.trust.clone())
     }
 }
