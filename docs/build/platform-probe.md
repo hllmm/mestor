@@ -2,7 +2,7 @@
 
 Validation date: 2026-11-06. Worktree: `.worktrees/mestor-platform-validation`, branch `mestor-platform-validation`.
 
-The shared Rust/Slint probe builds for Windows x64, Android arm64, and Android x64, including the remediated OPAQUE source pinned to `027abbc91115baa38b70ad3af7f5a22f072f978b`. The debug APK runs on the existing Pixel_8 x64 emulator. It displays a SQLite/Postcard write-close-reopen result and accepts native touch input. Synthetic host-only OPAQUE tests are separate from the app, which contains no account, authentication, messaging, or live Tor workflow.
+The shared Rust/Slint probe builds for Windows x64, Android arm64, and Android x64, including the remediated OPAQUE source pinned to `027abbc91115baa38b70ad3af7f5a22f072f978b`. The debug APK runs on the existing Pixel_8 x64 emulator. It displays a SQLite/Postcard write-close-reopen result and accepts native touch input. Synthetic host-only OPAQUE and Signal tests are separate from the app, which contains no account, authentication, messaging, or live Tor workflow.
 
 ## Results
 
@@ -10,9 +10,10 @@ The shared Rust/Slint probe builds for Windows x64, Android arm64, and Android x
 | --- | --- |
 | Windows native window/input/error path | Prior Task 5 evidence retained under `.validation/task5-*`; not rerun as a UI test in this continuation |
 | Windows `cargo fmt --all --check` | Pass |
-| Windows Clippy, `--all-targets --locked -- -D warnings` | Pass after the OPAQUE migration and new acceptance tests |
-| Windows `cargo test -p mestor-platform-probe --locked` | Pass: six OPAQUE candidate tests and one persistence integration test; zero unit/doc tests |
+| Windows Clippy, `--all-targets --locked -- -D warnings` | Pass including the Signal SQLite fixtures |
+| Windows `cargo test -p mestor-platform-probe --locked` | Pass: 14 integration tests (6 OPAQUE, 7 Signal, 1 persistence); zero unit/doc tests |
 | Remediated OPAQUE upstream `--lib` suite | Pass: 84 tests with `--locked --no-default-features --features ristretto255,argon2,std` |
+| Signal upstream `--test session` suite | Pass: 28 tests, 2 upstream-ignored slow cases; see [Signal evidence](signal-candidate.md) |
 | Android arm64 native build | Pass, NDK 27.0.12077973, minimum API 26 |
 | Android x64 native build | Pass with the same configuration |
 | Gradle debug APK | Pass, both native ABIs packaged |
@@ -28,6 +29,8 @@ The shared Rust/Slint probe builds for Windows x64, Android arm64, and Android x
 | Dependency audit | **Open**: selected-target check has one vulnerability and two maintenance findings; full-lockfile check still flags an additional inactive old `crypto-bigint` path. License/source checks have zero errors. |
 
 The current APK is at `apps/android/android/build/outputs/apk/debug/mestor-platform-probe-debug.apk` (ignored build output). SHA-256: `F24DDC378F8BE193AF0C7516B91C7E29081C05806CECA685A40F1296187AEA42`. It is a locally debug-signed validation artifact, not a distributable messenger release. Both ABI libraries, APK signature/alignment, and emulator launch were rechecked after the dependency migration; the OPAQUE acceptance flows run only on the Windows host.
+
+That Android artifact/runtime evidence is from commit `873e52d`. The subsequent host-only Signal fixtures do not change runtime library code or normal dependency versions; the APK was not rebuilt for that test-only work. The host binary is now `mestor-platform-probe-ui` to avoid a Windows PDB collision with the native library. Run it with `cargo run -p mestor-platform-probe --locked`.
 
 ## Reproduce the Android build
 

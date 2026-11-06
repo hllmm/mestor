@@ -18,6 +18,8 @@ At planning time, only documents, ignore rules, and the brainstorming preview ex
 
 Execute the numbered tasks in order using PowerShell 7. Each checkbox is one action; compilation/download/test commands can take longer than the normal two-to-five-minute editing action. Commit only listed files. Never stage `.validation`, local SDK paths, real device identifiers, private keys, or credentials. Root ignore rules already exclude validation/build/native-library outputs and local Android signing files.
 
+**Host E2EE follow-up:** [Signal session validation](../../build/signal-candidate.md) now records seven passing Mestor session/SQLite/failure-characterization tests and an upstream session suite with 28 passes / 2 ignored slow cases. The full workspace passes 14 integration tests. Roadmap P0.3 is complete for this selected host scope; production transactional storage and the overall adoption gate remain open. The host binary is now `mestor-platform-probe-ui` to avoid a PDB collision; the original snippets below are historical.
+
 ## Host observations from 2026-11-06
 
 - Installed Rust/Cargo: 1.94.0; Windows MSVC and Android arm64/armv7/x86/x86-64 targets are registered.

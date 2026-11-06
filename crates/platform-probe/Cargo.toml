@@ -10,7 +10,7 @@ license = "AGPL-3.0-only"
 crate-type = ["rlib", "cdylib"]
 
 [[bin]]
-name = "mestor-platform-probe"
+name = "mestor-platform-probe-ui"
 path = "src/main.rs"
 
 [dependencies]
@@ -34,3 +34,5 @@ slint = { version = "=1.18.1", default-features = false, features = ["std", "com
 tempfile = "=3.27.0"
 rand = "=0.10.3"
 sha2 = "=0.11.1"
+async-trait = "=0.1.92"
+rand09 = { package = "rand", version = "=0.9.5" }

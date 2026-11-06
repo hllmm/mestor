@@ -4489,10 +4489,12 @@ name = "mestor-platform-probe"
 version = "0.1.0"
 dependencies = [
  "arti-client",
+ "async-trait",
  "libsignal-protocol",
  "opaque-ke",
  "postcard",
  "rand 0.10.3",
+ "rand 0.9.5",
  "rusqlite",
  "rustls",
  "serde",

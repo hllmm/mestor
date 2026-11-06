@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
-  "capturedUtc": "2026-11-06T16:36:55.8230801Z",
+  "capturedUtc": "2026-11-06T16:49:39.4391898Z",
   "toolchain": "1.98.1",
-  "lockSha256": "B6F97812AABCC6CE8417E01B89E010CCE146B7054FF0CD7FC0BD307BB5A9A25B",
+  "lockSha256": "B4CA5675E3B04637B2F992F158772225186A3003AA42B62267FFC89DD96A06D0",
   "lockUnchanged": true,
   "tools": {
     "deny": "0.20.2",
@@ -22,7 +22,7 @@
         "crypto-bigint v0.7.10"
       ],
       "triple": "x86_64-pc-windows-msvc",
-      "treeSha256": "D453DD50CBA3567D454024B94009D95E142EDB65A581094EA046015C3C75EF5F"
+      "treeSha256": "0D54F452045FD600E9EA20E5193E01D834F02A3E9D4A238262F54FDBEF0225EB"
     },
     {
       "treePackageCount": 603,
@@ -30,7 +30,7 @@
         "crypto-bigint v0.7.10"
       ],
       "triple": "aarch64-linux-android",
-      "treeSha256": "9C5C0C2355E66715608394216A7AC773A943D5F7A3D1E946E092BD0337BD47E2"
+      "treeSha256": "791B0D5F72508B36CEED071BA22D00E8EBF6B3ADB10DDC51F2F251A426D1DC68"
     },
     {
       "treePackageCount": 604,
@@ -38,7 +38,7 @@
         "crypto-bigint v0.7.10"
       ],
       "triple": "x86_64-linux-android",
-      "treeSha256": "C0C64921E85549C52251151AF4C1DB0DC69B118E83A9D0CAB1378DCB7FC1DC5B"
+      "treeSha256": "DC723053E900DF3199F527C5765A98067510596A48082E12154F171BEC74B1A2"
     }
   ],
   "gitSources": [
