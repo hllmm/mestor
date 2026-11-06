@@ -1,0 +1,397 @@
+use crate::account::{AccountRequest, FlowId, MAX_OPAQUE_BYTES, OpaqueMessage, Username};
+use crate::error::ErrorCode;
+use std::num::NonZeroU64;
+
+pub const MAGIC: &[u8; 4] = b"MSTR";
+pub const HEADER_BYTES: usize = 20;
+/// Excludes the four-byte length prefix and includes the fixed header.
+pub const MAX_FRAME_BODY: usize = 65_536;
+pub const CURRENT_VERSION: Version = Version { major: 1, minor: 0 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Version {
+    pub major: u16,
+    pub minor: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RequestId(NonZeroU64);
+impl RequestId {
+    pub fn new(value: u64) -> Result<Self, ErrorCode> {
+        NonZeroU64::new(value)
+            .map(Self)
+            .ok_or(ErrorCode::InvalidRequestId)
+    }
+    pub fn get(self) -> u64 {
+        self.0.get()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RequestMessage {
+    Hello { min_minor: u16, max_minor: u16 },
+    Ping { nonce: u64 },
+    Account(AccountRequest),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub id: RequestId,
+    pub version: Version,
+    pub message: RequestMessage,
+}
+impl Request {
+    pub fn new(id: RequestId, message: RequestMessage) -> Self {
+        Self {
+            id,
+            version: CURRENT_VERSION,
+            message,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResponseMessage {
+    Hello {
+        selected_minor: u16,
+        max_frame_body: u32,
+        max_opaque_bytes: u16,
+    },
+    Pong {
+        nonce: u64,
+    },
+    Error(ErrorCode),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Response {
+    /// Zero is reserved for failures before a valid request ID could be decoded.
+    pub request_id: u64,
+    pub version: Version,
+    pub message: ResponseMessage,
+}
+impl Response {
+    pub fn error(request_id: u64, code: ErrorCode) -> Self {
+        Self {
+            request_id,
+            version: CURRENT_VERSION,
+            message: ResponseMessage::Error(code),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DecodeError {
+    pub code: ErrorCode,
+    pub request_id: u64,
+}
+impl From<ErrorCode> for DecodeError {
+    fn from(code: ErrorCode) -> Self {
+        Self {
+            code,
+            request_id: 0,
+        }
+    }
+}
+
+pub fn validate_body_length(length: usize) -> Result<(), ErrorCode> {
+    if length > MAX_FRAME_BODY {
+        Err(ErrorCode::FrameTooLarge)
+    } else if length < HEADER_BYTES {
+        Err(ErrorCode::InvalidLength)
+    } else {
+        Ok(())
+    }
+}
+
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+impl<'a> Cursor<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, position: 0 }
+    }
+    fn take(&mut self, length: usize) -> Result<&'a [u8], ErrorCode> {
+        let end = self
+            .position
+            .checked_add(length)
+            .ok_or(ErrorCode::MalformedPayload)?;
+        let value = self
+            .bytes
+            .get(self.position..end)
+            .ok_or(ErrorCode::MalformedPayload)?;
+        self.position = end;
+        Ok(value)
+    }
+    fn u8(&mut self) -> Result<u8, ErrorCode> {
+        Ok(self.take(1)?[0])
+    }
+    fn u16(&mut self) -> Result<u16, ErrorCode> {
+        let bytes = self.take(2)?;
+        Ok(u16::from_be_bytes([bytes[0], bytes[1]]))
+    }
+    fn u32(&mut self) -> Result<u32, ErrorCode> {
+        let bytes = self.take(4)?;
+        Ok(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+    fn u64(&mut self) -> Result<u64, ErrorCode> {
+        let mut bytes = [0; 8];
+        bytes.copy_from_slice(self.take(8)?);
+        Ok(u64::from_be_bytes(bytes))
+    }
+    fn flow(&mut self) -> Result<FlowId, ErrorCode> {
+        let mut bytes = [0; 16];
+        bytes.copy_from_slice(self.take(16)?);
+        FlowId::new(bytes)
+    }
+    fn username(&mut self) -> Result<Username, ErrorCode> {
+        let length = self.u8()? as usize;
+        if length > crate::account::MAX_USERNAME_BYTES {
+            return Err(ErrorCode::FieldTooLarge);
+        }
+        Username::new(
+            std::str::from_utf8(self.take(length)?).map_err(|_| ErrorCode::InvalidUsername)?,
+        )
+    }
+    fn opaque(&mut self) -> Result<OpaqueMessage, ErrorCode> {
+        let length = self.u16()? as usize;
+        if length > MAX_OPAQUE_BYTES {
+            return Err(ErrorCode::FieldTooLarge);
+        }
+        OpaqueMessage::new(self.take(length)?)
+    }
+    fn end(self) -> Result<(), ErrorCode> {
+        if self.position == self.bytes.len() {
+            Ok(())
+        } else {
+            Err(ErrorCode::MalformedPayload)
+        }
+    }
+}
+
+fn version_check(version: Version) -> Result<(), ErrorCode> {
+    if version.major != CURRENT_VERSION.major || version.minor > CURRENT_VERSION.minor {
+        return Err(ErrorCode::UnsupportedVersion);
+    }
+    Ok(())
+}
+
+fn header(body: &[u8]) -> Result<(Version, u64, u16, Cursor<'_>), DecodeError> {
+    validate_body_length(body.len())?;
+    let mut reader = Cursor::new(body);
+    if reader.take(4)? != MAGIC {
+        return Err(ErrorCode::InvalidMagic.into());
+    }
+    let version = Version {
+        major: reader.u16()?,
+        minor: reader.u16()?,
+    };
+    let id = reader.u64()?;
+    let kind = reader.u16()?;
+    if reader.u16()? != 0 {
+        return Err(DecodeError {
+            code: ErrorCode::InvalidFlags,
+            request_id: id,
+        });
+    }
+    version_check(version).map_err(|code| DecodeError {
+        code,
+        request_id: id,
+    })?;
+    Ok((version, id, kind, reader))
+}
+
+fn body_from_frame(frame: &[u8]) -> Result<&[u8], DecodeError> {
+    let prefix = frame.get(..4).ok_or(ErrorCode::TruncatedFrame)?;
+    let length = u32::from_be_bytes([prefix[0], prefix[1], prefix[2], prefix[3]]) as usize;
+    validate_body_length(length)?;
+    if frame.len() < length + 4 {
+        return Err(ErrorCode::TruncatedFrame.into());
+    }
+    if frame.len() != length + 4 {
+        return Err(ErrorCode::InvalidLength.into());
+    }
+    Ok(&frame[4..])
+}
+
+pub fn decode_request(frame: &[u8]) -> Result<Request, DecodeError> {
+    decode_request_body(body_from_frame(frame)?)
+}
+pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
+    let (version, id, kind, mut reader) = header(body)?;
+    let parsed = (|| -> Result<Request, ErrorCode> {
+        let id = RequestId::new(id)?;
+        let message = match kind {
+            1 => {
+                let min_minor = reader.u16()?;
+                let max_minor = reader.u16()?;
+                if min_minor > max_minor {
+                    return Err(ErrorCode::MalformedPayload);
+                }
+                RequestMessage::Hello {
+                    min_minor,
+                    max_minor,
+                }
+            }
+            2 => RequestMessage::Ping {
+                nonce: reader.u64()?,
+            },
+            0x100 => RequestMessage::Account(AccountRequest::RegisterStart {
+                operation: reader.flow()?,
+                username: reader.username()?,
+                opaque: reader.opaque()?,
+            }),
+            0x101 => RequestMessage::Account(AccountRequest::RegisterFinish {
+                flow: reader.flow()?,
+                opaque: reader.opaque()?,
+            }),
+            0x102 => RequestMessage::Account(AccountRequest::LoginStart {
+                username: reader.username()?,
+                opaque: reader.opaque()?,
+            }),
+            0x103 => RequestMessage::Account(AccountRequest::LoginFinish {
+                flow: reader.flow()?,
+                opaque: reader.opaque()?,
+            }),
+            _ => return Err(ErrorCode::UnknownMessage),
+        };
+        reader.end()?;
+        Ok(Request {
+            id,
+            version,
+            message,
+        })
+    })();
+    parsed.map_err(|code| DecodeError {
+        code,
+        request_id: id,
+    })
+}
+
+pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
+    let (version, request_id, kind, mut reader) = header(body_from_frame(frame)?)?;
+    let parsed = (|| -> Result<Response, ErrorCode> {
+        let message = match kind {
+            0x8001 => ResponseMessage::Hello {
+                selected_minor: reader.u16()?,
+                max_frame_body: reader.u32()?,
+                max_opaque_bytes: reader.u16()?,
+            },
+            0x8002 => ResponseMessage::Pong {
+                nonce: reader.u64()?,
+            },
+            0x80ff => ResponseMessage::Error(
+                ErrorCode::from_wire(reader.u16()?).ok_or(ErrorCode::MalformedPayload)?,
+            ),
+            _ => return Err(ErrorCode::UnknownMessage),
+        };
+        if request_id == 0 && !matches!(message, ResponseMessage::Error(_)) {
+            return Err(ErrorCode::InvalidRequestId);
+        }
+        reader.end()?;
+        Ok(Response {
+            version,
+            request_id,
+            message,
+        })
+    })();
+    parsed.map_err(|code| DecodeError { code, request_id })
+}
+
+fn encode_header(version: Version, id: u64, kind: u16) -> Result<Vec<u8>, ErrorCode> {
+    version_check(version)?;
+    let mut frame = Vec::with_capacity(128);
+    frame.extend_from_slice(&[0; 4]);
+    frame.extend_from_slice(MAGIC);
+    frame.extend_from_slice(&version.major.to_be_bytes());
+    frame.extend_from_slice(&version.minor.to_be_bytes());
+    frame.extend_from_slice(&id.to_be_bytes());
+    frame.extend_from_slice(&kind.to_be_bytes());
+    frame.extend_from_slice(&0u16.to_be_bytes());
+    Ok(frame)
+}
+fn finish(mut frame: Vec<u8>) -> Result<Vec<u8>, ErrorCode> {
+    let length = frame.len() - 4;
+    validate_body_length(length)?;
+    frame[..4].copy_from_slice(&(length as u32).to_be_bytes());
+    Ok(frame)
+}
+fn put_username(out: &mut Vec<u8>, username: &Username) {
+    out.push(username.as_str().len() as u8);
+    out.extend_from_slice(username.as_str().as_bytes());
+}
+fn put_opaque(out: &mut Vec<u8>, opaque: &OpaqueMessage) {
+    out.extend_from_slice(&(opaque.as_bytes().len() as u16).to_be_bytes());
+    out.extend_from_slice(opaque.as_bytes());
+}
+pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
+    let kind = match &request.message {
+        RequestMessage::Hello { .. } => 1,
+        RequestMessage::Ping { .. } => 2,
+        RequestMessage::Account(account) => match account {
+            AccountRequest::RegisterStart { .. } => 0x100,
+            AccountRequest::RegisterFinish { .. } => 0x101,
+            AccountRequest::LoginStart { .. } => 0x102,
+            AccountRequest::LoginFinish { .. } => 0x103,
+        },
+    };
+    let mut out = encode_header(request.version, request.id.get(), kind)?;
+    match &request.message {
+        RequestMessage::Hello {
+            min_minor,
+            max_minor,
+        } => {
+            if min_minor > max_minor {
+                return Err(ErrorCode::MalformedPayload);
+            }
+            out.extend_from_slice(&min_minor.to_be_bytes());
+            out.extend_from_slice(&max_minor.to_be_bytes());
+        }
+        RequestMessage::Ping { nonce } => out.extend_from_slice(&nonce.to_be_bytes()),
+        RequestMessage::Account(account) => match account {
+            AccountRequest::RegisterStart {
+                operation,
+                username,
+                opaque,
+            } => {
+                out.extend_from_slice(operation.as_bytes());
+                put_username(&mut out, username);
+                put_opaque(&mut out, opaque);
+            }
+            AccountRequest::LoginStart { username, opaque } => {
+                put_username(&mut out, username);
+                put_opaque(&mut out, opaque);
+            }
+            AccountRequest::RegisterFinish { flow, opaque }
+            | AccountRequest::LoginFinish { flow, opaque } => {
+                out.extend_from_slice(flow.as_bytes());
+                put_opaque(&mut out, opaque);
+            }
+        },
+    }
+    finish(out)
+}
+pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
+    let kind = match response.message {
+        ResponseMessage::Hello { .. } => 0x8001,
+        ResponseMessage::Pong { .. } => 0x8002,
+        ResponseMessage::Error(_) => 0x80ff,
+    };
+    if response.request_id == 0 && !matches!(response.message, ResponseMessage::Error(_)) {
+        return Err(ErrorCode::InvalidRequestId);
+    }
+    let mut out = encode_header(response.version, response.request_id, kind)?;
+    match response.message {
+        ResponseMessage::Hello {
+            selected_minor,
+            max_frame_body,
+            max_opaque_bytes,
+        } => {
+            out.extend_from_slice(&selected_minor.to_be_bytes());
+            out.extend_from_slice(&max_frame_body.to_be_bytes());
+            out.extend_from_slice(&max_opaque_bytes.to_be_bytes());
+        }
+        ResponseMessage::Pong { nonce } => out.extend_from_slice(&nonce.to_be_bytes()),
+        ResponseMessage::Error(code) => out.extend_from_slice(&(code as u16).to_be_bytes()),
+    }
+    finish(out)
+}

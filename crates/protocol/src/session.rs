@@ -1,0 +1,96 @@
+use crate::account::{AccountRequest, MAX_OPAQUE_BYTES};
+use crate::error::ErrorCode;
+use crate::frame::{
+    CURRENT_VERSION, MAX_FRAME_BODY, Request, RequestMessage, Response, ResponseMessage,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionState {
+    AwaitHello,
+    Ready,
+    Closed,
+}
+
+/// Connection sequencing only. This state never represents an authenticated account.
+pub struct ConnectionSession {
+    state: ConnectionState,
+    last_id: u64,
+    count: u32,
+    request_limit: u32,
+}
+impl ConnectionSession {
+    pub fn new(request_limit: u32) -> Self {
+        Self {
+            state: ConnectionState::AwaitHello,
+            last_id: 0,
+            count: 0,
+            request_limit,
+        }
+    }
+    pub fn state(&self) -> ConnectionState {
+        self.state
+    }
+    pub fn handle(&mut self, request: Request) -> Response {
+        let id = request.id.get();
+        let outcome = self.dispatch(request);
+        let message = match outcome {
+            Ok(message) => message,
+            Err(code) => {
+                if code != ErrorCode::OperationUnavailable {
+                    self.state = ConnectionState::Closed;
+                }
+                ResponseMessage::Error(code)
+            }
+        };
+        Response {
+            request_id: id,
+            version: CURRENT_VERSION,
+            message,
+        }
+    }
+    fn dispatch(&mut self, request: Request) -> Result<ResponseMessage, ErrorCode> {
+        if self.state == ConnectionState::Closed {
+            return Err(ErrorCode::UnexpectedMessage);
+        }
+        if request.version != CURRENT_VERSION {
+            return Err(ErrorCode::UnsupportedVersion);
+        }
+        if request.id.get() <= self.last_id {
+            return Err(ErrorCode::ReusedRequestId);
+        }
+        if self.count >= self.request_limit {
+            return Err(ErrorCode::RequestLimit);
+        }
+        self.last_id = request.id.get();
+        self.count += 1;
+        match (self.state, request.message) {
+            (
+                ConnectionState::AwaitHello,
+                RequestMessage::Hello {
+                    min_minor,
+                    max_minor,
+                },
+            ) => {
+                if min_minor > max_minor || min_minor > CURRENT_VERSION.minor {
+                    return Err(ErrorCode::UnsupportedVersion);
+                }
+                self.state = ConnectionState::Ready;
+                Ok(ResponseMessage::Hello {
+                    selected_minor: CURRENT_VERSION.minor,
+                    max_frame_body: MAX_FRAME_BODY as u32,
+                    max_opaque_bytes: MAX_OPAQUE_BYTES as u16,
+                })
+            }
+            (ConnectionState::Ready, RequestMessage::Ping { nonce }) => {
+                Ok(ResponseMessage::Pong { nonce })
+            }
+            (
+                ConnectionState::Ready,
+                RequestMessage::Account(
+                    AccountRequest::RegisterStart { .. } | AccountRequest::LoginStart { .. },
+                ),
+            ) => Err(ErrorCode::OperationUnavailable),
+            _ => Err(ErrorCode::UnexpectedMessage),
+        }
+    }
+}
