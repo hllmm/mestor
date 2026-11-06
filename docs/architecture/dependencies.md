@@ -2,7 +2,7 @@
 
 Validation date: 2026-11-06
 
-This is the Task 2 source-acquisition and adoption-risk record for the private Mestor platform-validation probe. It is not release authorization, legal advice, an upstream support agreement, or the full dependency audit assigned to Task 6. No upstream build or cryptographic test was run in this task.
+This records Task 2 source acquisition/adoption risks and Task 3 Windows upstream cryptographic validation for the private Mestor platform-validation probe. It is not release authorization, legal advice, an upstream support agreement, a completed Mestor authentication/messenger implementation, or the full dependency audit assigned to Task 6. Task 2 ran no upstream builds/tests; Task 3 evidence and its limits are separated below.
 
 ## Adoption summary
 
@@ -66,7 +66,7 @@ Versioned evidence: [suite example and warning against Identity](https://github.
 ### Export-key and authentication binding
 
 - Authenticate the **intended service before registration** over a server-authenticated channel with confidentiality and integrity, as required by [RFC 9807 section 3.2](https://www.rfc-editor.org/rfc/rfc9807.html#section-3.2). OPAQUE registration does not bootstrap trust in an arbitrary endpoint. [Section 6](https://www.rfc-editor.org/rfc/rfc9807.html#section-6) also forbids using a login `export_key` before authenticating the AKE peer. A returned key is not, by itself, evidence of the intended service's identity.
-- The `export_key` is returned at client registration finish and client login finish, distinct from the per-login `session_key`. Registration/login equality is for the **same enrollment/envelope**, same password, cipher suite, server/account OPRF context, and KSF algorithm/parameters, with consistent authenticated identities. It is not equality across independent registrations: envelope creation samples a fresh nonce included in export-key derivation. The export key retains password-equivalent secrecy and must never be sent to the server or logged. Upstream test coverage of these properties remains Task 3 work.
+- The `export_key` is returned at client registration finish and client login finish, distinct from the per-login `session_key`. Registration/login equality is for the **same enrollment/envelope**, same password, cipher suite, server/account OPRF context, and KSF algorithm/parameters, with consistent authenticated identities. It is not equality across independent registrations: envelope creation samples a fresh nonce included in export-key derivation. The export key retains password-equivalent secrecy and must never be sent to the server or logged. Task 3's upstream coverage and remaining adapter obligations are recorded below; it does not validate Mestor's use of this key.
 - Use the export key only after the applicable peer-authentication checks, through a separately specified, versioned KDF with domain-separated `info` for Mestor's data-encryption key. Use a reviewed AEAD with fresh nonces, and zeroize secret intermediates. Do not reuse the OPAQUE session key as the storage key.
 - Supply canonical, stable client/server `Identifiers` at client registration finish, server login start, and client login finish. Supply the agreed application/protocol `context` at server login start and client login finish. In v4.0.1 the public `ServerLogin::finish(self, message, parameters: ServerLoginParameters)` also accepts identifiers/context. **For the selected TripleDH, finish verifies the expected MAC saved in KE2 state; its identifiers/context arguments are not used to recompute the transcript.** Binding occurs at start/client finish, not through a new finish-time context check. Retain the correct per-attempt state and consistent parameters; require transcript/identity mismatch to fail closed, but do not claim that changing only finish-time context is detected.
 - Ensure the credential identifier used for server registration start identifies the same database record used for the final registration upload and later login. Protect registration uploads and persisted password records as password-hash-equivalent sensitive data.
@@ -172,9 +172,76 @@ x86_64-pc-windows-msvc
 
 The installed component list contains `cargo`, `rustc`, `rustfmt`, and `clippy` for `x86_64-pc-windows-msvc`, plus `rust-std` for each target above. Target installation is not evidence of successful compilation or execution on those targets.
 
+## Task 3 — Windows upstream cryptographic test evidence
+
+### Execution environment and exact commands
+
+Executed on 2026-11-06 in the existing `mestor-platform-validation` worktree, starting at Mestor commit `11dffebde7ae464184e16dc443d449c7c0d59f14`. The host/target was **`x86_64-pc-windows-msvc`**; these were native Windows debug-profile tests, not Android tests or release benchmarks. Tool versions were freshly checked:
+
+- PowerShell 7.6.9, launched through the installed PowerShell 7 executable with `-NoLogo -NoProfile`.
+- `rustc 1.98.1 (48a229cea 2026-09-01)`, full commit `48a229ceaefd4985c50990b14116b6d856af0985`, bundled LLVM 22.1.8.
+- `cargo 1.98.1 (797e8a9bc 2026-08-05)`.
+- Visual Studio 2026 x64 developer environment, MSVC tools directory `14.50.35717` (compiler/linker versions in [host prerequisite evidence](../build/environment.md#native-build-tools)); external Clang 23.1.5 and `libprotoc 36.2`.
+
+Before invoking Cargo, the process imported the installed developer shell and prepended the installed LLVM/protobuf binary directories to PATH. No persistent PATH, Rust default, Git configuration, source pin, or upstream tracked file was changed. Equivalent process-local setup, followed by the commands below from the Mestor worktree root:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+& "$env:ProgramFiles/Microsoft Visual Studio/18/Community/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+$env:PATH = "$env:ProgramFiles/LLVM/bin;$env:LOCALAPPDATA/Microsoft/WinGet/Packages/Google.Protobuf_Microsoft.Winget.Source_8wekyb3d8bbwe/bin;" + $env:PATH
+```
+
+`Get-Command cl.exe,link.exe,clang.exe,protoc.exe,cargo.exe` confirmed the expected executables; MSVC's linker preceded Git's unrelated `link.exe`. These are tool-availability checks, not a claim that every available native tool was exercised by this selected graph.
+
+Exact Cargo commands executed, in order:
+
+```powershell
+cargo +1.98.1 generate-lockfile --manifest-path .validation/upstream/opaque-ke/Cargo.toml
+cargo +1.98.1 test --manifest-path .validation/upstream/opaque-ke/Cargo.toml --features argon2 --lib --locked
+cargo +1.98.1 test --manifest-path .validation/upstream/libsignal/Cargo.toml -p libsignal-protocol --lib --locked
+```
+
+Each command's stdout/stderr was captured with `Tee-Object` into ignored `.validation/task3-opaque-lock.log`, `.validation/task3-opaque-tests.log`, and `.validation/task3-libsignal-tests.log` respectively. `$LASTEXITCODE` was captured immediately after each native-command pipeline; **all three exited 0**. No filters, skipped tests, source patches, advisory suppressions, or lockfile workarounds were added. The prescribed OPAQUE lock generation resolved 202 packages using its Rust-1.85 compatibility policy; the compiler actually used was explicitly Rust 1.98.1.
+
+| Candidate and immutable source commit | Executed library tests | Result | Cargo build / test-harness time |
+| --- | --- | --- | --- |
+| OPAQUE v4.0.1 — `75fe4cdddb7946440054da0c8e7cdd73828af3f9` | **84 passed**, 0 failed, 0 ignored, 0 measured, 0 filtered out | PASS, exit 0 | 34.09 s / 12.27 s |
+| libsignal v0.106.2 — `850942581c06fa65c0323fd52029afa02fa1a1ba` (`libsignal-protocol` package version 0.1.0) | **75 passed**, 0 failed, 0 ignored, 0 measured, 0 filtered out | PASS, exit 0 | 1 m 16 s / 0.29 s |
+
+Lockfile **SHA256 over the actual file bytes** (`Get-FileHash -Algorithm SHA256`):
+
+| Ignored checkout lockfile | SHA256 |
+| --- | --- |
+| `.validation/upstream/opaque-ke/Cargo.lock` | `9042f7bd8dfc638a03b89ae3e326ef52e0278d03a1ea3ad144e0496c6ef9dfea` |
+| `.validation/upstream/libsignal/Cargo.lock` | `bc4a9327e5c03299a2be276ba0b7b381d72a12328a16226f21f0d38528c1c722` |
+
+The OPAQUE digest matched immediately after lock generation and after tests. The libsignal digest matched before/after tests, and `git diff --exit-code HEAD -- Cargo.lock` succeeded: its upstream lock was **not regenerated or edited**. Both requested tags/HEADs still matched their pins and both upstream tracked trees remained clean. The remediation-review checkout remained clean at `027abbc91115baa38b70ad3af7f5a22f072f978b`; it was not substituted or tested here.
+
+OPAQUE emitted one upstream `dead_code` warning: `PreHash` is never constructed (`src/key_exchange/sigma_i/shared.rs:25`); no warning was suppressed. libsignal emitted no compiler warning in this run. There was no build/test blocker. **Task 3 result: DONE_WITH_CONCERNS** because passing library tests do not close the adoption or adapter-coverage gates. In particular, OPAQUE's compiled graph included `crypto-bigint 0.5.5`, and v4.0.1 remains **BLOCKED for production by RUSTSEC-2026-0387**, regardless of all 84 tests passing.
+
+### OPAQUE source coverage and adapter gaps
+
+All source references in this subsection are to v4.0.1 commit `75fe4cdddb7946440054da0c8e7cdd73828af3f9`, not the remediation checkout.
+
+- [`tests::full_test::test_complete_flow_success` and `test_complete_flow_fail`](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/src/tests/full_test.rs#L1132-L1225) enroll once and use that password file for login. Success requires matching client/server session keys and **registration/login export-key equality for that same envelope**. A different login password must return `ProtocolError::InvalidLoginError`. These are real upstream test names, not Mestor tests.
+- [`tests::test_opaque_vectors::tests`](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/src/tests/test_opaque_vectors.rs#L183-L310) dispatches the RFC 9807 vectors, including two real and one fake vector each for Ristretto255/SHA-512 and P256/SHA-256 under this feature selection. Registration-upload and KE3 helpers compare the export key against the vector's expected value; identifiers/context are supplied consistently. The library test harness counts this dispatcher as **one test**, not one test per vector/assertion. The Curve25519 variant is feature-gated and not selected by this command.
+- The [full-flow suite declarations](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/src/tests/full_test.rs#L53-L63) and RFC vector suites use **`ksf::Identity`**, not Argon2. `--features argon2` compiles the [Argon2 KSF implementation](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/src/ksf.rs#L37-L47), but does not establish an Argon2-backed end-to-end flow, production parameters, or performance. The exact prescribed command retains default `ristretto255,serde`; it is not the future minimal-feature configuration specified above. `--lib` excludes doctests, examples, and `tests/migration.rs`/`tests/remote_key.rs` integration tests.
+- Inspection of `src/tests`, inline unit tests, and vector parameter use found consistent context/identity inputs, **not a dedicated negative context/client-identity/server-identity mismatch test**. Treat mismatch rejection as an unverified adapter requirement, not an invented upstream test or a passing assertion. Preserve the TripleDH finish-time caveat above: changing only the server-finish parameters does not recompute its saved transcript MAC.
+- Before accepting a remediated candidate in the account subproject, add focused adapter tests for correct/wrong passwords with the explicitly selected Argon2id parameters; same-enrollment export-key recovery after record reload/repeated login; independently randomized enrollment behavior; mismatched KSF parameters, credential record, context, and each canonical identity; trusted registration endpoint/server-key checks; and refusal to use the export key before peer authentication. These are future acceptance requirements, **not tests implemented or executed in Task 3**. Do not log passwords, export keys, or private records.
+
+### libsignal source coverage and transaction boundary
+
+All source references in this subsection are to v0.106.2 commit `850942581c06fa65c0323fd52029afa02fa1a1ba`.
+
+- The selected library includes [`session_management::tests::fresh_losing_initiation_records_receive` and `rejected_losing_initiation_preserves_receive_history`](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/rust/protocol/src/session_management/tests.rs#L175-L310), with six and two parameterized cases respectively. They cover crossed prekey initiations, active/archived session handling, authentication failure/replay rejection, and equality of serialized session state before/after rejection. They use `InMemSignalProtocolStore`; serialization comparison is **not disk persistence or restart/crash testing**.
+- Broader source coverage exists in [`rust/protocol/tests/session.rs`](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/rust/protocol/tests/session.rs): `test_basic_prekey`, `test_optional_one_time_prekey`, `test_repeat_bundle_message`, `test_basic_session`, and `prekey_message_failed_decryption_does_not_update_stores`. Its `run_session_interaction` helper shuffles two batches of 50 messages, and `run_interaction` delays queued messages until after later messages/replies. **These integration tests/helpers are source-reviewed only: the prescribed `--lib` command does not execute them.** Cross-version tests are also outside this run.
+- [`ClientSessionStore`](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/rust/protocol/test-support/src/client_stores.rs#L6-L60) models serialized session save/reload using a shared in-memory byte map, deserializing a fresh record on load. Its client-identity integration tests are likewise excluded by `--lib`. The normal [`InMemSessionStore`](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/rust/protocol/src/storage/inmem.rs#L311-L327) clones records into/out of a `HashMap`. Neither establishes durable Mestor storage.
+- [`SessionStore`, identity/prekey stores, and `ProtocolStore`](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/rust/protocol/src/storage/traits.rs#L43-L186) expose separate async callbacks; `ProtocolStore` only combines traits. There is **no begin/commit/rollback or atomic multi-store/outbox/inbox contract**. [`message_encrypt`](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/rust/protocol/src/session_management.rs#L169-L182) saves identity then session before returning ciphertext. On new-prekey receive, [after AEAD success](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/rust/protocol/src/session_management.rs#L435-L486), the Kyber/base-key replay gate runs first, followed by identity/session writes and one-time EC prekey removal. The latter three writes are all attempted and then the first failure is returned; upstream supplies no rollback. A caller error can therefore follow partial store mutation unless the adapter provides a transaction.
+- The later adapter must commit **session changes plus outgoing ciphertext/outbox atomically**, and **session changes plus authenticated incoming message/inbox/deduplication atomically**, including identity updates, prekey consumption, and replay markers in the same receive transaction. It must prove durable reload, delayed/out-of-order messages after reload, duplicate/replay behavior, callback-failure rollback, crash boundaries, and concurrent access serialization. Never send ciphertext or acknowledge/deliver a receive before the corresponding durable commit. None of this application integration is established by upstream unit-test success.
+
 ## Evidence boundary and next gates
 
 - Local source and resolution evidence is under ignored `.validation/upstream/`; it is not release content and must not be committed.
 - `cargo tree` was used only to answer the two advisory-path questions above. Prior review-time lock resolutions in the ignored checkouts were reused on resumption with `cargo +1.98.1 tree --manifest-path <existing-checkout>/Cargo.toml --locked --offline --no-default-features --features ristretto255,argon2,std -e normal -i crypto-bigint`, and with `-i ctutils` for the remediation checkout. All three queries succeeded without changing the locks or downloading/installing dependencies. This was not a build, test, `cargo audit`, exhaustive feature/target matrix, native-binary inventory, or full license audit.
-- Later tasks must run the upstream cryptographic tests, define and test the Mestor probe, audit exact locked dependency graphs and notices, package Android artifacts, and validate runtime behavior. Those tasks have not been started here.
+- Task 3 ran only the two pinned upstream library suites recorded above. Broader upstream integration/feature coverage and all Mestor adapter acceptance remain outstanding. Task 4 and subsequent work to define/test the Mestor probe, audit exact locked dependency graphs/notices, package Android artifacts, and validate runtime behavior were not started here. No main-plan task statuses were changed.
 - OPAQUE adoption stays blocked until the remediated revision is explicitly approved through those gates. libsignal/Slint adoption and all external distribution stay conditional on the same exact-graph and source-offer review.
