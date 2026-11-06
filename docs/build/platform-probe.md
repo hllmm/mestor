@@ -64,3 +64,23 @@ Both native libraries require only Android platform libraries: `libandroid`, `li
 See the [dependency ledger](../architecture/dependencies.md) and [machine-readable audit record](../architecture/dependency-validation.json). The private probe now selects the explicitly reviewed remediated OPAQUE revision with `crypto-bigint 0.7.10`; production adoption remains deferred. The inactive SSH optional graph retains the old `crypto-bigint` advisory in the lockfile. Arti's RSA advisory needs a selected-feature call-path disposition; Slint/Arti maintenance findings and native notices/source offers remain open. No advisory was ignored.
 
 Close those adoption decisions, test a real arm64 device, and then expand the account-foundation plan against the selected APIs. Live onion connectivity, authenticated OPAQUE registration/login, protected platform key storage, E2EE session persistence/transactions, lifecycle/notification behavior, and messenger acceptance tests remain future work. The full Subproject 0 exit gate is therefore still open despite the successful platform builds.
+
+## A2 opt-in native network probe — 2026-11-06
+
+The historical artifacts above retain their original scope. The new debug-only
+`network-qualification` feature adds native embedded-Arti/TLS Hello/Ping controls,
+private public-trust metadata, a revision high-water check and a dedicated worker.
+It requires an explicitly trusted public record at build time and is rejected for
+release profiles. The normal build remains the original local persistence probe.
+
+On Windows, set `MESTOR_QA_TRUST_RECORD` to an absolute public-record path, then
+`cargo run -p mestor-platform-probe --features network-qualification --locked`.
+For Android, use `build-android.ps1 -NetworkQualification -TrustRecord '<public-record.json>'`;
+the supported wrapper still rebuilds both ABIs before packaging and restores its
+environment. It must not be used as an account/release artifact.
+
+The [native execution report](../qa/networking/a2-native-app.md) and
+[artifact ledger](native-network-validation.json) record the new builds, CA/revision
+controls, cache reuse, Android Activity/network-loss tests and remaining Windows/
+physical-device/traffic-inspection gaps. Production accounts, protected secret storage,
+E2EE durability, notifications and messenger acceptance remain unqualified.

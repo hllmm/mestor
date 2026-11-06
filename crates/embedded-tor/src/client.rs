@@ -13,6 +13,17 @@ const BOOTSTRAP_DEADLINE: Duration = Duration::from_secs(120);
 const CONNECT_DEADLINE: Duration = Duration::from_secs(60);
 const MAX_ATTEMPTS: usize = 4;
 
+/// Native startup may call this before creating UI/worker threads. Arti reuses
+/// the same initialization. An unrelated preinstalled provider is rejected.
+pub fn initialize_crypto_provider() -> Result<(), TorError> {
+    static PROVIDER: OnceLock<Result<(), TorError>> = OnceLock::new();
+    *PROVIDER.get_or_init(|| {
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .map_err(|_| TorError::CryptoProvider)
+    })
+}
+
 /// Clones share one Arti instance, directory cache, guards, and attempt ceiling.
 /// Keep this handle for the application lifetime, including reconnects. Dropping
 /// a stream never replays application data; account/message retries belong above.
@@ -30,15 +41,7 @@ impl EmbeddedTor {
     /// should let this adapter install the reviewed Ring provider first.
     pub async fn new(config: TorConfig) -> Result<Self, TorError> {
         tokio::runtime::Handle::try_current().map_err(|_| TorError::Runtime)?;
-        static PROVIDER: OnceLock<Result<(), TorError>> = OnceLock::new();
-        PROVIDER
-            .get_or_init(|| {
-                rustls::crypto::ring::default_provider()
-                    .install_default()
-                    .map_err(|_| TorError::CryptoProvider)
-            })
-            .as_ref()
-            .map_err(|e| *e)?;
+        initialize_crypto_provider()?;
         let root = config.storage_root;
         let (state, cache) = tokio::task::spawn_blocking(move || crate::storage::prepare(&root))
             .await
@@ -67,6 +70,16 @@ impl EmbeddedTor {
 
     pub fn service(&self) -> &OnionService {
         &self.service
+    }
+
+    /// Background resource hint, not a network firewall. The application must
+    /// cancel/gate its own requests; Arti may retain shared bootstrap work.
+    pub fn set_background(&self, background: bool) {
+        self.client.set_dormant(if background {
+            arti_client::DormantMode::Soft
+        } else {
+            arti_client::DormantMode::Normal
+        });
     }
 
     /// Deadlines bound the caller's wait. Arti's shared background bootstrap may

@@ -1,0 +1,394 @@
+{
+  "schemaVersion": 1,
+  "capturedUtc": "2026-11-06T20:26:02.3146268Z",
+  "sourceBaseCommit": "dd065e7",
+  "scope": "Debug-only native UI-process Arti/TLS Hello/Ping qualification; no account or messaging acceptance",
+  "lockSha256": "8635FA6873897A194D3ADCB1A3B28AA6B69495B0479EF0AF32F179FD521A9E5B",
+  "environment": {
+    "windows": "Windows 11 Pro x64 10.0.26300",
+    "android": "Pixel_8 x86_64 AVD, API 37, min 26, compile/target 35",
+    "rust": "1.98.1",
+    "ndk": "27.0.12077973",
+    "jdk": "17",
+    "server": "Unprivileged Ubuntu 26.04.1/WSL2 native Linux release server with Linux C Tor onion sidecar",
+    "androidProcessUmask": "0077",
+    "androidRootMode": "0700",
+    "androidRevisionDatabaseMode": "0600"
+  },
+  "checks": {
+    "defaultWorkspaceTests": {
+      "passed": 69,
+      "evidence": {
+        "path": ".validation/a2-native/default-tests.log",
+        "sha256": "259D0DE559014A283F548F0D3BD1A602C0261B93D61A94B04A127827793FF32B",
+        "bytes": 9943
+      }
+    },
+    "featureWorkspaceTests": {
+      "passed": 73,
+      "evidence": {
+        "path": ".validation/a2-native/feature-tests.log",
+        "sha256": "77533E4213226C55DB18B84576D088FC7C728B0FED89C761C8A1B2FF4132B8F1",
+        "bytes": 10382
+      }
+    },
+    "defaultClippy": {
+      "exitCode": 0,
+      "evidence": {
+        "path": ".validation/a2-native/default-clippy.log",
+        "sha256": "F827FB74725124FA260FC8074C637A99A3B6009E35E257FF0FF82F3F458B66EA",
+        "bytes": 202
+      }
+    },
+    "featureClippy": {
+      "exitCode": 0,
+      "evidence": {
+        "path": ".validation/a2-native/feature-clippy.log",
+        "sha256": "3C7091A5005FDA1CB2937AB323658C78A4E05E78E5E0F033D5952C637D1F96DB",
+        "bytes": 202
+      }
+    },
+    "androidFeatureClippy": {
+      "exitCode": 0,
+      "targets": [
+        "aarch64-linux-android",
+        "x86_64-linux-android"
+      ],
+      "evidence": {
+        "path": ".validation/a2-native/android-clippy.log",
+        "sha256": "61A35F8F73A3F3B80D6DE9B9914B75539C361ADE9741C3C527D2C49347236AE3",
+        "bytes": 33492
+      }
+    },
+    "androidNativeBuild": {
+      "exitCode": 0,
+      "targets": [
+        "arm64-v8a",
+        "x86_64"
+      ],
+      "evidence": {
+        "path": ".validation/a2-native/android-final-build.log",
+        "sha256": "BDC0378AA920888895839F6983437AB9C7165A3F6CFBD25398C147B72458DA82",
+        "bytes": 2931
+      }
+    },
+    "releaseBuildScriptNegativeControl": {
+      "expectedExitCode": 101,
+      "evidence": {
+        "path": ".validation/a2-native/release-guard.log",
+        "sha256": "B62BFFF6EE8E62145A5548468F8404802943B4AB780CA0D7F66DCC80264DEE31",
+        "bytes": 354
+      },
+      "scope": "Build script compiled and invoked directly with PROFILE=release; no full release dependency rebuild"
+    },
+    "apkSignature": {
+      "exitCode": 0,
+      "debugOnly": true,
+      "scheme": "v2",
+      "evidence": {
+        "path": ".validation/a2-native/final-signature.log",
+        "sha256": "B9C6879E48D25A9786D2BEB8A15738C06EDCE7D06F2722DD860894618592BD09",
+        "bytes": 351
+      }
+    },
+    "apkAlignment": {
+      "exitCode": 0,
+      "pageKiB": 16,
+      "evidence": {
+        "path": ".validation/a2-native/final-zipalign.log",
+        "sha256": "802516C3C2788D9036806A19237F4CDA73CEBA123D581D81CA016C475115BD4D",
+        "bytes": 402
+      }
+    },
+    "elfLoadAlignment": {
+      "arm64": "All 4 LOAD segments 0x4000",
+      "x64": "All 4 LOAD segments 0x4000",
+      "evidence": [
+        {
+          "path": ".validation/a2-native/elf-arm64-v8a.log",
+          "sha256": "F4EE73838159B5F6BCF833D093E374E84173EE31BCCECCED7BF14554C44558AA",
+          "bytes": 2747
+        },
+        {
+          "path": ".validation/a2-native/elf-x86_64.log",
+          "sha256": "37CF715C7D333CC00C5A5933499C3DCD4CDC4801AD58ACFC6C62E149E7185C1D",
+          "bytes": 2772
+        }
+      ]
+    },
+    "dependencyBoundaries": {
+      "failures": 0,
+      "targets": 3,
+      "evidence": {
+        "path": ".validation/dependency-boundaries/summary.json",
+        "sha256": "F1A15F80E9732308A34E56DFBEEE58226B0E564D8FEC77B292EFA66648585B30",
+        "bytes": 754
+      }
+    },
+    "rawDependencyAudit": {
+      "selectedAdvisoryErrors": 3,
+      "licenseErrors": 0,
+      "sourceErrors": 0,
+      "ignoredAdvisories": 0,
+      "ledger": "docs/architecture/dependency-validation.json"
+    }
+  },
+  "artifacts": [
+    {
+      "path": ".validation/a2-native/final.apk",
+      "sha256": "425D5C13BB4CCA8E8DDD4C816C653AC35EC9FB424E4C49A80758A60A832C3782",
+      "bytes": 128593590
+    },
+    {
+      "path": ".validation/a2-native/mestor-qa-final.exe",
+      "sha256": "43190E7EE782A0BF50B1727B715A88D9E95B79409F6081916F928C87497F40D7",
+      "bytes": 49492992
+    }
+  ],
+  "artifactScopeNote": "Runtime code matches the final implementation; the later cfg(test) paused-worker shutdown fixture is excluded from native artifacts.",
+  "snapshots": {
+    "windows-first": {
+      "generation": 1,
+      "state": "connected",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 1,
+      "successes": 1
+    },
+    "windows-cold-cache": {
+      "generation": 1,
+      "state": "connected",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 1,
+      "successes": 1
+    },
+    "windows-wrong-ca": {
+      "generation": 1,
+      "state": "failed",
+      "error": "certificate-rejected",
+      "tor_instances": 1,
+      "attempts": 1,
+      "successes": 0
+    },
+    "windows-rejected-downgrade": {
+      "generation": 1,
+      "state": "setup-failed",
+      "error": "trust-downgrade-or-conflict",
+      "tor_instances": 0,
+      "attempts": 0,
+      "successes": 0
+    },
+    "windows-restored-v3": {
+      "generation": 1,
+      "state": "connected",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 1,
+      "successes": 1
+    },
+    "windows-final": {
+      "generation": 1,
+      "state": "connected",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 1,
+      "successes": 1
+    },
+    "android-connected": {
+      "generation": 2,
+      "state": "connected",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 1,
+      "successes": 1
+    },
+    "android-paused": {
+      "generation": 3,
+      "state": "paused",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 1,
+      "successes": 1
+    },
+    "android-paused-later": {
+      "generation": 3,
+      "state": "paused",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 1,
+      "successes": 1
+    },
+    "android-resumed": {
+      "generation": 4,
+      "state": "connected",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 2,
+      "successes": 2
+    },
+    "android-network-loss-start": {
+      "generation": 5,
+      "state": "connecting",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 3,
+      "successes": 2
+    },
+    "android-network-loss-result": {
+      "generation": 5,
+      "state": "failed",
+      "error": "connect",
+      "tor_instances": 1,
+      "attempts": 3,
+      "successes": 2
+    },
+    "android-network-restored": {
+      "generation": 7,
+      "state": "connected",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 4,
+      "successes": 3
+    },
+    "android-cold-cache": {
+      "generation": 2,
+      "state": "connected",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 1,
+      "successes": 1
+    },
+    "android-wrong-ca": {
+      "generation": 2,
+      "state": "failed",
+      "error": "certificate-rejected",
+      "tor_instances": 1,
+      "attempts": 1,
+      "successes": 0
+    },
+    "android-rejected-downgrade": {
+      "generation": 1,
+      "state": "setup-failed",
+      "error": "trust-downgrade-or-conflict",
+      "tor_instances": 0,
+      "attempts": 0,
+      "successes": 0
+    },
+    "android-restored-v3": {
+      "generation": 2,
+      "state": "connected",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 1,
+      "successes": 1
+    },
+    "android-cancel-connecting": {
+      "generation": 3,
+      "state": "connecting",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 2,
+      "successes": 1
+    },
+    "android-cancel-paused": {
+      "generation": 4,
+      "state": "paused",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 2,
+      "successes": 1
+    },
+    "android-cancel-paused-later": {
+      "generation": 4,
+      "state": "paused",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 2,
+      "successes": 1
+    },
+    "android-cancel-resumed": {
+      "generation": 5,
+      "state": "connected",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 3,
+      "successes": 2
+    },
+    "android-final": {
+      "generation": 2,
+      "state": "connected",
+      "error": null,
+      "tor_instances": 1,
+      "attempts": 1,
+      "successes": 1
+    }
+  },
+  "cleanup": {
+    "connectivity": {
+      "airplane": "0",
+      "wifi": "1",
+      "mobileData": "1"
+    },
+    "linux": {
+      "command": "stop",
+      "active": {
+        "tor": false,
+        "server": false
+      }
+    },
+    "ownedAndroidEmulator": "adb emu kill acknowledged",
+    "ownedWindowsQaProcesses": "force-stopped after path/PID verification",
+    "caches": "preserved"
+  },
+  "limitations": [
+    "No physical ARM64 runtime",
+    "Native Windows network loss, manual Pause/Resume and OS sleep/wake unverified; UI helper input/recovery errors",
+    "No full target traffic/no-bypass capture",
+    "Revision guard does not resist whole app-data rollback, uninstall or hostile local edits",
+    "Arti Soft dormancy does not guarantee zero relay/background traffic",
+    "No production trust-update, OPAQUE/account, messaging, VPS capacity or release acceptance"
+  ],
+  "sourceFiles": [
+    {
+      "path": "Cargo.lock",
+      "sha256": "8635FA6873897A194D3ADCB1A3B28AA6B69495B0479EF0AF32F179FD521A9E5B"
+    },
+    {
+      "path": "crates/platform-probe/Cargo.toml",
+      "sha256": "B508351BDB0D5C2274ED330536ACEA5E54E190D98ACE2CF24195B5D06F86452B"
+    },
+    {
+      "path": "crates/platform-probe/build.rs",
+      "sha256": "A26055E5D6C96125E1806C52EE3D11FB5AD224D92AB57411745AE537C86BB2F6"
+    },
+    {
+      "path": "crates/platform-probe/src/lib.rs",
+      "sha256": "3787A74EF7BA09A64617E34C9908EA924797777C74700B22BF160E169F650929"
+    },
+    {
+      "path": "crates/platform-probe/src/network_qa/mod.rs",
+      "sha256": "34C546045FABADE52A25D0A7EB00DA512F0F15315BC9A7044B0718665BACE8A6"
+    },
+    {
+      "path": "crates/platform-probe/src/network_qa/lifecycle.rs",
+      "sha256": "68AA7A97FCA8429E82A77801826AB167F8F2DB0802ED932358A2E05BE2C4B2F0"
+    },
+    {
+      "path": "crates/platform-probe/src/network_qa/revision.rs",
+      "sha256": "EDD52BA1D24713657D5CB439D3F92D087F2A820484BC7C45D904EE931F8D06F6"
+    },
+    {
+      "path": "crates/embedded-tor/src/client.rs",
+      "sha256": "F06E2E07782D5313E59B6DAD0235855A9F62EF5F2CE50910C8BA809307EF070A"
+    },
+    {
+      "path": "crates/embedded-tor/src/lib.rs",
+      "sha256": "22738C4CC87EFCB013ABA0A6B1D0D2DF8FD5CCE864DFADDB49A186B4ACA7FB17"
+    },
+    {
+      "path": "tools/validation/build-android.ps1",
+      "sha256": "822BCDB2BCF61DE83AA53A9EF59733FDB8E01B792B5DC6A1FAF0B073106F08B0"
+    }
+  ]
+}

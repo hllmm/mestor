@@ -1,3 +1,8 @@
+param(
+    [switch]$NetworkQualification,
+    [string]$TrustRecord
+)
+
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 if (-not $env:JAVA_HOME -or -not (Test-Path (Join-Path $env:JAVA_HOME 'bin/javac.exe'))) {
@@ -29,6 +34,7 @@ $previousNdkHome = $env:ANDROID_NDK_HOME
 $previousLegacyNdkHome = $env:NDK_HOME
 $previousAndroidJar = $env:ANDROID_JAR
 $previousRustFlags = $env:RUSTFLAGS
+$previousQaTrustRecord = $env:MESTOR_QA_TRUST_RECORD
 Push-Location $repoRoot
 try {
     $env:ANDROID_HOME = $sdkRoot
@@ -39,7 +45,13 @@ try {
     $env:ANDROID_JAR = $androidJar
     $env:RUSTFLAGS = (@($previousRustFlags, '-C link-arg=-Wl,-z,max-page-size=16384') -join ' ').Trim()
     # Rebuild before packaging; a failed build must never package older libraries.
-    cargo ndk -t arm64-v8a -t x86_64 --platform 26 -o apps/android/android/src/main/jniLibs build -p mestor-platform-probe --lib --locked
+    $cargoArguments = @('ndk', '-t', 'arm64-v8a', '-t', 'x86_64', '--platform', '26', '-o', 'apps/android/android/src/main/jniLibs', 'build', '-p', 'mestor-platform-probe', '--lib', '--locked')
+    if ($NetworkQualification) {
+        if (-not $TrustRecord) { throw 'Network qualification requires an explicitly trusted public TrustRecord.' }
+        $env:MESTOR_QA_TRUST_RECORD = (Resolve-Path -LiteralPath $TrustRecord).Path
+        $cargoArguments += @('--features', 'network-qualification')
+    }
+    & cargo @cargoArguments
     if ($LASTEXITCODE -ne 0) { throw "Android native build failed: $LASTEXITCODE" }
     & (Join-Path $androidRoot 'gradlew.bat') -p $androidRoot --no-daemon assembleDebug
     if ($LASTEXITCODE -ne 0) { throw "Android APK packaging failed: $LASTEXITCODE" }
@@ -49,5 +61,6 @@ try {
     $env:NDK_HOME = $previousLegacyNdkHome
     $env:ANDROID_JAR = $previousAndroidJar
     $env:RUSTFLAGS = $previousRustFlags
+    $env:MESTOR_QA_TRUST_RECORD = $previousQaTrustRecord
     Pop-Location
 }

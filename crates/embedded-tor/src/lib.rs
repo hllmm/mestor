@@ -4,8 +4,14 @@ mod client;
 mod config;
 mod storage;
 
-pub use client::EmbeddedTor;
+pub use client::{EmbeddedTor, initialize_crypto_provider};
 pub use config::{OnionService, TorConfig};
+
+/// Prepare/validate the dedicated private Tor root before native app metadata
+/// persistence. Blocking filesystem work: invoke on a startup worker, not the UI.
+pub fn prepare_storage_root(root: &std::path::Path) -> Result<(), TorError> {
+    storage::prepare(root).map(|_| ())
+}
 
 /// Stable, payload-free application errors. Upstream errors can contain paths,
 /// addresses or protocol details, so they are deliberately not retained here.

@@ -13,6 +13,9 @@ crate-type = ["rlib", "cdylib"]
 name = "mestor-platform-probe-ui"
 path = "src/main.rs"
 
+[features]
+network-qualification = ["dep:mestor-embedded-tor", "dep:mestor-service-channel", "dep:mestor-protocol", "dep:serde_json", "tokio/sync", "tokio/io-util", "tokio/macros"]
+
 [dependencies]
 arti-client = { version = "=0.48.0", default-features = false, features = ["tokio", "rustls", "onion-service-client", "compression", "static-sqlite"] }
 opaque-ke = { git = "https://github.com/meta/opaque-ke.git", rev = "027abbc91115baa38b70ad3af7f5a22f072f978b", default-features = false, features = ["ristretto255", "argon2", "std"] }
@@ -23,6 +26,10 @@ serde = { version = "=1.0.229", features = ["derive"] }
 postcard = { version = "=1.1.3", features = ["alloc"] }
 tracing = "=0.1.44"
 rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring", "tls12"] }
+mestor-embedded-tor = { path = "../embedded-tor", optional = true }
+mestor-service-channel = { path = "../service-channel", optional = true }
+mestor-protocol = { path = "../protocol", optional = true }
+serde_json = { version = "=1.0.154", optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 slint = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }

@@ -52,8 +52,9 @@ Native Unix/Android startup must establish a restrictive process file-creation m
 before starting threads (qualification uses `umask 077`). The wrapper does not
 change a process-global umask from an async library. The Android shell's permissive
 default created a 0666 cache lock that Arti correctly refused on reopening; see the
-recorded failure. Production NativeActivity startup and its creation policy still
-need validation in the actual app process.
+recorded failure. The debug native probe now verifies 0077 in the actual emulator
+NativeActivity and successfully reopens its private cache. Physical-device and
+production startup qualification remain open.
 
 fs-mistrust 0.16.1 explicitly accepts every Windows ACL. The wrapper therefore
 creates root/state/cache with protected inheritable full-access entries for the
@@ -69,8 +70,9 @@ parent. It is not a full Windows ancestor-ACL, administrator, hostile-owner, net
 filesystem, or concurrent trusted-user attack proof.
 
 The adapter installs the selected Rustls Ring provider once, before constructing
-Arti's runtime. A provider already installed by another component returns an error;
-native startup must coordinate this with other TLS/UI initialization. Service-channel
+Arti's runtime. Native startup can call the same `initialize_crypto_provider` helper
+before UI/worker initialization; repeated calls reuse its result. A provider already
+installed by another component returns an error. Service-channel
 configurations use explicit Ring providers. Their sole root is the provisioned
 service CA, with standard WebPKI verification and no OS/public-root fallback.
 
@@ -93,8 +95,39 @@ helpers remain compiled; the previous raw advisory and release holds remain open
 The channel construction and coordinated out-of-band trust-change policy are
 recorded in ADR 0002. Before accepting account traffic, A5 must validate the actual
 suite/setup/key pin, retain binding state, release material only after its checks,
-and close each mechanism's TLS connection. Native trust installation, persisted
-anti-rollback/lifecycle and production adoption remain open. Account messages are
+and close each mechanism's TLS connection. Production trust installation, protected
+rollback/lifecycle and production adoption remain open. Account messages are
 unavailable. See the [Linux runbook](../operations/onion-test-deployment.md),
 [first transport evidence](../qa/networking/a2-transport.md) and
 [TLS evidence](../qa/networking/a2-service-channel.md).
+
+## Debug native qualification boundary
+
+The opt-in `network-qualification` probe embeds an explicitly trusted bounded public
+record at debug build time; release builds reject the feature. Its single worker
+owns one Tokio runtime/Arti client. The OS supplies the trusted private parent:
+Windows `LOCALAPPDATA`, Android internal data. Only that parent is canonicalized
+before joining the dedicated root. `prepare_storage_root` runs on a blocking worker
+before persisting public QA metadata. Android verifies its existing process umask
+without changing global state after threads exist.
+
+A bounded SQLite high-water store, keyed by canonical onion/port, atomically rejects
+lower revisions and changed bytes at equal revision before Tor creation. It caps
+services at 32, bundles at 36,864 bytes and revisions at positive i64. It stores no
+credentials. This detects accidental in-place rollback, not uninstall, hostile local
+edits or restoring the whole app-data snapshot. It is not the production trust-update
+channel or Keystore/Windows-backed rollback protection.
+
+Android Activity Resume/Pause/Stop/Destroy and explicit QA buttons feed a single
+watch channel with monotonically changing generations. Pause cancels the in-flight
+application future; latest lifecycle intent wins over a ready result. UI delivery
+checks the generation again. Retry cannot resume a paused worker; Stop is terminal.
+Each active generation opens a fresh TLS Hello/Ping exchange with the same Tor
+instance and cache, without automatic timer/replay. Surface recreation alone does
+not change foreground state. Windows power-event handling remains unimplemented.
+
+`set_background` selects Arti Soft/Normal dormancy, a resource hint rather than a
+firewall. Shared bootstrap/relay work may continue; the caller must cancel/gate its
+own requests. Worker shutdown is bounded, and only fixed states/coarse errors/
+counters enter the private status JSON (maximum 1 KiB). Native execution evidence
+and remaining qualification are [recorded separately](../qa/networking/a2-native-app.md).

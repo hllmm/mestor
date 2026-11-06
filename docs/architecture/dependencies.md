@@ -419,3 +419,20 @@ audit ledger with native build/runtime scope. The verified Linux expert bundle i
 a QA hosting tool, not an application distribution. Local WSL qualification and an
 idle/light RSS observation do not establish external VPS capacity, native app lifecycle,
 physical ARM64 support or complete source/notice/distribution compliance.
+
+## Debug native network qualification — 2026-11-06
+
+The opt-in platform-probe feature references the existing local embedded-tor,
+service-channel and protocol crates plus already-pinned serde_json. Cargo.lock adds
+only these four dependency edges, with no new package version/source. Default target
+package/feature reports remain byte-identical. The refreshed audit ledger uses lock
+SHA-256 `8635FA6873897A194D3ADCB1A3B28AA6B69495B0479EF0AF32F179FD521A9E5B`,
+929 metadata packages, the same three selected advisory errors and zero license/source
+errors. The three-target reviewed source/feature guard passes; no advisory ignore
+was introduced. The P0.4 distribution inventory remains a historical snapshot.
+
+The feature is debug-only and embeds only an operator-provisioned public QA record.
+[Native app evidence](../qa/networking/a2-native-app.md) now covers Windows and Android
+x64 startup/cache/CA/revision controls and Android emulator lifecycle/network faults.
+The private-app probe does not enable OPAQUE accounts, close production adoption,
+qualify physical ARM64, supply full traffic inspection or satisfy distribution holds.
