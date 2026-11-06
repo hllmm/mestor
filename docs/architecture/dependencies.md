@@ -350,3 +350,30 @@ The tracked [adoption record](dependency-adoption.json) records the policy/inven
 A1 adds the local dependency-free `mestor-protocol` crate and `mestor-server`, whose only dependencies are that protocol crate, Tokio 1.54.1, and tracing 0.1.44. Tokio I/O/sync/signal/macros are enabled; `tokio-macros 2.7.2` is the only new registry package. Existing dependency versions are retained. The workspace boundary check passes and the whole-workspace audit still has the three known selected-target findings, with zero license/source errors and no ignores. The refreshed schema-3 [ledger](dependency-validation.json) records the new lockfile and distinguishes the focused Linux server graph.
 
 For the Linux server/protocol graph, `cargo deny --locked --format json --target x86_64-unknown-linux-gnu --exclude mestor-platform-probe check advisories licenses sources` exits 0: zero errors, with warnings only for unused workspace allow-list entries. This scopes the audit to the independent server shell; it does not waive or hide findings in the full workspace audit. The Linux server/protocol check passes; Linux linking/runtime and Tor/account integration remain unverified. The P0.4 distribution inventory is an earlier baseline snapshot and must be regenerated before distribution. Full execution evidence is in [A1 server validation](../build/a1-server.md).
+
+## A2 transport increment — 2026-11-06
+
+The local `mestor-embedded-tor` package reuses the reviewed Arti feature set and
+already-locked dependencies, with no third-party version upgrades or new registry
+packages. Direct `tor-hscrypto` access is limited to v3 identity/public-key parsing;
+`tor-rtcompat` supplies the reviewed runtime; Windows storage uses the already-locked
+windows-sys 0.61.2 security APIs. The wrapper exposes no generic Arti/key-manager/RSA
+operations. See the [actual application entry-path and storage review](embedded-tor.md).
+This bounded integration review does not establish a complete private-RSA call graph
+or close the upstream vulnerability.
+
+The full audit was rerun with lock SHA-256
+`9C509DF814FA5DAF33396746321D5C61FB9517F274AAF1CABF90D1031C6FC165`.
+The schema-4 [ledger](dependency-validation.json) records 927 metadata packages and
+the same three selected advisory errors, zero license/source errors, and matching
+three-target source/feature boundaries. Existing advisory IDs and the inactive old
+crypto-bigint lockfile path remain unchanged. The P0.4 adoption/inventory file is
+still its historical snapshot, not current distribution evidence.
+
+Because the workspace now contains a real client package, the focused Linux server
+check must exclude **both** `mestor-platform-probe` and `mestor-embedded-tor`:
+`cargo deny --locked --format json --target x86_64-unknown-linux-gnu --exclude mestor-platform-probe --exclude mestor-embedded-tor check advisories licenses sources`.
+It exits 0 with the same unused-allowance warnings. The full workspace audit remains
+red and separate. Real Windows and Android x64 shell-process onion exchanges pass;
+production native lifecycle, channel binding, Linux deployment, physical ARM64,
+resource measurements and distribution holds remain open. See [network evidence](../qa/networking/a2-transport.md).

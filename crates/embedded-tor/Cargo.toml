@@ -1,0 +1,22 @@
+[package]
+name = "mestor-embedded-tor"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.1"
+publish = false
+license = "AGPL-3.0-only"
+
+[dependencies]
+arti-client = { version = "=0.48.0", default-features = false, features = ["tokio", "rustls", "onion-service-client", "compression", "static-sqlite"] }
+tor-hscrypto = { version = "=0.48.0", default-features = false }
+tor-rtcompat = { version = "=0.48.0", default-features = false, features = ["tokio", "rustls"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["rt", "net", "time", "sync", "io-util", "macros"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring", "tls12"] }
+fs-mistrust = "=0.16.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+mestor-protocol = { path = "../protocol" }

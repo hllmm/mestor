@@ -1,0 +1,140 @@
+use crate::{OnionService, TorConfig, TorError};
+use arti_client::{
+    BootstrapBehavior, DataStream, ErrorKind, HasKind, TorClient, config::TorClientConfigBuilder,
+};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+use tokio::sync::Semaphore;
+use tor_rtcompat::PreferredRuntime;
+
+const BOOTSTRAP_DEADLINE: Duration = Duration::from_secs(120);
+const CONNECT_DEADLINE: Duration = Duration::from_secs(60);
+const MAX_ATTEMPTS: usize = 4;
+
+/// Clones share one Arti instance, directory cache, guards, and attempt ceiling.
+/// Keep this handle for the application lifetime, including reconnects. Dropping
+/// a stream never replays application data; account/message retries belong above.
+#[derive(Clone)]
+pub struct EmbeddedTor {
+    client: Arc<TorClient<PreferredRuntime>>,
+    service: OnionService,
+    attempts: Arc<Semaphore>,
+}
+
+impl EmbeddedTor {
+    /// Initialize local state without bootstrapping. Requires an active Tokio
+    /// runtime with time and I/O enabled. Local filesystem work belongs off the UI
+    /// thread. Rejects a TLS provider installed by another component: native startup
+    /// should let this adapter install the reviewed Ring provider first.
+    pub async fn new(config: TorConfig) -> Result<Self, TorError> {
+        tokio::runtime::Handle::try_current().map_err(|_| TorError::Runtime)?;
+        static PROVIDER: OnceLock<Result<(), TorError>> = OnceLock::new();
+        PROVIDER
+            .get_or_init(|| {
+                rustls::crypto::ring::default_provider()
+                    .install_default()
+                    .map_err(|_| TorError::CryptoProvider)
+            })
+            .as_ref()
+            .map_err(|e| *e)?;
+        let root = config.storage_root;
+        let (state, cache) = tokio::task::spawn_blocking(move || crate::storage::prepare(&root))
+            .await
+            .map_err(|_| TorError::Initialization)??;
+        let mut builder = TorClientConfigBuilder::from_directories(state, cache);
+        // Never honour ARTI_FS_DISABLE_PERMISSION_CHECKS or its generic counterpart.
+        builder.storage().permissions().ignore_environment();
+        let config_arti = builder.build().map_err(|_| TorError::Configuration)?;
+        let runtime = PreferredRuntime::current().map_err(|_| TorError::Runtime)?;
+        let client = TorClient::with_runtime(runtime)
+            .config(config_arti)
+            .bootstrap_behavior(BootstrapBehavior::Manual)
+            .create_unbootstrapped_async()
+            .await
+            .map_err(|error| match error.kind() {
+                ErrorKind::FsPermissions => TorError::StoragePermissions,
+                ErrorKind::LocalResourceAlreadyInUse => TorError::StorageBusy,
+                _ => TorError::Initialization,
+            })?;
+        Ok(Self {
+            client,
+            service: config.service,
+            attempts: Arc::new(Semaphore::new(MAX_ATTEMPTS)),
+        })
+    }
+
+    pub fn service(&self) -> &OnionService {
+        &self.service
+    }
+
+    /// Deadlines bound the caller's wait. Arti's shared background bootstrap may
+    /// continue after timeout/cancellation and is reused by the next attempt.
+    pub async fn bootstrap(&self) -> Result<(), TorError> {
+        let _permit = self.attempts.try_acquire().map_err(|_| TorError::Busy)?;
+        self.bootstrap_inner().await
+    }
+
+    async fn bootstrap_inner(&self) -> Result<(), TorError> {
+        tokio::time::timeout(BOOTSTRAP_DEADLINE, self.client.bootstrap())
+            .await
+            .map_err(|_| TorError::BootstrapTimeout)?
+            .map_err(|_| TorError::Bootstrap)
+    }
+
+    /// Connect only to the configured v3 identity and virtual port. Arti's default
+    /// non-optimistic stream waits for onion connection completion before returning.
+    /// No application data is sent here. OPAQUE/channel-binding integration is a
+    /// separate, still-gated account-layer task.
+    pub async fn connect(&self) -> Result<DataStream, TorError> {
+        let _permit = self.attempts.try_acquire().map_err(|_| TorError::Busy)?;
+        self.bootstrap_inner().await?;
+        tokio::time::timeout(
+            CONNECT_DEADLINE,
+            self.client
+                .connect((self.service.hostname(), self.service.port())),
+        )
+        .await
+        .map_err(|_| TorError::ConnectTimeout)?
+        .map_err(|_| TorError::Connect)
+    }
+}
+
+impl std::fmt::Debug for EmbeddedTor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EmbeddedTor([redacted])")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn offline_initialization_shares_client_and_rejects_attempt_overflow() {
+        let service = OnionService::new(
+            "lbtgmztgmztgmztgmztgmztgmztgmztgmztgmztgmztgmztgmztmn5ad.onion",
+            9847,
+        )
+        .unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let client =
+            EmbeddedTor::new(TorConfig::new(service.clone(), parent.path().join("tor")).unwrap())
+                .await
+                .unwrap();
+        let clone = client.clone();
+        assert!(Arc::ptr_eq(&client.client, &clone.client));
+        assert!(Arc::ptr_eq(&client.attempts, &clone.attempts));
+        assert_eq!(clone.service(), &service);
+        let _permits = client
+            .attempts
+            .try_acquire_many(MAX_ATTEMPTS as u32)
+            .unwrap();
+        assert_eq!(clone.bootstrap().await, Err(TorError::Busy));
+        assert!(matches!(clone.connect().await, Err(TorError::Busy)));
+        assert!(!format!("{client:?}").contains(service.hostname()));
+        // Manual bootstrap mode: no network bootstrap or application connection
+        // is requested by this test. Busy is checked before entering either path.
+    }
+}

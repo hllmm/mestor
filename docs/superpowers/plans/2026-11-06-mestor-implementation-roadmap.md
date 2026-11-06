@@ -109,10 +109,12 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 ### A2 — Embedded Tor and authenticated service connection
 
-- [ ] Implement `crates/embedded-tor` using one reusable Arti instance and private persistent state/cache directories. Only validated `.onion` application destinations reach this adapter. Test transports are test-only and unavailable in release configuration.
+- [x] Implement `crates/embedded-tor` using one reusable Arti instance and private persistent state/cache directories. Only validated `.onion` application destinations reach this adapter. Test transports are test-only and unavailable in release configuration.
 - [ ] Add trusted-service configuration and the authenticated channel-binding construction selected by the dependency ADR. OPAQUE registration and export-key use must happen only after intended-service authentication.
 - [ ] Create `deployment/tor/torrc`, loopback-only server binding, and a manual Linux onion test deployment. A C Tor sidecar is acceptable for server hosting; clients must not require an external Tor installation.
 - [ ] Test Windows and Android bootstrap, correct onion connection, wrong-service identity, network loss, cache reuse, suspend/resume, and explicit no-clearnet fallback. Store target/device/command/result under `docs/qa/networking/`.
+
+**A2 transport increment, 2026-11-06:** the reusable client-only Arti adapter, bounded validated v3 destination configuration, private persistent directories, Windows ACL checks, and operator Hello/Ping harness are implemented. Real Windows and Android x64 **shell-process** onion exchanges pass; the initial Android timeout and permissive-shell cache-reopen rejection are retained in the [network evidence](../../qa/networking/a2-transport.md). A Linux torrc and [manual runbook](../../operations/onion-test-deployment.md) are checked in; no Linux host deployment is claimed. **A2 remains open:** authenticated application channel binding/trust provisioning, production native startup/umask, app lifecycle/network-fault qualification and physical ARM64 runtime remain. Account operations are still unavailable. See the [adapter boundary](../../architecture/embedded-tor.md).
 
 ### A3 — SQLite schema and bounded database access
 

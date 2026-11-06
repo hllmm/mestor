@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 3,
-  "capturedUtc": "2026-11-06T17:27:43.1053573Z",
+  "schemaVersion": 4,
+  "capturedUtc": "2026-11-06T18:32:38.7581739Z",
   "toolchain": "1.98.1",
-  "lockSha256": "F00ACB643DEDBDB0333B7D7FF4D56A7B0169405B79A0440819EC3AA9D5BB5D33",
+  "lockSha256": "9C509DF814FA5DAF33396746321D5C61FB9517F274AAF1CABF90D1031C6FC165",
   "lockUnchanged": true,
   "tools": {
     "deny": "0.20.2",
@@ -14,31 +14,31 @@
     "last-commit": "309392b18f6b17022f82c701f300433126901068",
     "last-updated": "2026-11-06T18:34:32+03:00"
   },
-  "metadataPackageCount": 926,
+  "metadataPackageCount": 927,
   "targets": [
     {
+      "cryptoBigint": [
+        "crypto-bigint v0.7.10"
+      ],
       "treePackageCount": 601,
-      "cryptoBigint": [
-        "crypto-bigint v0.7.10"
-      ],
       "triple": "x86_64-pc-windows-msvc",
-      "treeSha256": "8ECDA3C01930BE86AE659C64D1D35FD0D6CFC86F76C292AC3856C396200D9002"
+      "treeSha256": "CFBB013A6631E23A398FF0E991D5D530C0006320653FCFBD734F7282EC665E91"
     },
     {
+      "cryptoBigint": [
+        "crypto-bigint v0.7.10"
+      ],
       "treePackageCount": 607,
-      "cryptoBigint": [
-        "crypto-bigint v0.7.10"
-      ],
       "triple": "aarch64-linux-android",
-      "treeSha256": "A2322DFD7931EC908FB490CD9195F5932F966485C077983E12DA427D1C596BAD"
+      "treeSha256": "C897643CD92ACBEF8C62DE3535AC24AAB4DE0CCAFBE7511CB8EDCC0741223EA6"
     },
     {
-      "treePackageCount": 608,
       "cryptoBigint": [
         "crypto-bigint v0.7.10"
       ],
+      "treePackageCount": 608,
       "triple": "x86_64-linux-android",
-      "treeSha256": "8288502631D9823CDCF52872D0C17E4AA5BC2E9DB8724EB0E4C2456C518BA04E"
+      "treeSha256": "2BE86CCD1EC02B875BF149D91B083D97A5D084068FEDD2418589D3594CBB682F"
     }
   ],
   "gitSources": [
@@ -110,30 +110,9 @@
       "disposition": "OPEN in selected target graph; no ignore"
     }
   ],
-  "checks": {
-    "advisories": {
-      "errors": 3,
-      "helps": 0,
-      "notes": 0,
-      "warnings": 0
-    },
-    "licenses": {
-      "errors": 0,
-      "helps": 644,
-      "notes": 0,
-      "warnings": 0
-    },
-    "sources": {
-      "errors": 0,
-      "helps": 0,
-      "notes": 6,
-      "warnings": 0
-    }
-  },
   "serverLinuxGraph": {
     "scope": "server/protocol graph only; compile checked, not Linux runtime tested",
     "target": "x86_64-unknown-linux-gnu",
-    "excludedWorkspacePackage": "mestor-platform-probe",
     "reportSha256": "5638D8F3334A11A3374DB176064E00C1ADB116BD91811B43A8FBE37DC8833109",
     "checks": {
       "advisories": {
@@ -154,6 +133,30 @@
         "notes": 0,
         "warnings": 3
       }
+    },
+    "excludedWorkspacePackages": [
+      "mestor-platform-probe",
+      "mestor-embedded-tor"
+    ]
+  },
+  "checks": {
+    "advisories": {
+      "errors": 3,
+      "helps": 0,
+      "notes": 0,
+      "warnings": 0
+    },
+    "licenses": {
+      "errors": 0,
+      "helps": 645,
+      "notes": 0,
+      "warnings": 0
+    },
+    "sources": {
+      "errors": 0,
+      "helps": 0,
+      "notes": 6,
+      "warnings": 0
     }
   }
 }

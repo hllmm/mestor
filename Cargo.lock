@@ -4485,6 +4485,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mestor-embedded-tor"
+version = "0.1.0"
+dependencies = [
+ "arti-client",
+ "fs-mistrust",
+ "mestor-protocol",
+ "rustls",
+ "tempfile",
+ "tokio",
+ "tor-hscrypto",
+ "tor-rtcompat",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "mestor-platform-probe"
 version = "0.1.0"
 dependencies = [
