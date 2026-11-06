@@ -35,9 +35,15 @@ try {
         Invoke-CargoReport "packages-$target.txt" @('tree', '--locked', '--target', $target, '--prefix', 'none', '--format', '{p}')
         Invoke-CargoReport "metadata-$target.json" @('metadata', '--format-version', '1', '--locked', '--filter-platform', $target)
     }
-    foreach ($package in @('rusqlite', 'libsqlite3-sys', 'rustls', 'crypto-bigint', 'rsa', 'paste', 'pin-utils', 'openssl-sys', 'native-tls')) {
+    foreach ($package in @('rusqlite', 'libsqlite3-sys', 'rustls', 'rsa', 'paste', 'pin-utils', 'openssl-sys', 'native-tls')) {
         # Missing optional packages return nonzero; retain their diagnostics as evidence.
         Invoke-CargoReport "inverse-$package.txt" @('tree', '--locked', '--target', 'all', '-i', $package) -AllowFindings
+    }
+    foreach ($package in $metadata.packages | Where-Object name -eq 'crypto-bigint') {
+        # Migration can leave an inactive old version in the lockfile. Query each
+        # version explicitly so Cargo's ambiguity error cannot hide either path.
+        $spec = "crypto-bigint@$($package.version)"
+        Invoke-CargoReport "inverse-$spec.txt" @('tree', '--locked', '--target', 'all', '-i', $spec)
     }
     Invoke-CargoReport 'audit.json' @('audit', '--json') -AllowFindings
     Invoke-CargoReport 'deny.jsonl' @('deny', '--locked', '--format', 'json', 'check', 'advisories', 'licenses', 'sources') -AllowFindings

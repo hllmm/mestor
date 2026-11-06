@@ -2,7 +2,7 @@
 
 Validation date: 2026-11-06. Worktree: `.worktrees/mestor-platform-validation`, branch `mestor-platform-validation`.
 
-The shared Rust/Slint probe now builds for Windows x64, Android arm64, and Android x64. The debug APK runs on the existing Pixel_8 x64 emulator. It displays a SQLite/Postcard write-close-reopen result and accepts native touch input. It contains no account, authentication, messaging, or live Tor workflow.
+The shared Rust/Slint probe builds for Windows x64, Android arm64, and Android x64, including the remediated OPAQUE source pinned to `027abbc91115baa38b70ad3af7f5a22f072f978b`. The debug APK runs on the existing Pixel_8 x64 emulator. It displays a SQLite/Postcard write-close-reopen result and accepts native touch input. Synthetic host-only OPAQUE tests are separate from the app, which contains no account, authentication, messaging, or live Tor workflow.
 
 ## Results
 
@@ -10,8 +10,9 @@ The shared Rust/Slint probe now builds for Windows x64, Android arm64, and Andro
 | --- | --- |
 | Windows native window/input/error path | Prior Task 5 evidence retained under `.validation/task5-*`; not rerun as a UI test in this continuation |
 | Windows `cargo fmt --all --check` | Pass |
-| Windows Clippy, `--all-targets --locked -- -D warnings` | Pass after the safe-area change |
-| Windows `cargo test -p mestor-platform-probe --locked` | Pass: one persistence integration test; zero unit/doc tests |
+| Windows Clippy, `--all-targets --locked -- -D warnings` | Pass after the OPAQUE migration and new acceptance tests |
+| Windows `cargo test -p mestor-platform-probe --locked` | Pass: six OPAQUE candidate tests and one persistence integration test; zero unit/doc tests |
+| Remediated OPAQUE upstream `--lib` suite | Pass: 84 tests with `--locked --no-default-features --features ristretto255,argon2,std` |
 | Android arm64 native build | Pass, NDK 27.0.12077973, minimum API 26 |
 | Android x64 native build | Pass with the same configuration |
 | Gradle debug APK | Pass, both native ABIs packaged |
@@ -24,9 +25,9 @@ The shared Rust/Slint probe now builds for Windows x64, Android arm64, and Andro
 | Emulator force-stop/relaunch | Screen returns with `SQLite/Postcard reopen check passed.`; input label resets as expected |
 | Synthetic SQLite file | 8,192 bytes before/after restart, matching SHA-256; the probe rewrites its fixed synthetic record each launch |
 | Physical arm64 runtime | **Unverified**: no physical device attached |
-| Dependency audit | **Open**: two vulnerability advisories and two unmaintained dependency findings; licenses/sources have zero errors under the selected validation policy |
+| Dependency audit | **Open**: selected-target check has one vulnerability and two maintenance findings; full-lockfile check still flags an additional inactive old `crypto-bigint` path. License/source checks have zero errors. |
 
-The final APK is at `apps/android/android/build/outputs/apk/debug/mestor-platform-probe-debug.apk` (ignored build output). SHA-256: `6EBC65F95DC87C57BCC122DFF1EEEB9BAD663CB9DD43A71077DF1B48878A0BA7`. It is a locally debug-signed validation artifact, not a distributable messenger release.
+The current APK is at `apps/android/android/build/outputs/apk/debug/mestor-platform-probe-debug.apk` (ignored build output). SHA-256: `F24DDC378F8BE193AF0C7516B91C7E29081C05806CECA685A40F1296187AEA42`. It is a locally debug-signed validation artifact, not a distributable messenger release. Both ABI libraries, APK signature/alignment, and emulator launch were rechecked after the dependency migration; the OPAQUE acceptance flows run only on the Windows host.
 
 ## Reproduce the Android build
 
@@ -49,12 +50,14 @@ The shared screen adds Slint's `safe-area-insets` to its padding, keeping conten
 
 Screenshots were captured from the emulator using `adb exec-out screencap -p` and inspected directly. Raw build/launch/ELF/log evidence remains under ignored `.validation/`, including `android-build-final.log`, `android-final-launch.log`, `android-final-restart.log`, `android-final-logcat.txt`, and `android-elf-*.txt`. The captured final process log had no `FATAL EXCEPTION`, Rust panic, or missing native-library error. Synthetic probe data was inspected without copying account secrets or device identifiers into tracked evidence.
 
+The post-migration runs use `.validation/opaque-remediated-*` logs, including the host suite, Android build, ELF inspection, launch/input, and cold restart. Updated screenshots show the rebuilt APK. APK signature, ZIP alignment, ELF architecture/alignment, and the synthetic 8,192-byte SQLite file were rechecked; physical ARM64 and Android OPAQUE execution remain unverified.
+
 The force-stop check confirmed the process disappeared and relaunch created a new process. The [observed restart screen](evidence/android-probe-restart.png) shows the successful reopen label and reset input prompt. Capturing immediately after `am start -W` can still show Android's old task snapshot; evidence was checked again after the new screen rendered. The emulator's `uiautomator` tree did not expose Slint's text/button labels, so screen-reader accessibility remains unverified and requires separate device/TalkBack testing.
 
 Both native libraries require only Android platform libraries: `libandroid`, `libdl`, `liblog`, `libEGL`, `libGLESv2`, `libm`, and `libc`. No separate `libc++_shared.so` is required by these outputs. Compile/link success establishes candidate build compatibility, not retained crypto functionality or a completed adapter. Public dependency re-exports are not runtime OPAQUE, E2EE, or Tor tests.
 
 ## Open adoption and next work
 
-See the [dependency ledger](../architecture/dependencies.md) and [machine-readable audit record](../architecture/dependency-validation.json). Production OPAQUE remains blocked by the `crypto-bigint` advisory. Arti's RSA advisory needs a selected-feature call-path disposition; Slint/Arti maintenance findings and native notices/source offers remain open. No advisory was ignored and no dependency was silently substituted.
+See the [dependency ledger](../architecture/dependencies.md) and [machine-readable audit record](../architecture/dependency-validation.json). The private probe now selects the explicitly reviewed remediated OPAQUE revision with `crypto-bigint 0.7.10`; production adoption remains deferred. The inactive SSH optional graph retains the old `crypto-bigint` advisory in the lockfile. Arti's RSA advisory needs a selected-feature call-path disposition; Slint/Arti maintenance findings and native notices/source offers remain open. No advisory was ignored.
 
 Close those adoption decisions, test a real arm64 device, and then expand the account-foundation plan against the selected APIs. Live onion connectivity, authenticated OPAQUE registration/login, protected platform key storage, E2EE session persistence/transactions, lifecycle/notification behavior, and messenger acceptance tests remain future work. The full Subproject 0 exit gate is therefore still open despite the successful platform builds.

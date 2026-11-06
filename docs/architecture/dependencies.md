@@ -9,11 +9,11 @@ This records source acquisition, upstream cryptographic tests, and the Task 6 lo
 | Candidate | Disposition |
 | --- | --- |
 | `opaque-ke` v4.0.1 | **BLOCKED**: its normal dependency graph resolves to a `crypto-bigint` release affected by RUSTSEC-2026-0387. Do not integrate, ship, or suppress the advisory. |
-| `opaque-ke` commit `027abbc91115baa38b70ad3af7f5a22f072f978b` | **REMEDIATION REVIEW ONLY**: the source removes the affected 0.5 dependency line, but this is an unreleased `main` revision with breaking changes and a pre-release `voprf`. It is not a silent replacement for v4.0.1. |
+| `opaque-ke` commit `027abbc91115baa38b70ad3af7f5a22f072f978b` | **PRIVATE PROBE CANDIDATE SELECTED**: pinned and tested through the remediation continuation below. Its selected graph uses `crypto-bigint 0.7.10`. This remains unreleased source with pre-release `voprf`; production adoption is deferred. |
 | libsignal v0.106.2 | **PRIVATE VALIDATION CANDIDATE**: AGPL-3.0-only; Signal explicitly says use outside Signal is unsupported. Adoption remains conditional on later tests, exact-graph review, and the distribution route below. |
 | Slint 1.18.1 | **GPL ROUTE SELECTED, CONDITIONAL**: use GPL-3.0-only for the proposed AGPL-3.0-only validation package. No commercial or royalty-free license rights are assumed. Distribution requires the compliance review below. |
 
-The OPAQUE adoption decision remains blocked even if later unit tests pass. A remediated revision must be explicitly reviewed, pinned, tested, and audited before adoption. Mestor must not invent a password protocol or add a blanket advisory ignore.
+OPAQUE v4.0.1 remains rejected. The remediated revision is selected only for the private platform probe after source review, pinning, tests, and exact-graph audit. Production adoption still requires the application trust contract, supported-device KSF measurements, and remaining gates below. Mestor must not invent a password protocol or add a blanket advisory ignore.
 
 ## Immutable sources, licenses, and support
 
@@ -51,7 +51,7 @@ On resumption, the existing `.validation/upstream/opaque-ke`, `libsignal`, and `
 
 ## OPAQUE integration constraints
 
-These constraints apply to a future **remediated** candidate; they do not approve v4.0.1.
+These constraints apply to the **remediated** private probe candidate; they do not approve v4.0.1 or establish a production authentication adapter. Historical v4.0.1 API references below are supplemented by the executed migration review at the end of this ledger.
 
 ### Selected suite and features
 
@@ -276,3 +276,50 @@ The tracked [machine-readable ledger](dependency-validation.json) records immuta
 - Select AGPL-3.0-only for Mestor/Signal packages, GPL-3.0-only for Slint, and a permitted SPDX branch for other packages as checked by `deny.toml`. Preserve MPL file notices/source where applicable, Ring's ISC/Apache/BoringSSL notices, bundled SQLite provenance, and the exact Skia third-party inventory. A complete corresponding-source bundle, native notices, and license texts are still required before external distribution. No binaries are published by this task.
 
 **Task 6 result: audit executed with open findings; adoption gate remains blocked.** Windows/Android build results can advance independently as private probe evidence. Production password/backup integration and release claims must wait for the unresolved adoption and runtime gates.
+
+## OPAQUE remediation continuation — 2026-11-06
+
+The previous Task 6 snapshot above describes commit `58e8069`. The current [machine-readable ledger](dependency-validation.json), schema 2, distinguishes selected-target findings from full-lockfile findings after this migration.
+
+### Source and graph decision
+
+The official release list and `git ls-remote` were checked again. The remediation commit `027abbc91115baa38b70ad3af7f5a22f072f978b` remains upstream HEAD; the v4.1.0-pre.2 **tag** still resolves to `bc588b149eccec77914e38dd29a6a17b47018bfa` and does not contain this migration. The package still identifies itself as `4.1.0-pre.2`, so the full Git revision in the manifest and lockfile is authoritative. No newer stable remediation was found.
+
+The platform probe now explicitly pins that Git revision with `default-features = false` and only `ristretto255,argon2,std`. Its normal path is:
+
+```text
+opaque-ke @ 027abbc9
+  -> elliptic-curve 0.14.3 -> crypto-bigint 0.7.10 / ctutils 0.4.8
+  -> voprf 0.6.0-pre.2 -> elliptic-curve 0.14.3
+  -> argon2 0.6.0
+```
+
+The upstream [migration changelog](https://github.com/meta/opaque-ke/blob/027abbc91115baa38b70ad3af7f5a22f072f978b/CHANGELOG.md) and manifests were inspected, including the RNG, SHA/digest, buffer, and Argon2 changes. The fixture uses `rand 0.10.3`, `sha2 0.11.1`, Ristretto255/SHA-512/TripleDH, and explicit Argon2id v0x13 with 19,456 KiB, two iterations, one lane. Those are **functional-test parameters**, not measured production defaults. Serde, other curve/signature suites, and KEM remain disabled in this candidate. No PAKE or cryptographic primitive was implemented locally.
+
+`deny.toml` now allows the official Meta OPAQUE Git source, with an immutable manifest `rev`; no advisory ignores were added. The lockfile change was limited to the candidate migration and its required graph changes. Signal/Slint/Arti pins were retained. The resulting lock SHA-256 is `B6F97812AABCC6CE8417E01B89E010CCE146B7054FF0CD7FC0BD307BB5A9A25B`.
+
+### Executed acceptance evidence
+
+- The existing remediation checkout remained at the expected commit with a clean tracked tree. Explicit workspace exclusions let the independent upstream package run without modifying its sources or lockfile. `cargo +1.98.1 test --manifest-path .validation/upstream/opaque-ke-fixed-review/Cargo.toml --locked --no-default-features --features ristretto255,argon2,std --lib` passed **84 tests**, including the RFC 9807 vector dispatcher and `ksf::tests::argon2_matches_0_5_3_output`. The test phase took 13.38 seconds; this is not a KSF benchmark.
+- `crates/platform-probe/tests/opaque_candidate.rs` adds **six host acceptance tests**. They exercise registration and login through serialized wire messages and saved client/server handshake state, a synthetic password-record file reload and repeated login, matching client/server session keys, recovery of the same enrollment export key, wrong-password rejection, separate context/client-identity/server-identity mismatches, changed KSF parameters/credential identifier, and rejection of an unexpected pinned server key. Independently randomized registrations use the **same server setup, identities, password, credential ID, and KSF** and must yield different export keys. No keys are printed by assertions.
+- The trusted server key in these fixtures is local synthetic test data. The helper returns an export key only after client AKE verification, pin checking, and server verification of the client's final message. This is not a network trust bootstrap, a service-key rotation policy, or a production authentication adapter.
+- Both native Android ABI builds and Gradle APK packaging pass with the new locked candidate. Windows formatting, Clippy, and full probe tests are recorded in the updated [platform report](../build/platform-probe.md). Host acceptance tests were not executed as Android crypto tests; Android startup only exercises the existing storage/UI probe.
+
+The remediated API retains `Identifiers`, client finish KSF/context parameters, and server login start/finish parameters. Inspection of `src/key_exchange/tripledh.rs::finish_ke` confirms it still checks the MAC saved in KE2 state without recomputing context/identity from finish-time arguments. The binding caveat in the historical API review remains applicable.
+
+### Audit result and remaining gates
+
+The revised audit script queries every locked `crypto-bigint` version explicitly. This avoids an ambiguous package selector concealing an old or new path.
+
+| Check | Result |
+| --- | --- |
+| Selected Windows / Android arm64 / Android x64 package trees | Only `crypto-bigint 0.7.10` is active; 597 / 603 / 604 unique package lines respectively |
+| Target-filtered cargo-deny | **Exit 1**, three open findings: RSA vulnerability, `paste` maintenance, `pin-utils` maintenance; zero license/source errors |
+| Full-lockfile cargo-audit | **Exit 1**, still reports both vulnerability IDs and the maintenance warnings |
+| Old `crypto-bigint 0.5.5` | Retained as an inactive optional dependency through `ssh-key-fork-arti 0.6.7` → P-256/P-384/P-521 0.13 → `elliptic-curve 0.13.8`; inverse selected-tree query prints nothing |
+
+The old optional graph was verified through Cargo metadata and the SSH package's optional curve declarations. It was not manually deleted from `Cargo.lock`, suppressed, or described as fixed globally. Enabling SSH ECDSA or otherwise changing features/targets requires a fresh audit; the raw audit gate remains red.
+
+RSA remains open: the inspected `tor-llcrypto` wrapper exposes private-key generation/signing, and `tor-key-forge/src/ssh.rs` accepts/imports RSA keypairs. Its presence cannot be dismissed based solely on the public verification use case or an outdated module comment. A complete selected-feature call-path disposition and the two maintenance decisions remain future work.
+
+**Decision:** select the remediated revision for private probe validation only; reject the old OPAQUE candidate. Production authentication/backup adoption remains deferred because the revision is unreleased, VOPRF is pre-release, physical ARM64 KSF measurements and application trust/rotation contracts are missing, and audit/distribution gates remain open. Passing functional tests does not establish constant-time behavior on supported CPUs or replace external cryptographic review.

@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 arti-client = { version = "=0.48.0", default-features = false, features = ["tokio", "rustls", "onion-service-client", "compression", "static-sqlite"] }
-opaque-ke = { version = "=4.0.1", features = ["argon2"] }
+opaque-ke = { git = "https://github.com/meta/opaque-ke.git", rev = "027abbc91115baa38b70ad3af7f5a22f072f978b", default-features = false, features = ["ristretto255", "argon2", "std"] }
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal.git", tag = "v0.106.2" }
 tokio = { version = "=1.54.1", features = ["rt", "net", "time"] }
 rusqlite = { version = "=0.40.2", features = ["bundled"] }
@@ -32,3 +32,5 @@ slint = { version = "=1.18.1", default-features = false, features = ["std", "com
 
 [dev-dependencies]
 tempfile = "=3.27.0"
+rand = "=0.10.3"
+sha2 = "=0.11.1"
