@@ -1,0 +1,180 @@
+# Mestor dependency validation ledger
+
+Validation date: 2026-11-06
+
+This is the Task 2 source-acquisition and adoption-risk record for the private Mestor platform-validation probe. It is not release authorization, legal advice, an upstream support agreement, or the full dependency audit assigned to Task 6. No upstream build or cryptographic test was run in this task.
+
+## Adoption summary
+
+| Candidate | Disposition |
+| --- | --- |
+| `opaque-ke` v4.0.1 | **BLOCKED**: its normal dependency graph resolves to a `crypto-bigint` release affected by RUSTSEC-2026-0387. Do not integrate, ship, or suppress the advisory. |
+| `opaque-ke` commit `027abbc91115baa38b70ad3af7f5a22f072f978b` | **REMEDIATION REVIEW ONLY**: the source removes the affected 0.5 dependency line, but this is an unreleased `main` revision with breaking changes and a pre-release `voprf`. It is not a silent replacement for v4.0.1. |
+| libsignal v0.106.2 | **PRIVATE VALIDATION CANDIDATE**: AGPL-3.0-only; Signal explicitly says use outside Signal is unsupported. Adoption remains conditional on later tests, exact-graph review, and the distribution route below. |
+| Slint 1.18.1 | **GPL ROUTE SELECTED, CONDITIONAL**: use GPL-3.0-only for the proposed AGPL-3.0-only validation package. No commercial or royalty-free license rights are assumed. Distribution requires the compliance review below. |
+
+The OPAQUE adoption decision remains blocked even if later unit tests pass. A remediated revision must be explicitly reviewed, pinned, tested, and audited before adoption. Mestor must not invent a password protocol or add a blanket advisory ignore.
+
+## Immutable sources, licenses, and support
+
+On resumption, the existing `.validation/upstream/opaque-ke`, `libsignal`, and `opaque-ke-fixed-review` checkouts were retained, not overwritten or recloned. `git remote -v` confirmed `https://github.com/meta/opaque-ke.git` for both OPAQUE checkouts and `https://github.com/signalapp/libsignal.git` for libsignal. Each `HEAD` matched the commit recorded below; the requested v4.0.1/v0.106.2 local tags resolved to those same commits, and all three upstream tracked working trees were clean. Repository ignore rules exclude `.validation/`.
+
+### OPAQUE
+
+- Requested candidate: `opaque-ke` **v4.0.1**, commit **`75fe4cdddb7946440054da0c8e7cdd73828af3f9`**.
+  - [Source at immutable commit](https://github.com/meta/opaque-ke/tree/75fe4cdddb7946440054da0c8e7cdd73828af3f9)
+  - [Versioned API documentation](https://docs.rs/opaque-ke/4.0.1/opaque_ke/)
+  - Official license choice: [MIT](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/LICENSE-MIT) OR [Apache-2.0](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/LICENSE-APACHE). Use and preserve the Apache-2.0 notice for the proposed package unless the exact-graph review selects and documents otherwise.
+  - Official project/support channel: [repository issues](https://github.com/meta/opaque-ke/issues). No Mestor-specific support commitment was identified.
+  - The README's NCC Group audit covered v0.5.0, with fixes incorporated in v1.2.0; it is not evidence that v4.0.1 or the remediation revision is free of vulnerabilities.
+- Remediation review: **commit `027abbc91115baa38b70ad3af7f5a22f072f978b`**, on `main` when acquired.
+  - [Source at immutable commit](https://github.com/meta/opaque-ke/tree/027abbc91115baa38b70ad3af7f5a22f072f978b)
+  - The pinned [Unreleased changelog](https://github.com/meta/opaque-ke/blob/027abbc91115baa38b70ad3af7f5a22f072f978b/CHANGELOG.md) credits [upstream PR #428](https://github.com/meta/opaque-ke/pull/428) and #427 for the migration. The local commit is dated 2026-11-05 and describes migration follow-ups, including removal of the advisory ignore; it is not itself a release tag.
+  - This is not the v4.1.0-pre.2 tag. That tag resolves to `bc588b149eccec77914e38dd29a6a17b47018bfa` and still declares `elliptic-curve` 0.13, so it is not a remediation for this advisory path.
+
+### libsignal
+
+- Candidate: **v0.106.2**, commit **`850942581c06fa65c0323fd52029afa02fa1a1ba`**.
+  - [Source at immutable commit](https://github.com/signalapp/libsignal/tree/850942581c06fa65c0323fd52029afa02fa1a1ba)
+  - [AGPL-3.0-only license](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/LICENSE) and [workspace license declaration](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/Cargo.toml)
+  - [Official support/build statement](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/README.md#overview): “Use outside of Signal is unsupported.” Its Maven and npm publication instructions explicitly describe packages as being for Signal's own use; their availability is not third-party support.
+  - [Upstream third-party acknowledgment process](https://github.com/signalapp/libsignal/tree/850942581c06fa65c0323fd52029afa02fa1a1ba/acknowledgments) and [project issues](https://github.com/signalapp/libsignal/issues).
+- The checkout's `rust-toolchain` contains exactly `1.98.1`. The workspace manifest's minimum is Rust 1.93.1.
+
+### Slint
+
+- Candidate: **1.18.1**, lightweight tag v1.18.1 at commit **`372cf0ee5577c3dfec309a45e7b778ba4e81b734`**. The commit was resolved with `git ls-remote`; no Slint checkout was needed for this source-level review.
+  - [Source and versioned licensing](https://github.com/slint-ui/slint/tree/372cf0ee5577c3dfec309a45e7b778ba4e81b734)
+  - [Official license selection](https://github.com/slint-ui/slint/blob/372cf0ee5577c3dfec309a45e7b778ba4e81b734/LICENSE.md): `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`.
+  - [Official project/support site](https://slint.dev/) and [repository issues](https://github.com/slint-ui/slint/issues).
+- Select **GPL-3.0-only**. Do not rely on the royalty-free route's separate restrictions or claim a commercial license. Slint's manifest declares Rust 1.92, which is compatible with the validation toolchain.
+
+## OPAQUE integration constraints
+
+These constraints apply to a future **remediated** candidate; they do not approve v4.0.1.
+
+### Selected suite and features
+
+- OPRF: `opaque_ke::Ristretto255`.
+- Key exchange: `opaque_ke::TripleDh<opaque_ke::Ristretto255, sha2::Sha512>`.
+- KSF: the same-crate `opaque_ke::argon2::Argon2<'static>`, explicitly instantiated as Argon2id, version 0x13, with measured parameters. Do not use `ksf::Identity` outside test vectors.
+- Cargo selection: `default-features = false` with `ristretto255`, `argon2`, and `std`. Leave `serde`, `curve25519`, `ecdsa`, `ed25519`, and, where present, `kem` disabled. Use the crate's explicit `serialize`/`deserialize` APIs rather than enabling serde by default.
+- Align the direct `sha2`, `rand`, buffer, and Argon2 APIs with the chosen OPAQUE revision. v4.0.1 and the remediation revision use different RustCrypto/rand generations; compatibility must not be patched ad hoc.
+
+Versioned evidence: [suite example and warning against Identity](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/src/lib.rs#L18-L47), [feature declarations](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/Cargo.toml#L15-L63), and [Argon2 KSF implementation](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/src/ksf.rs#L37-L47).
+
+### Export-key and authentication binding
+
+- Authenticate the **intended service before registration** over a server-authenticated channel with confidentiality and integrity, as required by [RFC 9807 section 3.2](https://www.rfc-editor.org/rfc/rfc9807.html#section-3.2). OPAQUE registration does not bootstrap trust in an arbitrary endpoint. [Section 6](https://www.rfc-editor.org/rfc/rfc9807.html#section-6) also forbids using a login `export_key` before authenticating the AKE peer. A returned key is not, by itself, evidence of the intended service's identity.
+- The `export_key` is returned at client registration finish and client login finish, distinct from the per-login `session_key`. Registration/login equality is for the **same enrollment/envelope**, same password, cipher suite, server/account OPRF context, and KSF algorithm/parameters, with consistent authenticated identities. It is not equality across independent registrations: envelope creation samples a fresh nonce included in export-key derivation. The export key retains password-equivalent secrecy and must never be sent to the server or logged. Upstream test coverage of these properties remains Task 3 work.
+- Use the export key only after the applicable peer-authentication checks, through a separately specified, versioned KDF with domain-separated `info` for Mestor's data-encryption key. Use a reviewed AEAD with fresh nonces, and zeroize secret intermediates. Do not reuse the OPAQUE session key as the storage key.
+- Supply canonical, stable client/server `Identifiers` at client registration finish, server login start, and client login finish. Supply the agreed application/protocol `context` at server login start and client login finish. In v4.0.1 the public `ServerLogin::finish(self, message, parameters: ServerLoginParameters)` also accepts identifiers/context. **For the selected TripleDH, finish verifies the expected MAC saved in KE2 state; its identifiers/context arguments are not used to recompute the transcript.** Binding occurs at start/client finish, not through a new finish-time context check. Retain the correct per-attempt state and consistent parameters; require transcript/identity mismatch to fail closed, but do not claim that changing only finish-time context is detected.
+- Ensure the credential identifier used for server registration start identifies the same database record used for the final registration upload and later login. Protect registration uploads and persisted password records as password-hash-equivalent sensitive data.
+- Compare registration and login `server_s_pk` values against the expected server identity established through the authenticated registration route. The upstream consistency check is useful but does not authenticate initial enrollment or establish trust in a key obtained from the same unauthenticated endpoint. Protect the persisted server private key and OPRF seed; do not serialize them into client artifacts or validation evidence.
+- **Application channel binding remains unsettled:** the trusted service-identity source, canonical identity/context encodings, binding of the transport endpoint to the OPAQUE server key, and key-rotation/recovery rules need a reviewed application contract before account integration. The source/API review here does not implement or validate that contract, and a context label alone is not transport authentication.
+
+Versioned evidence: [export-key documentation](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/src/lib.rs#L623-L645), [server consistency check](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/src/lib.rs#L540-L620), [custom identifiers and context](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/src/lib.rs#L709-L960), [nonce/export-key/AAD derivation](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/src/envelope.rs#L109-L245), [server finish API](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/src/opaque.rs#L796-L817), and [TripleDH transcript, state, and MAC verification](https://github.com/meta/opaque-ke/blob/75fe4cdddb7946440054da0c8e7cdd73828af3f9/src/key_exchange/tripledh.rs#L163-L341). Recheck these APIs when approving a remediated revision.
+
+### Argon2 parameter measurement plan
+
+1. Obtain Argon2 through `opaque_ke::argon2` so there is exactly one intended Argon2 API/version in the OPAQUE path. Construct `Params::new(m_cost_kib, t_cost, p_cost, None)` explicitly and select `Algorithm::Argon2id` and `Version::V0x13`; do not rely on unstated defaults.
+2. Benchmark the actual `Ksf::hash` path used by registration finish and login finish, plus end-to-end client operations. Use release optimizations and the final target feature set, fixed test input, warmups, repeated samples, and peak-memory observation. Record median and p95 latency rather than a single best run.
+3. Measure on the Windows x86_64 host and the lowest supported Android ARM64 device class. Use the x86_64 Android emulator for functional coverage only, not as evidence of ARM64 device performance. Do not record device serials, user passwords, or other local device data.
+4. Start with a reviewed candidate grid of 19,456, 32,768, and 65,536 KiB memory; 2, 3, and 4 iterations; and one lane, adding lanes only when supported-device measurements justify them. Before the benchmark, set explicit latency and peak-memory budgets. Select the strongest candidate whose p95 latency and memory fit those budgets; if none fits, keep adoption blocked rather than silently weakening the KSF.
+5. Store a KSF algorithm/version/parameter identifier with each registration record, use identical parameters for registration and login, and test wrong-password and parameter-mismatch failure. Changing KSF parameters changes the export key, so migration requires an explicit old-key recovery/re-encryption design and compatibility tests.
+6. Re-run the measurements for the final remediated OPAQUE/Argon2 revision and on release package binaries. The v4.0.1 documentation's example parameters are illustrative, not an approved Mestor setting.
+
+## RUSTSEC-2026-0387 assessment
+
+### Primary-source facts
+
+- [RustSec advisory RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html), published 2026-10-23, classifies a `crypto-bigint` crypto failure and declares **patched versions `>=0.7.6`**.
+- Operations intended to be constant-time can execute secret-dependent branches depending on compiler and target CPU. Affected areas include subtraction, zero counting, division, Montgomery multiplication, `UintRef` equality, and inversion. Timing or microarchitectural observation can leak secret arithmetic information; practical exploitability depends on the downstream algorithm and observation conditions.
+- The advisory links [upstream PR #1365](https://github.com/RustCrypto/crypto-bigint/pull/1365) and identifies v0.7.6 as the remediation. Its Resolution section reports updated `ctutils`, removal of the identified branches, and BINSEC/`cargo checkct` regression coverage. No patched 0.5 release is identified by the advisory.
+
+### Actual v4.0.1 path and reachability
+
+The v4.0.1 manifest has a non-optional `elliptic-curve = "0.13"` dependency and `voprf = "0.5"`. A normal-dependency inverse-tree probe on 2026-11-06 with `default-features = false` and `ristretto255,argon2,std` resolved:
+
+```text
+opaque-ke v4.0.1 -> elliptic-curve v0.13.8 -> crypto-bigint v0.5.5
+opaque-ke v4.0.1 -> voprf v0.5.0 -> elliptic-curve v0.13.8 -> crypto-bigint v0.5.5
+```
+
+The versioned source's generic NIST-curve implementation imports `NonZeroScalar`, `SecretKey`, scalar arithmetic, and point operations from `elliptic_curve`. Selecting Ristretto255 avoids intentionally selecting that NIST implementation, but both normal dependency edges remain. This source review did not prove that every affected operation is unreachable on every compiler/CPU, and no timing exploitability test was performed. Therefore Ristretto selection is **not** a basis for an advisory ignore or a claim that v4.0.1 is unaffected.
+
+### Remediation decision
+
+- Keep v4.0.1 adoption **blocked**. Do not add RUSTSEC-2026-0387 to an ignore list, hide it behind a successful test, or force an API-incompatible `crypto-bigint` override into the 0.13 stack.
+- Reviewed remediation candidate: commit `027abbc91115baa38b70ad3af7f5a22f072f978b`, containing the upstream migration credited to PR #428 and follow-ups. Its changelog explicitly describes removal of `crypto-bigint` 0.5; its manifest uses `elliptic-curve` 0.14.3 and `voprf` 0.6.0-pre.2; its `deny.toml` does not ignore RUSTSEC-2026-0387.
+- The equivalent selected-feature probe at that commit resolved `crypto-bigint` **0.7.10** and `ctutils` **0.4.8**, which satisfy this advisory's patched constraint at review time. These are observed resolutions, not new Mestor pins or a completed transitive audit.
+- The remediation revision is still marked `4.1.0-pre.2` in its manifest with an Unreleased changelog. It has breaking buffer/rand/API changes and a pre-release `voprf`. Upstream compatibility/CI statements were reviewed as claims, not reproduced locally.
+- Before any adoption, explicitly approve and pin the exact remediated commit or a later stable fixed release; run the planned upstream and Mestor tests with Rust 1.98.1; verify protocol vectors, stored-record and export-key compatibility; and lock/audit the exact graph in Task 6. If that candidate is not approved, evaluate another established, maintained RFC 9807 implementation under the same requirements. Do not design a new PAKE.
+
+## License, native-code, and packaging review
+
+### Distribution decision
+
+- Mestor-owned validation-package code is proposed as **AGPL-3.0-only**. This agrees with libsignal's license and is the package decision to carry into release review; it does not relicense third-party components.
+- Slint's **GPL-3.0-only** option is the selected route. The [GNU license FAQ](https://www.gnu.org/licenses/gpl-faq.html#AGPLGPL) and [AGPL section 13](https://www.gnu.org/licenses/agpl-3.0.html) explicitly permit GPLv3/AGPLv3 linking or combination. Preserve each component's own license, copyright, and applicable terms rather than claiming that Slint or libsignal has been relicensed.
+- `opaque-ke` remains under the selected permissive Apache-2.0 terms. Direct and transitive license compatibility must still be checked against the exact Mestor graph and target packages in Task 6.
+- This private source probe does not authorize binary/source release or imply support from Meta, Signal, Slint, RustCrypto, or any transitive maintainer.
+
+### Source-review findings, not a resolved-graph audit
+
+- `opaque-ke` v4.0.1 is Rust `no_std` code and denies unsafe code outside tests. The selected features introduce RustCrypto, `voprf`, and Argon2 dependencies. The normal OPAQUE advisory path is recorded above; all other exact versions and licenses remain for Task 6.
+- libsignal's Rust protocol crate directly uses `libsignal-core`, `signal-crypto`, `libcrux-ml-kem`, `spqr`, `prost`, RustCrypto primitives, and other workspace/crates.io dependencies. The workspace also declares git dependencies on Signal's `boring` fork at `signal-v5.3.0` and `SparsePostQuantumRatchet` at `v1.6.0`. Their exact commits and inclusion in each Mestor target must be locked and checked later.
+- Native code cannot be dismissed as “Rust-only.” libsignal's workspace/acknowledgments include `boring-sys`/BoringSSL and `ring`; JNI produces a `cdylib`, and Node packages native `.node` prebuilds. Whether BoringSSL, ring, media, networking, and bridge code is present in Mestor's minimal target graph must be established rather than assumed. Platform notices must include every actually shipped native component.
+- libsignal's [protocol build script](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/rust/protocol/build.rs) invokes `prost-build`/`protoc`. Its general documented prerequisites include Clang, libclang, CMake, Make, protoc, Python 3.11+, and git; this task does not establish every prerequisite's necessity or availability for the eventual minimal graph.
+- **Separate upstream binding builds from Mestor's route.** libsignal's [Java/Android instructions](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/README.md#javaandroid) specify JDK 21 for its Java/JNI/JAR/AAR build. Its Node binding uses Node/npm, Python build orchestration, and Neon; neither binding path is selected here. Mestor's approved plan instead links the Rust `libsignal-protocol` crate into the Slint NativeActivity `cdylib`, compiles via cargo-ndk, and packages with **Mestor's Gradle 8.9 / AGP 8.7.3 wrapper and JDK 17**. [AGP 8.7's compatibility table](https://developer.android.com/build/releases/past-releases/agp-8-7-0-release-notes#compatibility) specifies JDK 17 and Gradle 8.9. No reviewed source establishes a JDK 21 requirement for that route; JDK 17 is not an identified blocker. Actual native/packaging compatibility remains untested. If the Java/AAR route is later selected, revisit JDK 21 and upstream's exclusions for desktop libraries in `libsignal-client`; those are not requirements of the current Rust-only libsignal integration.
+- libsignal v0.106.2 pins `cargo-about` 0.8.2 for acknowledgments. Its `about.toml` accepts AGPL/MIT/Apache/BSD/ISC/MPL/Zlib and other listed licenses, contains explicit clarifications for BoringSSL/libcrux and other crates, and enables a ring workaround. Reuse these as evidence inputs, not as Mestor's completed notice file; inspect platform output for synthesized or missing licenses.
+- **Slint features are target-specific.** Windows uses `default-features = false`, `backend-winit`, and `renderer-software` (plus the planned `std`, `compat-1-2`, and `accessibility`); Qt and Skia are not selected for Windows. Android instead uses `backend-android-activity-06`, which selects android-activity 0.6's **NativeActivity** path. The Android backend has a non-optional `i-slint-renderer-skia` dependency, and the selector explicitly rejects other renderers. Android is **not software-only or Skia-free**; retain **minimum API 26** in the planned wrapper/cargo-ndk invocation. Skia's native code, licenses/notices, build inputs, and packaged libraries are therefore mandatory Android review items, not optional extras to defer indefinitely. Final target graphs and builds must verify the actual native API/linkage requirements.
+- Slint's Android backend also builds its own Java helper and DEX, despite Mestor not using libsignal's Java binding. Its versioned build script targets Java 8 bytecode and warns about JDK 21 with older SDK build tools; the NativeActivity route is not a claim that no JDK/Android Java tooling is needed. Keep the planned JDK 17 and SDK build-tools baseline, subject to later build verification.
+
+Versioned packaging evidence: [libsignal protocol manifest](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/rust/protocol/Cargo.toml), [acknowledgment policy](https://github.com/signalapp/libsignal/blob/850942581c06fa65c0323fd52029afa02fa1a1ba/acknowledgments/about.toml), Slint 1.18.1's [feature manifest](https://github.com/slint-ui/slint/blob/372cf0ee5577c3dfec309a45e7b778ba4e81b734/api/rs/slint/Cargo.toml), [Android backend manifest](https://github.com/slint-ui/slint/blob/372cf0ee5577c3dfec309a45e7b778ba4e81b734/internal/backends/android-activity/Cargo.toml), [renderer selection](https://github.com/slint-ui/slint/blob/372cf0ee5577c3dfec309a45e7b778ba4e81b734/internal/backends/selector/api.rs), and [Java/DEX build script](https://github.com/slint-ui/slint/blob/372cf0ee5577c3dfec309a45e7b778ba4e81b734/internal/backends/android-activity/build.rs). Slint source was read from its published 1.18.1 crate archives; their VCS metadata identifies the commit above. The Mestor API-26/JDK-17/Gradle route is recorded in the [approved platform plan](../superpowers/plans/2026-11-06-mestor-platform-validation.md#task-7--package-the-same-native-library-as-an-android-probe), not a completed Android build.
+
+### Proposed corresponding-source route before any distribution
+
+1. Keep the probe private until security adoption, package licensing, and target graph gates pass. Successful tests alone do not open these gates.
+2. Have release/legal review confirm AGPL-3.0-only for Mestor-owned code and the selected Slint GPL-3.0-only route for the actual combined artifacts, including any network-interaction behavior.
+3. Publish or otherwise validly convey the complete corresponding source for every distributed object artifact: Mestor source, exact lockfiles and commits, build/packaging scripts, local patches, and required Rust/git/native third-party source. A vendored, reproducible source archive is preferred; links to upstream homepages alone are not the corresponding-source offer.
+4. Include the applicable AGPL/GPL/Apache/MIT/BSD/other license texts and copyright notices, generated per target from the exact graph. Preserve upstream acknowledgment inputs and add all native/renderer/packaging notices. Never include secrets, signing keys, user data, device serials, or local `.validation` checkouts in a release archive.
+5. For object-code distribution, satisfy the applicable corresponding-source mechanism. If modified AGPL-covered software interacts with users remotely over a network, provide those users an opportunity to receive its corresponding source under section 13. Document the durable source location/offer in the artifact and about UI.
+6. Rebuild from the proposed source package in a clean environment and verify that the source and binaries match the reviewed commits before release.
+
+## Toolchain verification
+
+The prior installation was retained. Fresh read-only checks through PowerShell 7.6.9 confirmed the exact toolchain, rustfmt, Clippy, and all three required targets; no installation, toolchain downgrade, or default-toolchain change was needed:
+
+```text
+rustc +1.98.1 --version --verbose
+rustup component list --toolchain 1.98.1 --installed
+rustup target list --toolchain 1.98.1 --installed
+cargo +1.98.1 fmt --version
+cargo +1.98.1 clippy --version
+```
+
+Observed versions:
+
+```text
+rustc 1.98.1 (48a229cea 2026-09-01)
+rustfmt 1.9.0-stable (48a229ceae 2026-09-01)
+clippy 0.1.98 (48a229ceae 2026-09-01)
+```
+
+`rustc +1.98.1 --version --verbose` reported commit `48a229ceaefd4985c50990b14116b6d856af0985`, host `x86_64-pc-windows-msvc`, and LLVM 22.1.8. `rustup target list --toolchain 1.98.1 --installed` reported exactly:
+
+```text
+aarch64-linux-android
+x86_64-linux-android
+x86_64-pc-windows-msvc
+```
+
+The installed component list contains `cargo`, `rustc`, `rustfmt`, and `clippy` for `x86_64-pc-windows-msvc`, plus `rust-std` for each target above. Target installation is not evidence of successful compilation or execution on those targets.
+
+## Evidence boundary and next gates
+
+- Local source and resolution evidence is under ignored `.validation/upstream/`; it is not release content and must not be committed.
+- `cargo tree` was used only to answer the two advisory-path questions above. Prior review-time lock resolutions in the ignored checkouts were reused on resumption with `cargo +1.98.1 tree --manifest-path <existing-checkout>/Cargo.toml --locked --offline --no-default-features --features ristretto255,argon2,std -e normal -i crypto-bigint`, and with `-i ctutils` for the remediation checkout. All three queries succeeded without changing the locks or downloading/installing dependencies. This was not a build, test, `cargo audit`, exhaustive feature/target matrix, native-binary inventory, or full license audit.
+- Later tasks must run the upstream cryptographic tests, define and test the Mestor probe, audit exact locked dependency graphs and notices, package Android artifacts, and validate runtime behavior. Those tasks have not been started here.
+- OPAQUE adoption stays blocked until the remediated revision is explicitly approved through those gates. libsignal/Slint adoption and all external distribution stay conditional on the same exact-graph and source-offer review.
