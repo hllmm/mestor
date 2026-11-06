@@ -1,0 +1,255 @@
+{
+  "sources": [
+    {
+      "path": "src/channel/handshake.rs",
+      "version": "0.48.0",
+      "sha256": "4F37570FBA29EC4F2FA55269BD7D31A2A1326CA00590616F3A322DAA6B6CD265",
+      "package": "tor-proto"
+    },
+    {
+      "path": "src/lib.rs",
+      "version": "0.48.0",
+      "sha256": "D1191CB0695242B8F829BB8AFF1256F62FA9E922711715C5781062FD4F58623C",
+      "package": "tor-proto"
+    },
+    {
+      "path": "src/pk/rsa.rs",
+      "version": "0.48.0",
+      "sha256": "4267539FAEB5E866DC323978119B75C8AC51FEED5FD15288E9A2CB883B3CC874",
+      "package": "tor-llcrypto"
+    },
+    {
+      "path": "src/rsa/encode.rs",
+      "version": "0.48.0",
+      "sha256": "7EE32ED083BB06A13D8F4E22DC2A1F7164FF5A3F2CBA6EDC74F1C00D1C6AF58F",
+      "package": "tor-cert"
+    },
+    {
+      "path": "src/rsa.rs",
+      "version": "0.48.0",
+      "sha256": "89068C176705CA3E554A40732A658C7257D8982F87F61C0217A3109C7BCCAB8E",
+      "package": "tor-cert"
+    },
+    {
+      "path": "src/doc/routerdesc.rs",
+      "version": "0.48.0",
+      "sha256": "58A29CAFA570D80E12250D42370DF07ECD27D12A5697773CCDA1F7FAF3120A73",
+      "package": "tor-netdoc"
+    },
+    {
+      "path": "src/doc/authcert.rs",
+      "version": "0.48.0",
+      "sha256": "46D978BC35BA445D72F8D37B0EAB1E3471F082937DBE0C52AEFF473F1623370E",
+      "package": "tor-netdoc"
+    },
+    {
+      "path": "src/types/misc.rs",
+      "version": "0.48.0",
+      "sha256": "017DEB87F29BE7D7BF99943986E61AB58D673141FA6B6DDCA2947D21DC4A2329",
+      "package": "tor-netdoc"
+    },
+    {
+      "path": "src/ssh.rs",
+      "version": "0.48.0",
+      "sha256": "DA48612CAF20680AA87123DDA0AA3782490AFD04F67FE5B66B9040F3DB1E3F07",
+      "package": "tor-key-forge"
+    },
+    {
+      "path": "src/traits.rs",
+      "version": "0.48.0",
+      "sha256": "FF8E5F06737A13D6A0F9BA59E3C78F0CA675962033D4DAEFAB045719EE3CE15F",
+      "package": "tor-key-forge"
+    },
+    {
+      "path": "src/keystore/arti/ssh.rs",
+      "version": "0.48.0",
+      "sha256": "4C891E2CF1AD1F0AABCBC020F6574F06396B9A6EC371AAD996547199A1803944",
+      "package": "tor-keymgr"
+    },
+    {
+      "path": "src/private/rsa.rs",
+      "version": "0.6.7",
+      "sha256": "64FB95186AC19B51AD36145583109BCCAE4E31E467D88DBF582885B150D74F3E",
+      "package": "ssh-key-fork-arti"
+    },
+    {
+      "path": "src/lib.rs",
+      "version": "0.1.1",
+      "sha256": "73DA86E5856B1FA0A055D3857F284FFCF31B5189A06E15E1F270C041BA263CA2",
+      "package": "spin_on"
+    },
+    {
+      "path": "src/stack_pin.rs",
+      "version": "0.1.1",
+      "sha256": "82686670D903173FD8325F286122D6F45D8E09F9EEFD80413EA22E1BDF1DE0AA",
+      "package": "pin-utils"
+    },
+    {
+      "path": "src/lib.rs",
+      "version": "1.0.15",
+      "sha256": "12A0578BB1D011AE759A94AA4850E970FC1C74102D1EDE62B9F405675D7E182E",
+      "package": "paste"
+    },
+    {
+      "sha256": "268822B35B2B306C9DBCAD29AEFD0CFD0A4FE55A07A948CA4132A238E144E0F2",
+      "path": "lib.rs",
+      "package": "slint-macros",
+      "version": "1.18.1"
+    },
+    {
+      "sha256": "B19DA1C38D38A021E05E3C8D8708D4B3E82818F57FCF8B32B59E7242B2FE0C1A",
+      "path": "lib.rs",
+      "package": "i-slint-renderer-skia",
+      "version": "1.18.1"
+    },
+    {
+      "sha256": "F84ED09139D8E0B529AD62919053962F0BDF4D3C0539031DA49865DD16E7BEF8",
+      "path": "wgpu_30_surface.rs",
+      "package": "i-slint-renderer-skia",
+      "version": "1.18.1"
+    },
+    {
+      "sha256": "6348EF9CC0238FD2F4003222965F9AF077A90D871117169B2939F2180478F3C0",
+      "path": "wgpu_29_surface.rs",
+      "package": "i-slint-renderer-skia",
+      "version": "1.18.1"
+    }
+  ],
+  "schemaVersion": 1,
+  "packages": [
+    {
+      "name": "arti-client",
+      "version": "0.48.0",
+      "features": [
+        "__is_nonadditive",
+        "compression",
+        "onion-service-client",
+        "rustls",
+        "static-sqlite",
+        "tokio",
+        "tor-hsclient",
+        "tor-hscrypto"
+      ]
+    },
+    {
+      "name": "tor-proto",
+      "version": "0.48.0",
+      "features": [
+        "default",
+        "hs-client",
+        "hs-common",
+        "send-control-msg",
+        "tokio",
+        "tokio-crate",
+        "tokio-util",
+        "tor-hscrypto"
+      ]
+    },
+    {
+      "name": "tor-netdoc",
+      "version": "0.48.0",
+      "features": [
+        "__is_experimental",
+        "default",
+        "encode",
+        "hs-client",
+        "hs-common",
+        "incomplete",
+        "tor-hscrypto",
+        "tor-linkspec",
+        "tor-units"
+      ]
+    },
+    {
+      "name": "tor-cert",
+      "version": "0.48.0",
+      "features": [
+        "__is_experimental",
+        "default",
+        "experimental-api"
+      ]
+    },
+    {
+      "name": "tor-llcrypto",
+      "version": "0.48.0",
+      "features": [
+        "__is_experimental",
+        "cvt-x25519",
+        "default",
+        "hsv3-client",
+        "hsv3-service",
+        "keymgr",
+        "memquota-memcost",
+        "tor-memquota-cost"
+      ]
+    },
+    {
+      "name": "tor-key-forge",
+      "version": "0.48.0",
+      "features": [
+        "default"
+      ]
+    },
+    {
+      "name": "tor-keymgr",
+      "version": "0.48.0",
+      "features": [
+        "data-encoding",
+        "default",
+        "keymgr"
+      ]
+    },
+    {
+      "name": "ssh-key-fork-arti",
+      "version": "0.6.7",
+      "features": [
+        "alloc",
+        "default",
+        "ecdsa",
+        "rand_core",
+        "rsa",
+        "std"
+      ]
+    },
+    {
+      "name": "spin_on",
+      "version": "0.1.1",
+      "features": []
+    },
+    {
+      "name": "pin-utils",
+      "version": "0.1.1",
+      "features": []
+    },
+    {
+      "name": "paste",
+      "version": "1.0.15",
+      "features": []
+    },
+    {
+      "name": "slint-macros",
+      "features": [],
+      "targets": [
+        "x86_64-pc-windows-msvc",
+        "aarch64-linux-android",
+        "x86_64-linux-android"
+      ],
+      "version": "1.18.1"
+    },
+    {
+      "name": "i-slint-renderer-skia",
+      "features": [],
+      "targets": [
+        "aarch64-linux-android",
+        "x86_64-linux-android"
+      ],
+      "version": "1.18.1"
+    }
+  ],
+  "reviewDate": "2026-11-06",
+  "targets": [
+    "x86_64-pc-windows-msvc",
+    "aarch64-linux-android",
+    "x86_64-linux-android"
+  ]
+}

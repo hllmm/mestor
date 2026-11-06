@@ -8,10 +8,11 @@ This records source acquisition, upstream cryptographic tests, and the Task 6 lo
 
 | Candidate | Disposition |
 | --- | --- |
+| Arti 0.48.0 | **PRIVATE IMPLEMENTATION SELECTED** under the reviewed client feature/source boundaries in [ADR 0001](adrs/0001-platform-dependencies.md). RSA helpers remain compiled; actual A2 integration and release dispositions are still required. |
 | `opaque-ke` v4.0.1 | **BLOCKED**: its normal dependency graph resolves to a `crypto-bigint` release affected by RUSTSEC-2026-0387. Do not integrate, ship, or suppress the advisory. |
 | `opaque-ke` commit `027abbc91115baa38b70ad3af7f5a22f072f978b` | **PRIVATE PROBE CANDIDATE SELECTED**: pinned and tested through the remediation continuation below. Its selected graph uses `crypto-bigint 0.7.10`. This remains unreleased source with pre-release `voprf`; production adoption is deferred. |
-| libsignal v0.106.2 | **PRIVATE VALIDATION CANDIDATE**: AGPL-3.0-only; Signal explicitly says use outside Signal is unsupported. Adoption remains conditional on later tests, exact-graph review, and the distribution route below. |
-| Slint 1.18.1 | **GPL ROUTE SELECTED, CONDITIONAL**: use GPL-3.0-only for the proposed AGPL-3.0-only validation package. No commercial or royalty-free license rights are assumed. Distribution requires the compliance review below. |
+| libsignal v0.106.2 | **PRIVATE IMPLEMENTATION SELECTED**: host unit/session/SQLite tests pass; AGPL-3.0-only and unsupported third-party use remain explicit. Production transactional storage and distribution gates are open. |
+| Slint 1.18.1 | **PRIVATE IMPLEMENTATION SELECTED, GPL ROUTE**: use GPL-3.0-only with the declared AGPL project route. No commercial or royalty-free rights are assumed. Native notices/source delivery remain release holds. |
 
 OPAQUE v4.0.1 remains rejected. The remediated revision is selected only for the private platform probe after source review, pinning, tests, and exact-graph audit. Production adoption still requires the application trust contract, supported-device KSF measurements, and remaining gates below. Mestor must not invent a password protocol or add a blanket advisory ignore.
 
@@ -333,3 +334,13 @@ The receive-failure fixture confirms a production integration constraint: when S
 See [executed Signal evidence](../build/signal-candidate.md) for exact test names, source anchors, the two ignored tests, logs, and limits. Only synthetic session blobs are persisted in these fixtures; identities/prekeys remain in memory, and no protected storage or full-process restart is established. `async-trait 0.1.92` and aliased `rand 0.9.5` were added as direct **development** dependencies already present in the lockfile. No package versions or production features were upgraded. The refreshed lock SHA-256 is `B4CA5675E3B04637B2F992F158772225186A3003AA42B62267FFC89DD96A06D0`; current audit results remain three selected-target findings and two full-lockfile vulnerability IDs, with no ignores.
 
 **P0.3 host validation is complete; adoption remains conditional.** These results do not close the RSA/maintenance findings, real ARM64 verification, cryptographic review, licensing/native source-offer obligations, or application transactional-storage gates.
+
+## P0.4 implementation decisions — 2026-11-06
+
+[ADR 0001](adrs/0001-platform-dependencies.md) records the bounded RSA source review, the two maintenance decisions, the selected dependency/license routes, and the release holds. It adopts the official pinned dependencies for private implementation while preserving the failing raw audits and the A2/A5 integration requirements. No advisory is described as globally fixed or ignored.
+
+The client handshake's identified RSA operation is public signature verification. Private signing/key-import helpers are also compiled, including `tor-netdoc/encode`; the inspected client startup/channel/circuit/onion-client paths did not identify a private-operation caller. `tor-proto/relay` is disabled. This review is scoped to the recorded source hashes and feature sets, not a complete call-graph proof or permission to expose generic key-manager/relay APIs. Actual A2 wiring must be reviewed again.
+
+`tools/validation/check-dependency-boundaries.ps1` reproduces the feature/source boundary for 13 packages and 19 source files. The fresh three-target run passes; a captured Windows report with `relay` added to `tor-proto` fails as expected. `collect-distribution-inventory.ps1` produced 639 normal/build package entries and 991 license texts, with 101 missing local top-level/REUSE texts explicitly reported. The root `LICENSE` supplies the already-declared AGPLv3 text without changes. Native/nested notices and complete corresponding source are still required before distribution.
+
+The tracked [adoption record](dependency-adoption.json) records the policy/inventory hashes and decisions. The raw [audit record](dependency-validation.json) remains separate and red. P0.4's engineering decision record is complete for starting crypto-independent A1 work; overall release readiness, physical ARM64 evidence, and production authentication/transport adoption are not complete.

@@ -20,6 +20,8 @@ Execute the numbered tasks in order using PowerShell 7. Each checkbox is one act
 
 **Host E2EE follow-up:** [Signal session validation](../../build/signal-candidate.md) now records seven passing Mestor session/SQLite/failure-characterization tests and an upstream session suite with 28 passes / 2 ignored slow cases. The full workspace passes 14 integration tests. Roadmap P0.3 is complete for this selected host scope; production transactional storage and the overall adoption gate remain open. The host binary is now `mestor-platform-probe-ui` to avoid a PDB collision; the original snippets below are historical.
 
+**Decision handoff:** [ADR 0001](../../architecture/adrs/0001-platform-dependencies.md) now fixes the private implementation baseline and the RSA/maintenance/license decisions for P0.4. It permits crypto-independent A1 work while retaining raw audit failures, A2/A5 integration conditions, physical ARM64 qualification, and incomplete distribution evidence. The new feature/source boundary check is separate from advisory and release acceptance.
+
 ## Host observations from 2026-11-06
 
 - Installed Rust/Cargo: 1.94.0; Windows MSVC and Android arm64/armv7/x86/x86-64 targets are registered.

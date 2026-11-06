@@ -22,6 +22,15 @@ function Invoke-CargoReport {
 
 Push-Location $repoRoot
 try {
+    $boundaryCode = 0
+    try {
+        & (Join-Path $PSScriptRoot 'check-dependency-boundaries.ps1') 1> (Join-Path $evidenceDir 'boundaries.txt') 2> (Join-Path $evidenceDir 'boundaries.stderr.log')
+    } catch {
+        $boundaryCode = 1
+        $_.Exception.Message | Add-Content (Join-Path $evidenceDir 'boundaries.stderr.log')
+    }
+    $results.commands.Add([ordered]@{ arguments = @('check-dependency-boundaries.ps1'); report = 'boundaries.txt'; exitCode = $boundaryCode })
+    # Continue collecting raw advisories even when the reviewed boundary changes.
     Invoke-CargoReport 'audit-version.txt' @('audit', '--version')
     Invoke-CargoReport 'deny-version.txt' @('deny', '--version')
     Invoke-CargoReport 'metadata.json' @('metadata', '--format-version', '1', '--locked')
@@ -54,6 +63,6 @@ try {
 }
 if (-not $results.lockUnchanged) { throw 'Cargo.lock changed during validation.' }
 $results.commands | ForEach-Object { Write-Output "$($_.report): exit $($_.exitCode)" }
-if ($results.commands | Where-Object { $_.exitCode -ne 0 -and $_.report -in @('audit.json', 'deny.jsonl') }) {
-    throw 'Dependency findings remain open. Inspect the audit and deny reports; this is not a passing gate.'
+if ($results.commands | Where-Object { $_.exitCode -ne 0 -and $_.report -in @('boundaries.txt', 'audit.json', 'deny.jsonl') }) {
+    throw 'Dependency findings or boundary changes remain open. Inspect the boundary/audit/deny reports; this is not a passing gate.'
 }

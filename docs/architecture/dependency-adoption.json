@@ -1,0 +1,64 @@
+{
+  "boundaryTargets": [
+    {
+      "reportSha256": "C0EAFE8204A49CEE7F2C0D73075A0597A71DB7F79110A5AAD979ABA5AEAB381A",
+      "triple": "x86_64-pc-windows-msvc"
+    },
+    {
+      "reportSha256": "016F02EB0B5F1FC3F8F66E7BC105D46BD6B93050CAA106BF90C38BADEF372B58",
+      "triple": "aarch64-linux-android"
+    },
+    {
+      "reportSha256": "F33EAE17A28F2F9B3ABABEEBAEC77629DC6F20B8B64EDBF7D4037A5E3D7E60D3",
+      "triple": "x86_64-linux-android"
+    }
+  ],
+  "schemaVersion": 1,
+  "releaseHolds": [
+    "Actual A2 RSA client integration review and unresolved raw advisory gates",
+    "OPAQUE production trust contract and device KSF/revision assessment",
+    "Physical ARM64 validation",
+    "Missing package texts; complete Skia/Ring/SQLite native notices; corresponding-source build and delivery"
+  ],
+  "lockSha256": "B4CA5675E3B04637B2F992F158772225186A3003AA42B62267FFC89DD96A06D0",
+  "rawAuditStatus": "FAILING; no advisory ignores added",
+  "maintenance": [
+    {
+      "decision": "Retain pinned transitive proc macro for private implementation",
+      "advisory": "RUSTSEC-2024-0436",
+      "revisit": "Next parent upgrade and before alpha distribution",
+      "package": "paste@1.0.15"
+    },
+    {
+      "decision": "Retain reviewed spin_on pin_mut use",
+      "advisory": "RUSTSEC-2026-0441",
+      "revisit": "New consumers/projection/WGPU features; next parent upgrade; before alpha distribution",
+      "package": "pin-utils@0.1.1"
+    }
+  ],
+  "date": "2026-11-06",
+  "inventory": {
+    "packageCount": 639,
+    "status": "Incomplete for distribution; native and nested notices/source inputs remain",
+    "licenseSha256": "E0EEDBA615D5CD1B986AFB6C5B3A4B1AE33713E7E9DC74D19DAEC5E3221F9D2E",
+    "inventorySha256": "47820946BD96326017C838E81A9D2F6A9FA9C6E815A85BA0EEDBF8C4A70C2779",
+    "packagesWithoutLocalTexts": 101,
+    "copiedTextCount": 991
+  },
+  "boundaryPolicySha256": "EBC014A38DE339CC653AB828281BA90F92C0B64081FC666CC7EC3F87A7A62238",
+  "rsa": {
+    "decision": "Retain official Arti client graph for private implementation",
+    "advisory": "RUSTSEC-2023-0071",
+    "revisit": "A2 actual client integration; role/feature/source changes; any private RSA use",
+    "exposure": "Public verification in reviewed client handshake; private helpers compiled; no client private-operation caller identified in bounded source review"
+  },
+  "scope": "Conditional private implementation; not production authentication or distribution approval",
+  "rawAudit": {
+    "licenseErrors": 0,
+    "boundaryExitCode": 0,
+    "capturedUtc": "2026-11-06T17:07:15.7896541Z",
+    "lockUnchanged": true,
+    "sourceErrors": 0,
+    "selectedAdvisoryErrors": 3
+  }
+}
