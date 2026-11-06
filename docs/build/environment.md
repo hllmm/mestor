@@ -8,6 +8,8 @@ This records the host prerequisite evidence for platform-validation Task 1. No e
 
 `tools/validation/preflight.ps1` was run from the repository root with PowerShell 7.6.9, invoked through its absolute MSIX executable path. The script completed successfully with exit code 0.
 
+A user-approved reliability amendment adds an immediate `$LASTEXITCODE` check after every prescribed native command, including `adb devices -l` before the emulator probe. This is necessary because `$ErrorActionPreference = 'Stop'` does not reliably handle native nonzero exits with PowerShell 7.6.9's default `$PSNativeCommandUseErrorActionPreference = False`. The amended normal preflight was rerun under PowerShell 7.6.9 and exited 0. In a negative runtime verification using only ignored `.validation` artifacts, a temporary PATH mock made `git --version` return 42; the actual preflight exited 1 at that check, reported `git --version failed with exit code 42`, and did not run `rustc`.
+
 | Tool | Observed version |
 | --- | --- |
 | PowerShell | 7.6.9 |
