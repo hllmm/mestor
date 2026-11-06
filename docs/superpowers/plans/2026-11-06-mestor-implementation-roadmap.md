@@ -1,0 +1,283 @@
+# Mestor Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Deliver a working Windows and Android private alpha of Mestor with password accounts, accessible CAPTCHA-protected registration, embedded Tor, verified contacts, E2EE text, and durable offline delivery.
+
+**Architecture:** Two native Slint applications share a Rust client core and embedded Arti transport. A single Linux Rust process hosts separate identity/authentication, exact-directory, CAPTCHA, invitation, and mailbox modules backed by SQLite. Account identity, device authorization, authentication, and E2EE session state have explicit boundaries.
+
+**Tech Stack:** Rust, Slint, Tokio, Arti, SQLite/rusqlite, Serde/Postcard, tracing, a verified RFC 9807 OPAQUE implementation, an established Signal-style E2EE implementation, Windows device protection, and Android Keystore/lifecycle bindings.
+
+---
+
+## How to execute this plan
+
+This is the product-level implementation roadmap. The linked [platform-validation plan](2026-11-06-mestor-platform-validation.md) is the first executable subproject. Subsequent subprojects below have concrete file ownership, task order, failure tests, and completion gates. Expand each into a code-level plan after its entry gate fixes the selected dependency APIs; do not fabricate crypto adapter implementations against an unvalidated library.
+
+The [design baseline](../specs/2026-11-06-mestor-design.md) records confirmed choices and engineering defaults separately. The full original brief remains the requirements source; the Windows/Android/private-alpha/one-device decisions narrow its first release. No source code, APK, server binary, benchmark, or runtime acceptance evidence is delivered by this planning task.
+
+## Scope and proposed defaults
+
+| Item | First alpha | Expansion |
+| --- | --- | --- |
+| Client platforms | Windows x86-64; Android arm64; Android x86-64 test build | Linux client; other ABIs after measurement |
+| Users | Small private test group; configurable enrollment cap, initially 25 | Public enrollment after separate operational review |
+| Devices | One authorized device generation per account | Explicitly authorized simultaneous devices |
+| Communication | Exact discovery, invitations, one-to-one text, offline queue | Encrypted attachments, independent providers |
+| Server | One Rust process, SQLite, Linux VPS | Separate directory/mailbox deployment using the same contracts |
+| CAPTCHA | One spatial challenge family plus an accessible verification route | Additional puzzle families after evidence of benefit |
+| Recovery | Account identity recovery, safe device handoff, explicit lost-device handling | Additional recovery methods after a separate design |
+| Excluded | iOS, calls, groups, public channels, browser UI, cloud auth/CAPTCHA | No implied commitment |
+
+The 25-user cap is a bounded alpha configuration, not a capacity benchmark. The source brief's 1-vCPU/approximately-1-GB VPS is a measurement target, not a throughput promise. Android notification delivery is subject to OS scheduling; reconnect-on-resume is mandatory. If participant networks block ordinary Tor, bundle and test an appropriate bridge/transport path before including those participants; never use a direct application-network fallback.
+
+## File and ownership map
+
+All paths are relative to the repository root. Avoid making every logical module its own crate initially.
+
+| Path | Responsibility |
+| --- | --- |
+| `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` | Workspace, reviewed dependency versions/features, common toolchain |
+| `crates/protocol/src/{frame,account,session,directory,invitation,mailbox,error}.rs` | Versioned bounded messages and stable public contracts; no storage/network implementation |
+| `crates/authentication/src/{opaque,session,binding}.rs` | Thin maintained-library integration, authenticated context, session/device proof |
+| `crates/identity/src/{account,device,backup,recovery}.rs` | Ownership identity, device authorization, client-encrypted backup format and wrappers |
+| `crates/captcha/src/{challenge,geometry,verify,limits}.rs` | Bounded challenge generation and authoritative verification |
+| `crates/embedded-tor/src/{client,config,reconnect}.rs` | Arti initialization, onion-only application connections, persistent Tor state |
+| `crates/server/src/{main,config,dispatch,limits}.rs` | One production server entry point and bounded request dispatch |
+| `crates/server/src/accounts/` | Atomic registration, credentials, backup revisions, rename, deletion, device replacement |
+| `crates/server/src/directory/` | Exact canonical lookup and discovery settings |
+| `crates/server/src/invitations/` | Bounded invitation storage/authorization; no ordinary chat submission permission |
+| `crates/server/src/mailbox/` | Ciphertext queue, capabilities, idempotency, quotas, expiry, ACK |
+| `crates/server/src/db/` | Bounded SQLite worker, migrations, transactions, crash/fault hooks |
+| `crates/contacts/src/{state,requests,verification}.rs` | Persistent contact state and pinned identity policy |
+| `crates/messaging/src/{crypto_adapter,send,receive,receipts,session_reset}.rs` | Established E2EE adapter and reliable message state transitions |
+| `crates/client-storage/src/{db,secrets,session_store,outbox,inbox,history}.rs` | Protected client data and atomic crypto/queue persistence |
+| `crates/client-core/src/{account,contacts,chat,sync,settings}/` | Shared use cases, bounded background tasks, and UI commands/events |
+| `crates/native-ui/ui/{app,account,captcha,home,chat,settings}.slint` | Shared native screens and responsive behavior |
+| `crates/native-ui/src/{lib,models,controller}.rs` | UI event-loop adapter; no crypto or blocking I/O in callbacks |
+| `apps/windows/src/{main,secure_store}.rs` | Windows startup, platform secret protection, packaging integration |
+| `apps/android/src/{lib,lifecycle,secure_store,notifications}.rs` | Native activity, lifecycle and minimal Keystore/notification bindings |
+| `apps/android/android/` | Manifest, pinned Android packaging/build wrapper, signing configuration references |
+| `migrations/server/`, `migrations/client/` | Separately versioned server and client schemas |
+| `tests/system/src/{registration,recovery,contacts,offline,revocation,networking}.rs` | Headless integration scenarios with deterministic clocks/fault injection |
+| `tests/fixtures/` | Public synthetic inputs and interoperability vectors; no real secrets |
+| `tools/validation/`, `tools/qa/` | Reproducible build, network, device, and resource-check commands |
+| `deployment/{systemd,tor,config}/` | Non-root Linux service, onion hosting, quotas, recovery instructions |
+| `docs/{architecture,protocol,security,build,operations,qa}/` | Trust boundaries, wire/state formats, recovery guarantees, executed evidence |
+| `benchmarks/` | Repeatable client/server load and resource workloads |
+
+Create folders only when a task first uses them. The `mestor-platform-probe` validation package is not a production application or a security implementation.
+
+## Cross-component contracts to settle before account code
+
+1. **Identity:** a random stable account ID; a stable account ownership key; a separately authorized active-device key/generation; and E2EE library-specific identity/session material. A username is never a key or a credential identifier.
+2. **Trust:** pinned directory onion identity, protocol version, authenticated registration/login, and identity records signed/bound with vetted primitives. Pick and document the channel-binding construction; do not improvise a PAKE or use unauthenticated registration to bootstrap trust.
+3. **Persistence:** all state changes caused by one accepted operation have one transaction boundary. SQLite work runs outside Tokio network tasks. Operation IDs are scoped and bound to request digests; same ID/different content is a conflict.
+4. **Device fencing:** every authorized operation checks the current generation at its authorization/commit boundary, including operations on old open streams. Replacement atomically increments the generation and revokes old sessions/capabilities.
+5. **Crypto/queue atomicity:** persisting a changed ratchet and its exact outgoing ciphertext/outbox entry is one local transaction. Receiving persists ratchet, protected history, dedup marker, and pending ACK before acknowledging.
+6. **Capabilities:** invitation submission, accepted-contact submission, owner fetch, and owner ACK have distinct scopes. A mailbox provider never receives an account password, OPAQUE export key, or private messaging keys.
+7. **Recovery:** identity backup is not a current-ratchet backup. Healthy-device handoff and lost-device recovery have separate protocols and tests. An account credential proof is restricted until the backup is successfully restored and replacement is explicitly committed.
+8. **Resource bounds:** frame length, field length, challenge work, login concurrency, queues, skipped keys, pagination, mailbox size, and cleanup batches are all bounded before allocation. No public username listing or unrestricted prefix search exists.
+
+## Subproject 0 — Platform and dependency proof
+
+**Entry:** current empty project and design baseline. **Executable plan:** [platform validation](2026-11-06-mestor-platform-validation.md).
+
+- [ ] **P0.1 — Record tools and upstream evidence.** Create `docs/build/environment.md`, `docs/architecture/dependencies.md`, and a machine-readable version/commit ledger. Inspect the exact transitive graph, licenses, target support, advisories, and library maintenance. Record rejected options and why.
+- [ ] **P0.2 — Prove native builds.** Build and launch the same small Slint screen on Windows and Android; compile/link Arti, OPAQUE, and the E2EE candidate in both target artifacts. A cross-compile alone is not a device runtime test.
+- [ ] **P0.3 — Run upstream crypto tests.** Exercise selected upstream OPAQUE/E2EE tests and vectors on the host. Demonstrate serialized-session round-trip and selected E2EE state behavior before fixing application key formats in the next subproject.
+- [ ] **P0.4 — Close adoption decisions.** Record exact source revisions, enabled features, toolchain, distribution/license route, audit results, Android build route, and remaining runtime tests. If a library fails, evaluate another established implementation; never substitute placeholder encryption.
+
+**Exit:** reproducible native screen on each target; adopted or explicitly rejected library candidates; a committed lockfile and dependency ADR; no unresolved blocker hidden behind a successful compile. Real onion transport and account interoperability are mandatory in Subproject 1.
+
+## Subproject 1 — Tor-connected account foundation
+
+**Entry:** P0 adoption decisions. **Output:** users register, log in, restore account ownership, replace devices, and find exact usernames using native applications through a real onion service.
+
+### A1 — Protocol framing and server shell
+
+- [ ] Create `crates/protocol/src/frame.rs`, `error.rs`, and the account/session message types. Define explicit protocol versions, maximum frame length, per-message limits, request IDs, and typed error codes. Unknown major versions fail; unknown/unexpected state transitions fail without allocating large buffers.
+- [ ] Create the server dispatcher, configuration parser, bounded connection/task queues, shutdown path, and metadata-minimizing tracing policy. Secrets and ciphertext payloads are excluded from logs.
+- [ ] Add `crates/protocol/tests/framing.rs` with zero/oversized/truncated frames, invalid tags, excess nesting/field sizes, unsupported versions, and reordered handshake steps. Add fixtures to make client/server compatibility changes reviewable.
+- [ ] Verify: malformed requests return bounded typed failures; no panic or unbounded task spawn; old/new compatible fixtures round-trip. Commit the framing contract before consumers are implemented.
+
+### A2 — Embedded Tor and authenticated service connection
+
+- [ ] Implement `crates/embedded-tor` using one reusable Arti instance and private persistent state/cache directories. Only validated `.onion` application destinations reach this adapter. Test transports are test-only and unavailable in release configuration.
+- [ ] Add trusted-service configuration and the authenticated channel-binding construction selected by the dependency ADR. OPAQUE registration and export-key use must happen only after intended-service authentication.
+- [ ] Create `deployment/tor/torrc`, loopback-only server binding, and a manual Linux onion test deployment. A C Tor sidecar is acceptable for server hosting; clients must not require an external Tor installation.
+- [ ] Test Windows and Android bootstrap, correct onion connection, wrong-service identity, network loss, cache reuse, suspend/resume, and explicit no-clearnet fallback. Store target/device/command/result under `docs/qa/networking/`.
+
+### A3 — SQLite schema and bounded database access
+
+- [ ] Add `migrations/server/0001_accounts.sql` for accounts, canonical/retired usernames, OPAQUE credentials, public identity records, encrypted identity backups, device authorizations, sessions, CAPTCHA challenges/authorizations, and operation receipts. Use uniqueness constraints, foreign keys, revision columns, and indexed expiry.
+- [ ] Add a bounded database worker and explicit transaction helpers in `crates/server/src/db/`. Configure SQLite WAL/busy handling, bounded backups, and durable-commit settings; document the actual crash guarantees selected.
+- [ ] Test migration from an empty database, foreign-key violations, concurrent same-username inserts, bounded worker saturation, rollback after each injected SQL failure, and reopening after process termination.
+
+### A4 — Spatial CAPTCHA and accessible registration route
+
+- [ ] Implement one procedural rotation challenge with bounded geometry and render-on-demand interaction. Start with keyboard/touch controls and quantized target tolerances; server state remains authoritative and CSPRNG-generated.
+- [ ] Default to 120-second expiry, three attempts, and fixed challenge/geometry/concurrency ceilings. Store authorization tokens hashed, bind them to one registration operation/context, and consume them atomically with account creation.
+- [ ] Add a private-alpha nonvisual route using operator-approved, expiring, single-use registration authorization issued by a local administrative command. Document that it is an alternative verification route, not proof that a visual puzzle is accessible to blind users. It grants no account/session privileges by itself.
+- [ ] Test valid/invalid/expired/exhausted challenges, reused solutions, reused tokens, cross-operation reuse, concurrent redemption, allocation ceilings, and rendering on a low-resource Android device. CAPTCHA is never required for login, recovery, sending, receiving, or ordinary settings.
+
+### A5 — OPAQUE and atomic registration
+
+- [ ] Wrap the chosen maintained RFC 9807 implementation in `crates/authentication/src/opaque.rs`. Fix cipher suite, password-stretching parameters, service identity/context, and stable credential identifiers in protocol documentation. Benchmark stretching on the minimum Android test device before accepting the parameter set.
+- [ ] Define password input as untruncated UTF-8 with no silent normalization or composition rules; propose 12-character minimum for newly created passwords and a 1,024-byte ceiling for bounded work. Permit passphrases and long passwords; ensure registration/login/change/recovery apply the same encoding rules. Define a generic initial login response that maps canonical handles to stable credential IDs without making undiscoverable-account failures distinguishable through response shape.
+- [ ] Client generates its stable account identity locally and encrypts its initial backup before account activation. Server commit atomically consumes authorization, reserves the username, stores the credential/public record/encrypted backup, authorizes the initial device, and records the idempotent result.
+- [ ] Add `tests/system/src/registration.rs`: absent/invalid authorization, same-name races with different case, reserved/invalid names, failure at every SQL boundary, lost final reply followed by identical retry, and conflicting payload with reused operation ID.
+- [ ] Capture controlled protocol/log/database artifacts for a synthetic canary password. Assert it is absent from plaintext fields, logs, recordings, and persisted records. This is evidence of implementation behavior, not a mathematical proof of password secrecy.
+
+### A6 — Login, local protection, and sessions
+
+- [ ] Implement generic authentication errors, bounded online guessing controls, session expiry/revocation, logout, safe resume, and device proof bound to the authenticated channel. A bearer token alone must not be described as replay-proof.
+- [ ] Add protected local key storage using Windows platform protection and Android Keystore-backed wrapping. Keep portable identity-backup encryption distinct from a non-exportable device-local wrapping key. Failure to protect credentials aborts persistence rather than writing plaintext.
+- [ ] New installations receive a recovery-scoped session first. Existing working devices remain authorized until backup decryption and replacement commit succeed.
+- [ ] Test wrong password, wrong service/context, token replay on another channel/device, expiry, logout, secure-store failures, app locking, and redaction of UI/debug/tracing data.
+
+### A7 — Recovery, password changes, and device replacement
+
+- [ ] Implement versioned authenticated backup encryption using a random data key. Wrap it with a domain-separated key derived from the authenticated OPAQUE export key; optionally add a high-entropy recovery-key wrapper. Bind account/service identity, format/suite, backup revision, and credential revision.
+- [ ] Implement password change as a revision-checked, retryable transaction updating OPAQUE credentials and the corresponding wrapped backup key. Define authenticated recovery-key proof for lost-password replacement; the server stores no recovery master secret.
+- [ ] Implement replacement preparation, local key protection, and a compare-and-swap generation commit. Revocation checks apply to open connections and every later operation. Lost replies are resolved through an operation receipt without authorizing two generations.
+- [ ] Add `tests/system/src/recovery.rs`: same identity after restore/password change, corrupt/wrong-account/obsolete backup, interrupted password change, concurrent replacement, lost response, old tokens/open streams, forgotten-password recovery with/without recovery key, and local credential cleanup.
+- [ ] Explain backup rollback limitations and exactly which identity/configuration data returns. Account foundation makes no claim to restore messaging history or old ratchet state.
+
+### A8 — Directory, privacy settings, and account maintenance
+
+- [ ] Implement canonical ASCII usernames, initially 3–32 characters, system reservations, separate display names, exact authenticated lookup, discovery visibility, and bounded account/resource-scoped quotas. Provide no list-all, bulk-export, prefix, or wildcard API.
+- [ ] Implement authenticated username/display-name/password changes, privacy settings, account deletion, and mailbox-provider configuration storage with revision checks. Username changes preserve stable identity. Retired handles remain reserved during the alpha.
+- [ ] Account deletion revokes sessions/capabilities and enqueues bounded dependent-data cleanup. Document server backup/retention behavior; do not promise physical secure erasure from SSDs or operator backups.
+- [ ] Test hidden accounts, exact case matching, rename races, identity preservation, deleted-account access, and cleanup after interruption.
+
+### A9 — Native account screens and cross-target gate
+
+- [ ] Implement welcome, registration, CAPTCHA/accessible-route explanation, login, restore/replace confirmation, account settings, and exact search using shared Slint components. Marshal events onto the UI thread; never run Argon2, SQLite, crypto, or Tor bootstrap on UI callbacks.
+- [ ] Make Tor bootstrapping/offline/error/retry states visible, preserve safe user input on recoverable errors, and provide dark/light themes, keyboard navigation, touch targets, and readable accessibility labels.
+- [ ] Run the account workflow separately on Windows and Android against the real Linux onion deployment, then replace Windows with Android and the reverse while preserving the stable identity.
+
+**Exit:** all account tests pass; real target builds demonstrate the same protocol; corrupt recovery never evicts a healthy device; original acceptance items 1–9, 21, 25, 27, and account-related parts of 28–30 have recorded evidence. Messaging-specific assertions remain unclaimed.
+
+## Subproject 2 — Contacts, E2EE, and durable offline text
+
+**Entry:** account foundation passes; E2EE adapter/store behavior is validated. **Output:** two accepted contacts exchange encrypted text through durable mailboxes.
+
+### M1 — Mailbox capabilities and storage
+
+- [ ] Create `migrations/server/0002_mailboxes.sql`, `crates/server/src/mailbox/{capability,store,quota,expiry,ack}.rs`, and protocol types. Separate invitation submit, accepted-contact submit, owner fetch, and owner ACK permissions. Store opaque message bytes and minimal routing information only.
+- [ ] Bind permissions to the relevant mailbox/contact and authorization generation. Revocation is checked inside the accepting transaction, not merely when a connection opens. Store token hashes; raw secrets stay client-side.
+- [ ] Set configurable defaults: 64-KiB maximum text envelope, 1,000 queued envelopes or 16 MiB per mailbox, 1-GiB global ciphertext ceiling, 50-item/512-KiB fetch pages, seven-day retention, and 100-item cleanup batches. The first reached limit wins. Measure and adjust these bounds rather than treating them as proven capacity.
+- [ ] Use stable scoped submission IDs and ciphertext digests: identical retry returns the existing receipt; changed bytes under the same ID conflict. Retrying never extends the original expiry. Keep bounded dedup/expiry receipts for 14 days and bound sender retry to seven days.
+- [ ] Test unauthorized access, scope confusion, quota exhaustion, duplicate/conflicting upload, loss of upload response, server restart, fetch pagination, lost ACK, wrong-item ACK, expiry, and block/replacement racing with commit.
+
+### M2 — Invitations and contact trust
+
+- [ ] Create `crates/contacts` and `migrations/client/0002_contacts.sql`. Persist incoming/outgoing pending, accepted, rejected, removed, and blocked states. Encrypt/authenticate invitations with the selected established session mechanism; bind request ID, sender, recipient, expiry, and intended action.
+- [ ] Give invitations their own bounded queue and quotas. Accept grants ordinary submission permission; reject grants none; block revokes permission and prevents old requests from reopening the relationship. Reciprocal requests converge to one contact/conversation.
+- [ ] Implement fingerprint/QR verification and invitation links. Pin account keys and authorized messaging keys. Unexpected identity substitution stops automatic trust; a matching username is insufficient.
+- [ ] Test offline invitations across restart, duplicates, replay, accept/reject/block, reciprocal requests, contact removal, username rename, revoked capabilities, and a malicious directory returning changed keys for an existing contact.
+
+### M3 — E2EE adapter and atomic client stores
+
+- [ ] Add `crates/messaging/src/crypto_adapter.rs` with the smallest wrapper around the chosen established implementation. It exposes session establishment, authenticated encryption/decryption, and transactional store effects; it does not implement new cryptographic primitives.
+- [ ] Add private/signed/one-time prekey persistence and atomic one-time-prekey allocation/publication. Bound skipped-message keys and malformed-input work. Test persisted-session round-trip, asynchronous first messages, simultaneous initiation, out-of-order messages, replay, exhausted prekeys, and tampering.
+- [ ] Outgoing local transaction: advance session, save exact ciphertext, stable message ID, protected history entry, and durable outbox row together; commit before sending. Retries resend saved bytes.
+- [ ] Incoming local transaction: advance session, save protected history, dedup marker, and pending ACK together; commit before ACK. Library callbacks must participate in this transaction; independently auto-committing stores are insufficient.
+- [ ] Protect session/identity/prekey records and local message bodies with client-held keys and per-record authenticated context; keep secrets out of plaintext SQLite sidecars, temporary files, and logs. Document residual metadata and endpoint limits.
+- [ ] Terminate the client at every send/receive/commit boundary. Assert no duplicated display, no lost committed outbox item, no transmitted ciphertext with uncommitted ratchet state, and safe replay ACK.
+
+### M4 — Synchronization, receipt semantics, and chat UI
+
+- [ ] Add bounded synchronization with connection reuse, backoff, reconnect, and pagination. Persist work before background tasks start; make cancellation and Android process death safe.
+- [ ] Define UI states precisely: **sending** = local outbox committed; **queued** = mailbox durably accepted; **delivered** = recipient durably processed and sender received an authenticated E2EE delivery receipt. Mailbox deletion ACK and sender-facing receipt are separate. Optional read receipts default off.
+- [ ] Add conversation list, friend/request lists, search result, chat history/composer, retry, local deletion, block/remove, security verification, privacy, and Tor status screens. Hide attachment sending until its implementation exists.
+- [ ] Test two-way simultaneous send, offline recipient for days, server restart, storage-full responses, lost upload response, lost fetch/ACK/receipt, expired ciphertext, repeated reconnect, process death, and stable UI state after restart.
+
+### M5 — Device handoff and lost-device messaging recovery
+
+- [ ] Healthy-device handoff: freeze outgoing work, export current protected contact/session/outbox/inbox state through a versioned encrypted transfer, install it durably on the destination, then fence the old generation before allowing destination sends. Define interruption rollback/resume and one-use transfer authorization.
+- [ ] Lost-device recovery: restore ownership, authorize a fresh device generation and fresh E2EE sessions/prekeys, and publish an ownership-authenticated update. Contacts verify the update against their pinned root and stop sending to the old generation.
+- [ ] Implement sender-assisted re-delivery for retained unexpired messages: verify replacement, initiate a fresh established session, re-encrypt under that session with an explicit recovery-attempt identity, and deduplicate against the original logical message ID. Keep retained outgoing data protected and configurable; never reuse old session snapshots.
+- [ ] Show an explicit unavailable-history/pending-message result when no retained sender copy exists. Test available sender, disconnected sender, removed sender history, expired message, repeated recovery request, duplicate recovered delivery, and unauthorized generation update.
+- [ ] Document the limits before alpha distribution. Do not mark reinstall/pending-message acceptance as universally satisfied by identity recovery alone.
+
+**Exit:** original messaging acceptance items 10–20 and 22–24 pass with recorded evidence; 14–16 run against a real server restart and offline receiver; 19 covers stale capabilities and open streams; recovery's tested conditional guarantees are explicit.
+
+## Subproject 3 — Windows/Android alpha qualification and operations
+
+**Entry:** end-to-end account and text flows pass. **Output:** usable installable builds and a reproducible Linux onion deployment.
+
+- [ ] **R1 — Android lifecycle and notifications.** Implement reconnect on resume, bounded sync after process death, device locking behavior, local notifications when messages actually arrive, API-33+ permission handling, and usability after notification permission denial. Test Doze, airplane mode, network changes, low-memory termination, and foreground/background transitions. No mandatory Google service or Orbot dependency.
+- [ ] **R2 — Network and storage inspection.** Capture target traffic for registration, CAPTCHA, login, search, invitation, send, receive, and recovery. Separate expected Tor relay/bootstrap connections from application bypass. Assert no onion system-DNS lookups and no direct application fallback with Tor unavailable. Scan synthetic canaries in server data/logs and protected client artifacts.
+- [ ] **R3 — Abuse and malformed-input testing.** Add serialization/parser fuzz targets, registration/login/search/invitation/mailbox resource tests, bounded queue saturation, disk-full behavior, replay/downgrade tests, and concurrency/crash suites. Avoid IP-based identity assumptions over Tor.
+- [ ] **R4 — Measure resources.** Record idle and active RAM/CPU, APK/EXE size, Tor bootstrap/reconnect latency, battery-relevant wakeups, disk growth, and bandwidth on named target hardware. Load-test the Linux VPS target with 25 synthetic users and bounded concurrency, then increase load to identify limits. Report percentile latencies/error rates and settings; no invented thresholds or benchmark claims.
+- [ ] **R5 — Package and deploy.** Produce Windows installation/portable instructions, Android debug and signed-release APK instructions, checksums, dependency/license notices, pinned builds, SQLite migrations/backup/restore procedures, non-root systemd service, onion identity/key backup, disk quotas, rotation/redaction, and upgrade/rollback procedures. Keep application-signing and onion private keys out of source control.
+- [ ] **R6 — Run release acceptance.** Use `docs/qa/acceptance-matrix.md` to record command, commit/lockfile, OS/device, assertion, actual result, and evidence path. Repeat only affected checks after fixes. Distinguish automated host tests, emulator tests, real-device tests, and manual observations.
+
+**Exit:** Windows works without separate Tor; Android works without Orbot; cross-target identity replacement works; all first-alpha requirements have evidence or a clearly documented limitation; no blocking persistence, authentication, recovery, or network-bypass defect remains.
+
+## Subproject 4 — Independent mailbox providers
+
+**Entry:** alpha messaging contracts are stable and tested. **Output:** a recipient selects a separately operated mailbox without moving its account directory or stable identity.
+
+- [ ] Add `crates/protocol/src/route.rs`, `crates/server/src/mailbox/route.rs`, `crates/client-core/src/settings/mailbox.rs`, and `docs/protocol/provider-migration.md`.
+- [ ] Use signed, versioned mailbox routes bound to account/device generation and independently scoped provider credentials. Directory OPAQUE credentials/export keys never go to mailbox providers.
+- [ ] Implement prepare-destination, publish-authenticated-route, stop-old-new-submissions, drain-old-backlog, and retire-old-route states with idempotent retries. Retain the old inbox for its remaining seven-day window or explicitly complete a verified drain before revocation; crashes cannot silently discard it.
+- [ ] Test provider A→B migration, failed destination, stale route replay, hostile route substitution, old capabilities, duplicate delivery from both providers, and unavailable old provider. Document provider metadata/availability trust.
+
+## Subproject 5 — Encrypted attachments
+
+**Entry:** core text release gate passes. **Output:** bounded, resumable encrypted binary transfer through Tor.
+
+- [ ] Add `crates/attachments/src/{manifest,encrypt,upload,download,resume}.rs`, `migrations/server/0003_attachments.sql`, and file-transfer UI state.
+- [ ] Select an established authenticated chunk/stream encryption construction; authenticate file identity, chunk index/order, total size, and final completeness. Deliver keys and authenticated manifest inside an E2EE message.
+- [ ] Persist exact encrypted chunks and upload state before transmission. Resume saved ciphertext; never reuse a nonce with different plaintext. Keep original names, MIME metadata, and thumbnails inside encrypted data where practical.
+- [ ] Start with a configurable 10-MiB file cap, bounded 256-KiB transfer chunks, two concurrent transfers/client, mailbox/global attachment quotas, abandoned-upload cleanup, and seven-day expiry. These are proposed limits requiring measurements on target devices.
+- [ ] Test interruption/resume, duplicate chunks, changed bytes under the same ID, swapped/truncated/corrupted chunks, missing final chunk, storage exhaustion, expiry, cancellation, and Tor-only upload/download. Server storage contains ciphertext and no file-decryption keys; no transcoding service is introduced.
+
+## Requirement traceability
+
+Original mandatory acceptance numbers refer to the supplied brief.
+
+| Acceptance | Owning tasks/evidence |
+| --- | --- |
+| 1–4 Registration/CAPTCHA/uniqueness/reuse | A3–A5; concurrency, authorization, and crash tests |
+| 5–7 Login, wrong password, no plaintext password | A2, A5–A6; controlled canary captures and storage/log inspection |
+| 8 Recovery | A7, M5; healthy handoff and conditional lost-device recovery tested separately |
+| 9 Exact username search | A8–A9 |
+| 10–12 Friend requests/offline accept/reject | M1–M2 |
+| 13 E2EE contacts | M2–M4; real target interoperability |
+| 14–18 Offline storage/restart/ACK/dedup | M1, M3–M4; crash/fault matrix |
+| 19 Block revokes access | M1–M2; revocation race and old-stream tests |
+| 20 Server cannot read messages | M3, R2; client key ownership, ciphertext-only server path, synthetic inspection |
+| 21 Server cannot decrypt identity backup | A7, R2; client-only keys and tamper/wrong-key tests |
+| 22 Existing contact key substitution detected | M2, M5 |
+| 23–24 Quotas and expiry | M1, R3 |
+| 25 Windows without external Tor | A2, R2, R5–R6 |
+| 26 Linux client without external Tor | Explicitly deferred; Linux server deployment still required |
+| 27 Android without Orbot | A2, R1–R2, R5–R6 |
+| 28 No application traffic bypass | A2, R2; not inferred from unit tests alone |
+| 29 Android reconnect after suspension | R1–R2 |
+| 30 Bounded server concurrency | A1, A3–A6, M1, R3–R4 |
+
+Other brief requirements are owned explicitly: username/password/display-name changes and deletion → A7–A8; recovery key → A7; invitation QR/links and contact verification → M2; local history/deletion and optional read receipts → M3–M4; privacy/provider settings → A8, M2, Subproject 4; light/dark/accessibility → A4, A9, M4; encrypted attachments → Subproject 5; build/VPS/security docs and benchmarks → R2–R6.
+
+## Execution discipline and completion evidence
+
+- Within each implementation task, add a behavioral test, observe its intended failure, implement the smallest working change, run the targeted check, and commit the coherent change. Parser/security/persistence tests must assert observable invariants rather than mirror private helper code.
+- Host checks once the workspace exists: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, and selected dependency audit/license commands. Target-specific crates use their target-specific check lane rather than forcing Android code through a Windows test build.
+- System scenarios live in the future `mestor-system-tests` package. Run, for example, `cargo test -p mestor-system-tests --locked --test acceptance registration_requires_authorization -- --exact`; the code-level subproject plan must create the named test before relying on that command.
+- Real onion/device scenarios use a distinct explicit configuration. No real account keys, usernames, passwords, message contents, device serials, signing credentials, or deployment secrets are committed with test evidence.
+- One worker owns a shared protocol/schema change at a time. Parallelize UI, test harness, and isolated modules after their interfaces are committed. Integrate and test each dependency boundary before expanding scope.
+- Publish a final completion checklist describing completed, failed, deferred, and untested items. A passing upstream test suite, successful cross-build, or visual demo is not a completed messenger acceptance test.
+
+## Source anchors checked on 2026-11-06
+
+- [Official libsignal repository](https://github.com/signalapp/libsignal): Rust implementation, AGPL license, unsupported third-party use, changing APIs. [Tagged toolchain](https://raw.githubusercontent.com/signalapp/libsignal/v0.106.2/rust-toolchain): candidate v0.106.2 pins Rust 1.98.1.
+- [opaque-ke documentation](https://docs.rs/opaque-ke/4.0.1/opaque_ke/) and [RFC 9807](https://www.rfc-editor.org/rfc/rfc9807.html): maintained-library candidate, export-key usage, authenticated protocol context. Validate the exact chosen release graph/advisories before adoption.
+- [Slint Android guide](https://docs.slint.dev/latest/docs/slint/guide/platforms/mobile/android/) and [license](https://github.com/slint-ui/slint/blob/master/LICENSE.md): native Rust Android path, API-26 baseline, separate licensing choices. The guide mixes Rust and C++ packaging tabs; do not copy C++ Gradle instructions as a complete Rust build wrapper.
+- [Arti support policy](https://arti.torproject.org/contributing/support-policy/) and [client documentation](https://docs.rs/arti-client/latest/arti_client/): embedded/onion features and target-specific testing limits. Verify Windows and Android runtime behavior directly.
+- [Android Keystore](https://developer.android.com/privacy-and-security/keystore) and [Doze guidance](https://developer.android.com/training/monitoring-device-state/doze-standby): device-local protection and background network limits.
+
+Dependency research supports these planning choices. It does not replace compilation, an advisory scan of the selected lockfile, license review, target testing, or security review of the completed application.
