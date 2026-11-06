@@ -56,5 +56,8 @@ pub async fn write_response(
 ) -> std::io::Result<()> {
     let frame = encode_response(response)
         .map_err(|_| std::io::Error::other("internal response encoding failure"))?;
-    writer.write_all(&frame).await
+    writer.write_all(&frame).await?;
+    // Tokio Rustls buffers encrypted output. Complete the response under the
+    // caller's existing write deadline before reading another request.
+    writer.flush().await
 }

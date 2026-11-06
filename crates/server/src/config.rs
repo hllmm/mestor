@@ -1,8 +1,21 @@
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::time::Duration;
 
-pub const USAGE: &str = "mestor-server [--bind 127.0.0.1:9847] [--max-connections 64] [--frame-timeout-ms 5000] [--max-requests 256] [--shutdown-grace-ms 1000]\nA1 loopback protocol shell. Account operations are unavailable.";
+pub const USAGE: &str = "mestor-server --service-trust <public-record.json> --tls-cert-der <leaf.der> --tls-key-der <key.der> [--bind 127.0.0.1:9847] [--max-connections 64] [--frame-timeout-ms 5000] [--max-requests 256] [--shutdown-grace-ms 1000]\nTLS 1.3 loopback protocol shell. Account operations are unavailable.";
+
+#[derive(Clone)]
+pub struct TlsFiles {
+    pub trust: PathBuf,
+    pub certificate: PathBuf,
+    pub private_key: PathBuf,
+}
+impl fmt::Debug for TlsFiles {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TlsFiles([redacted])")
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -11,6 +24,7 @@ pub struct Config {
     pub frame_timeout: Duration,
     pub max_requests: u32,
     pub shutdown_grace: Duration,
+    pub tls_files: Option<TlsFiles>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -20,6 +34,7 @@ impl Default for Config {
             frame_timeout: Duration::from_secs(5),
             max_requests: 256,
             shutdown_grace: Duration::from_secs(1),
+            tls_files: None,
         }
     }
 }
@@ -31,6 +46,8 @@ pub enum ConfigError {
     NonLoopbackBind,
     OutOfRange,
     TooManyArguments,
+    DuplicateOption,
+    IncompleteTls,
 }
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -43,9 +60,11 @@ impl Config {
         let mut config = Self::default();
         let mut args = args.into_iter();
         let mut count = 0;
+        let (mut trust, mut certificate, mut private_key) = (None, None, None);
+        let mut seen = std::collections::HashSet::new();
         while let Some(option) = args.next() {
             count += 1;
-            if count > 5 {
+            if count > 8 {
                 return Err(ConfigError::TooManyArguments);
             }
             if !matches!(
@@ -55,11 +74,17 @@ impl Config {
                     | "--frame-timeout-ms"
                     | "--max-requests"
                     | "--shutdown-grace-ms"
+                    | "--service-trust"
+                    | "--tls-cert-der"
+                    | "--tls-key-der"
             ) {
                 return Err(ConfigError::UnknownOption);
             }
+            if !seen.insert(option.clone()) {
+                return Err(ConfigError::DuplicateOption);
+            }
             let value = args.next().ok_or(ConfigError::MissingValue)?;
-            if value.len() > 128 {
+            if value.is_empty() || value.len() > 4096 {
                 return Err(ConfigError::InvalidValue);
             }
             match option.as_str() {
@@ -78,9 +103,21 @@ impl Config {
                     config.shutdown_grace =
                         Duration::from_millis(value.parse().map_err(|_| ConfigError::InvalidValue)?)
                 }
+                "--service-trust" => trust = Some(PathBuf::from(value)),
+                "--tls-cert-der" => certificate = Some(PathBuf::from(value)),
+                "--tls-key-der" => private_key = Some(PathBuf::from(value)),
                 _ => return Err(ConfigError::UnknownOption),
             }
         }
+        config.tls_files = match (trust, certificate, private_key) {
+            (None, None, None) => None, // A1 test API; executable requires all three.
+            (Some(trust), Some(certificate), Some(private_key)) => Some(TlsFiles {
+                trust,
+                certificate,
+                private_key,
+            }),
+            _ => return Err(ConfigError::IncompleteTls),
+        };
         config.validate()?;
         Ok(config)
     }

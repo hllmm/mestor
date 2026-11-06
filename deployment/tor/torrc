@@ -7,6 +7,7 @@ ORPort 0
 
 HiddenServiceDir /var/lib/tor/mestor/
 HiddenServiceVersion 3
+# Application TLS terminates inside mestor-server; the sidecar forwards bytes.
 HiddenServicePort 9847 127.0.0.1:9847
 
 # Keep application/peer data out of debug logs. Configure journal retention at

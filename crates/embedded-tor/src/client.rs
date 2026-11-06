@@ -87,17 +87,31 @@ impl EmbeddedTor {
     /// non-optimistic stream waits for onion connection completion before returning.
     /// No application data is sent here. OPAQUE/channel-binding integration is a
     /// separate, still-gated account-layer task.
-    pub async fn connect(&self) -> Result<DataStream, TorError> {
+    pub async fn connect_authenticated(
+        &self,
+        endpoint: &mestor_service_channel::ClientEndpoint,
+    ) -> Result<mestor_service_channel::VerifiedChannel<DataStream>, TorError> {
         let _permit = self.attempts.try_acquire().map_err(|_| TorError::Busy)?;
+        if endpoint.trust().hostname() != self.service.hostname()
+            || endpoint.trust().port() != self.service.port()
+        {
+            return Err(TorError::ServiceChannel(
+                mestor_service_channel::ChannelError::DestinationMismatch,
+            ));
+        }
         self.bootstrap_inner().await?;
-        tokio::time::timeout(
+        let stream = tokio::time::timeout(
             CONNECT_DEADLINE,
             self.client
                 .connect((self.service.hostname(), self.service.port())),
         )
         .await
         .map_err(|_| TorError::ConnectTimeout)?
-        .map_err(|_| TorError::Connect)
+        .map_err(|_| TorError::Connect)?;
+        endpoint
+            .connect(stream)
+            .await
+            .map_err(TorError::ServiceChannel)
     }
 }
 
@@ -132,7 +146,29 @@ mod tests {
             .try_acquire_many(MAX_ATTEMPTS as u32)
             .unwrap();
         assert_eq!(clone.bootstrap().await, Err(TorError::Busy));
-        assert!(matches!(clone.connect().await, Err(TorError::Busy)));
+        let trust_json = include_bytes!("../../service-channel/tests/fixtures/trust.json");
+        let endpoint = mestor_service_channel::ClientEndpoint::new(
+            mestor_service_channel::ServiceTrust::from_json(trust_json).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            clone.connect_authenticated(&endpoint).await,
+            Err(TorError::Busy)
+        ));
+        drop(_permits);
+        let wrong_port = String::from_utf8(trust_json.to_vec())
+            .unwrap()
+            .replace("9847", "9848");
+        let endpoint = mestor_service_channel::ClientEndpoint::new(
+            mestor_service_channel::ServiceTrust::from_json(wrong_port.as_bytes()).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            clone.connect_authenticated(&endpoint).await,
+            Err(TorError::ServiceChannel(
+                mestor_service_channel::ChannelError::DestinationMismatch
+            ))
+        ));
         assert!(!format!("{client:?}").contains(service.hostname()));
         // Manual bootstrap mode: no network bootstrap or application connection
         // is requested by this test. Busy is checked before entering either path.

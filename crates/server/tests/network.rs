@@ -246,4 +246,19 @@ fn cli_help_and_invalid_configuration_do_not_echo_argument_values() {
         .output()
         .unwrap();
     assert!(!public.status.success());
+    let no_tls = std::process::Command::new(binary).output().unwrap();
+    assert!(!no_tls.status.success());
+    let bad_tls = std::process::Command::new(binary)
+        .args([
+            "--service-trust",
+            "trust-path-canary",
+            "--tls-cert-der",
+            "cert-path-canary",
+            "--tls-key-der",
+            "key-path-canary",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_tls.status.success());
+    assert!(!String::from_utf8_lossy(&bad_tls.stderr).contains("canary"));
 }

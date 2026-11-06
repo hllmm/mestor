@@ -11,6 +11,9 @@ lockfile (`cargo build -p mestor-server --release --locked`). Run the binary as 
 dedicated unprivileged application user. The Linux linking/runtime and resource
 budget still require measurement on the selected VPS; Windows cross-checking of
 the server Rust code is recorded separately in [A1 evidence](../build/a1-server.md).
+The TLS server now also builds Ring's native code and needs a working Linux C
+compiler/toolchain. The Windows-host Linux check of this increment failed because
+`x86_64-linux-gnu-gcc` is absent; the earlier pure-Rust A1 check is historical.
 
 Install C Tor from a maintained distribution package and run it under the package's
 dedicated unprivileged Tor user. On Debian-like systems the package/service is
@@ -21,9 +24,15 @@ daemon or SOCKS proxy.
 
 ## Configure and verify
 
-1. Start the application shell with `mestor-server --bind 127.0.0.1:9847
-   --frame-timeout-ms 15000`. The longer frame deadline is a bounded test setting
-   for Tor latency. Keep the default connection/request ceilings initially.
+1. Provision a [trusted public record](../protocol/service-channel.md) and a directly
+   CA-issued Ed25519 server leaf for that exact onion SAN. Keep the CA private key
+   offline; the server needs only the leaf/key plus public record. Protect the
+   leaf private key under the application user (0600) and use a restrictive startup
+   mask. These are operator-generated keys, not checked-in synthetic fixtures.
+   Start `mestor-server --bind 127.0.0.1:9847 --frame-timeout-ms 15000
+   --service-trust /etc/mestor/service.json --tls-cert-der /etc/mestor/leaf.der
+   --tls-key-der /etc/mestor/leaf-key.der`. TLS configuration is mandatory. The
+   longer frame deadline is bounded for Tor latency; retain other initial ceilings.
 2. Use `ss -ltnp '( sport = :9847 )'` to verify only IPv4 loopback is listening.
    The application rejects public addresses and DNS bind names. Do not change the
    onion forwarding destination to a public interface.
@@ -36,7 +45,9 @@ daemon or SOCKS proxy.
    bootstrap completion. Confirm no SOCKS, control, or relay listener was enabled
    by another included configuration file.
 5. Read the service directory's `hostname` file. Provision that exact v3 onion
-   identity and virtual port 9847 through trusted operator/application configuration.
+   identity and virtual port 9847, private CA and OPAQUE public-key pin through
+   trusted operator/application configuration. For a first host, create/provision
+   the onion identity and issue its certificate before starting the application.
    Do not fetch a replacement pin from the server being authenticated, redirects,
    DNS, messages, or an untrusted first connection. Keep private service keys out
    of the repository, issue reports, logs and ordinary client bundles.
@@ -44,13 +55,14 @@ daemon or SOCKS proxy.
 
    ```powershell
    cargo run -p mestor-embedded-tor --example onion_probe --locked -- `
-       "$env:LOCALAPPDATA/MestorQualification/tor" '<trusted-v3-onion>' 9847
+       "$env:LOCALAPPDATA/MestorQualification/tor" '<trusted-service-record.json>'
    ```
 
    First create `MestorQualification` as a trusted private application parent.
    The example creates the dedicated `tor` subtree and refuses permissive existing
-   ACLs. It sends only synthetic Hello/Ping requests and uses two streams from one
-   Arti instance. Run again with the same path to check persistent cache reuse.
+   ACLs. It verifies the configured private CA and onion SAN before sending synthetic
+   Hello/Ping requests, takes one binding context per connection, and uses two
+   TLS/onion streams from one Arti instance. Run again with the same path for cache reuse.
 7. Record host/target versions, exact commands, exit codes, timings and failure
    cases in `docs/qa/networking/`. Transport success cannot close OPAQUE trust,
    channel binding, physical-device, lifecycle, or distribution gates.
@@ -62,10 +74,10 @@ that is different from sending Mestor application frames to a clearnet server.
 
 ## Operational limits
 
-The sample's TCP loopback hop is accessible to local processes. The test host and
-its operator are trusted; binding an onion identity is not application isolation
-from a compromised host. Unix sockets or an authenticated local hop can be revisited
-with the production server integration. The Tor Project's [onion-service guide](https://community.torproject.org/onion-services/setup/)
+The sample's TCP loopback hop now carries end-to-end application TLS; local processes
+can still connect to or disrupt its listener. The host and operator remain trusted:
+TLS is not isolation from a compromised server holding its leaf key. Unix sockets
+can be revisited with production server integration. The Tor Project's [onion-service guide](https://community.torproject.org/onion-services/setup/)
 explains forwarding, persistent service keys, and the Unix-socket option.
 
 Keep service keys in an operator-controlled encrypted backup and verify restoration

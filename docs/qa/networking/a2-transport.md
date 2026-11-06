@@ -1,5 +1,9 @@
 # A2 transport execution evidence — 2026-11-06
 
+Historical first-increment commands/results below used plaintext only inside Tor.
+The current client/server require the [TLS service-channel configuration](a2-service-channel.md);
+the raw Arti dial API and old three-argument probe command are no longer available.
+
 ## Scope
 
 The first `mestor-embedded-tor` increment uses embedded Arti 0.48.0 to reach a real

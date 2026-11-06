@@ -1,8 +1,8 @@
 {
   "schemaVersion": 4,
-  "capturedUtc": "2026-11-06T18:32:38.7581739Z",
+  "capturedUtc": "2026-11-06T19:01:35.0646786Z",
   "toolchain": "1.98.1",
-  "lockSha256": "9C509DF814FA5DAF33396746321D5C61FB9517F274AAF1CABF90D1031C6FC165",
+  "lockSha256": "46A85073B12AD18EE75CDDE1BEF5225EAFB8466A3C90FDCF08C630A41352B973",
   "lockUnchanged": true,
   "tools": {
     "deny": "0.20.2",
@@ -14,31 +14,31 @@
     "last-commit": "309392b18f6b17022f82c701f300433126901068",
     "last-updated": "2026-11-06T18:34:32+03:00"
   },
-  "metadataPackageCount": 927,
+  "metadataPackageCount": 929,
   "targets": [
     {
       "cryptoBigint": [
         "crypto-bigint v0.7.10"
       ],
-      "treePackageCount": 601,
-      "triple": "x86_64-pc-windows-msvc",
-      "treeSha256": "CFBB013A6631E23A398FF0E991D5D530C0006320653FCFBD734F7282EC665E91"
+      "treePackageCount": 603,
+      "treeSha256": "0A697FF6F86882F10616512EC02C1F0A4693D655042E582148FD110A81DB2E68",
+      "triple": "x86_64-pc-windows-msvc"
     },
     {
       "cryptoBigint": [
         "crypto-bigint v0.7.10"
       ],
-      "treePackageCount": 607,
-      "triple": "aarch64-linux-android",
-      "treeSha256": "C897643CD92ACBEF8C62DE3535AC24AAB4DE0CCAFBE7511CB8EDCC0741223EA6"
+      "treePackageCount": 609,
+      "treeSha256": "7DFCFD76052E82FDACCF1DE8DA3DE0A01800B0D2EA1A770B84E785079F4E786E",
+      "triple": "aarch64-linux-android"
     },
     {
       "cryptoBigint": [
         "crypto-bigint v0.7.10"
       ],
-      "treePackageCount": 608,
-      "triple": "x86_64-linux-android",
-      "treeSha256": "2BE86CCD1EC02B875BF149D91B083D97A5D084068FEDD2418589D3594CBB682F"
+      "treePackageCount": 610,
+      "treeSha256": "605D06560D0E1BCA894665AFDE95D0AEACEE1C202F321D20A97DE8A8295FD1EE",
+      "triple": "x86_64-linux-android"
     }
   ],
   "gitSources": [
@@ -111,9 +111,9 @@
     }
   ],
   "serverLinuxGraph": {
-    "scope": "server/protocol graph only; compile checked, not Linux runtime tested",
+    "scope": "Server/protocol/service-channel normal and build graph only; Linux check blocked by missing GNU C cross compiler for Ring; no Linux runtime",
     "target": "x86_64-unknown-linux-gnu",
-    "reportSha256": "5638D8F3334A11A3374DB176064E00C1ADB116BD91811B43A8FBE37DC8833109",
+    "reportSha256": "543A6587699D77A8A1955BC66277289B3BBCB1906DDE3E6F6B5AAA70D7E1B650",
     "checks": {
       "advisories": {
         "errors": 0,
@@ -123,9 +123,9 @@
       },
       "licenses": {
         "errors": 0,
-        "helps": 20,
+        "helps": 41,
         "notes": 0,
-        "warnings": 10
+        "warnings": 7
       },
       "sources": {
         "errors": 0,
@@ -137,7 +137,8 @@
     "excludedWorkspacePackages": [
       "mestor-platform-probe",
       "mestor-embedded-tor"
-    ]
+    ],
+    "excludeDev": true
   },
   "checks": {
     "advisories": {
@@ -148,7 +149,7 @@
     },
     "licenses": {
       "errors": 0,
-      "helps": 645,
+      "helps": 647,
       "notes": 0,
       "warnings": 0
     },

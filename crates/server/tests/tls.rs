@@ -1,0 +1,132 @@
+#[allow(dead_code)]
+mod support;
+use mestor_protocol::frame::*;
+use mestor_server::{ServerReport, config::Config, serve_tls};
+use mestor_service_channel::{ClientEndpoint, ServerEndpoint, ServiceTrust};
+use std::{net::SocketAddr, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::oneshot,
+    time::timeout,
+};
+
+fn trust() -> ServiceTrust {
+    ServiceTrust::from_json(include_bytes!(
+        "../../service-channel/tests/fixtures/trust.json"
+    ))
+    .unwrap()
+}
+struct RunningTls {
+    address: SocketAddr,
+    stop: oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<std::io::Result<ServerReport>>,
+}
+impl RunningTls {
+    async fn start(max_connections: usize) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let endpoint = ServerEndpoint::new(
+            trust(),
+            include_bytes!("../../service-channel/tests/fixtures/leaf.der"),
+            include_bytes!("../../service-channel/tests/fixtures/TEST-ONLY-leaf-key.der"),
+        )
+        .unwrap();
+        let (stop, signal) = oneshot::channel();
+        let task = tokio::spawn(serve_tls(
+            listener,
+            Config {
+                bind: address,
+                max_connections,
+                ..Config::default()
+            },
+            endpoint,
+            async {
+                let _ = signal.await;
+            },
+        ));
+        Self {
+            address,
+            stop,
+            task,
+        }
+    }
+    async fn finish(self) -> ServerReport {
+        self.stop.send(()).unwrap();
+        let report = timeout(Duration::from_secs(2), self.task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.task_failures, 0);
+        assert_eq!(report.aborted, 0);
+        report
+    }
+}
+
+#[tokio::test]
+async fn tls_dispatch_flushes_hello_and_ping_and_rejects_plaintext() {
+    let server = RunningTls::start(4).await;
+    let tcp = TcpStream::connect(server.address).await.unwrap();
+    let mut client = ClientEndpoint::new(trust())
+        .unwrap()
+        .connect(tcp)
+        .await
+        .unwrap();
+    let _binding = client.take_context().unwrap();
+    for (id, message) in [
+        (
+            1,
+            RequestMessage::Hello {
+                min_minor: 0,
+                max_minor: 0,
+            },
+        ),
+        (2, RequestMessage::Ping { nonce: 42 }),
+    ] {
+        let request = Request::new(RequestId::new(id).unwrap(), message);
+        client
+            .write_all(&encode_request(&request).unwrap())
+            .await
+            .unwrap();
+        client.flush().await.unwrap();
+        let response = support::response(&mut client).await;
+        assert_eq!(response.request_id, id);
+        assert!(matches!(
+            (id, response.message),
+            (1, ResponseMessage::Hello { .. }) | (2, ResponseMessage::Pong { nonce: 42 })
+        ));
+    }
+    client.close().await.unwrap();
+    let mut plain = TcpStream::connect(server.address).await.unwrap();
+    plain.write_all(b"MSTR invalid plaintext").await.unwrap();
+    let mut byte = [0];
+    let rejected = timeout(Duration::from_secs(2), plain.read(&mut byte))
+        .await
+        .unwrap();
+    // Rustls may send a TLS alert before closing an invalid plaintext peer.
+    match rejected {
+        Ok(1) => assert_eq!(byte[0], 0x15),
+        Ok(0) | Err(_) => {}
+        _ => unreachable!(),
+    }
+    let report = server.finish().await;
+    assert_eq!(report.tls_errors, 1);
+    assert_eq!(report.protocol_errors, 0);
+}
+
+#[tokio::test]
+async fn pending_tls_uses_the_existing_admission_budget_and_shutdown_path() {
+    let server = RunningTls::start(1).await;
+    let mut pending = TcpStream::connect(server.address).await.unwrap();
+    pending.write_all(&[0x16]).await.unwrap();
+    let mut excess = TcpStream::connect(server.address).await.unwrap();
+    let mut byte = [0];
+    let rejected = timeout(Duration::from_secs(2), excess.read(&mut byte))
+        .await
+        .unwrap();
+    assert!(matches!(rejected, Ok(0) | Err(_)));
+    let report = server.finish().await;
+    assert_eq!(report.peak_tasks, 1);
+    assert_eq!(report.rejected_at_capacity, 1);
+}

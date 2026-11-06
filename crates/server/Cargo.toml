@@ -8,5 +8,6 @@ publish = false
 
 [dependencies]
 mestor-protocol = { path = "../protocol" }
+mestor-service-channel = { path = "../service-channel" }
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "macros", "net", "io-util", "time", "sync", "signal"] }
 tracing = "=0.1.44"

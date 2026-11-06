@@ -90,3 +90,13 @@ The subsequent Signal validation uses already-locked rand 0.9.5 (alias `rand09`)
 ## A1 server continuation
 
 `x86_64-unknown-linux-gnu` was added to the pinned Rust 1.98.1 target list. The server/protocol crates pass `cargo check` for that target; no Linux linker/runtime/deployment evidence is claimed. Host workspace formatting, Clippy with denied warnings, and 44 integration tests pass. The server uses Tokio 1.54.1 with I/O, synchronization, signal, and macro features; its `tokio-macros 2.7.2` transitive dependency is now locked. The existing cryptographic dependency versions and Android toolchain are unchanged. See [A1 evidence](a1-server.md) for commands, limits, and audit scope.
+
+## A2 service-channel continuation
+
+The TLS increment passes 67 host tests, formatting/Clippy, Android arm64/x64 checks
+and x64 native shell-process TLS-over-onion runtime tests. NDK 27.0.12077973 is set
+through both `ANDROID_NDK_HOME` and `NDK_HOME`; no Android APK or JDK route changed.
+The Linux server now depends on Ring's native build, so its new `cargo check` attempt
+fails for missing `x86_64-linux-gnu-gcc` on this Windows host. The A1 result above
+does not establish the TLS server build. A Linux C toolchain/link/runtime and actual
+Linux onion deployment remain open. See [TLS execution evidence](../qa/networking/a2-service-channel.md).

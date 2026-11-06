@@ -25,6 +25,7 @@ pub enum TorError {
     Bootstrap,
     ConnectTimeout,
     Connect,
+    ServiceChannel(mestor_service_channel::ChannelError),
 }
 
 impl std::fmt::Display for TorError {

@@ -4,6 +4,7 @@ use mestor_protocol::frame::{
     Request, RequestId, RequestMessage, ResponseMessage, decode_response, encode_request,
     validate_body_length,
 };
+use mestor_service_channel::{ClientEndpoint, ServiceTrust};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -18,26 +19,24 @@ fn main() {
 
 fn run() -> Result<(), ()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() != 3 {
-        eprintln!("usage: onion_probe <private-storage-root> <trusted-v3-onion> <virtual-port>");
+    if args.len() != 2 {
+        eprintln!("usage: onion_probe <private-storage-root> <trusted-service-record.json>");
         return Err(());
     }
-    let hostname = args[1].to_str().ok_or(())?;
-    let port = args[2]
-        .to_str()
-        .and_then(|s| s.parse::<u16>().ok())
-        .ok_or(())?;
-    let service = OnionService::new(hostname, port).map_err(|error| eprintln!("{error}"))?;
+    let trust = ServiceTrust::load(std::path::Path::new(&args[1])).map_err(|e| eprintln!("{e}"))?;
+    let service =
+        OnionService::new(trust.hostname(), trust.port()).map_err(|error| eprintln!("{error}"))?;
+    let endpoint = ClientEndpoint::new(trust).map_err(|e| eprintln!("{e}"))?;
     let config =
         TorConfig::new(service, PathBuf::from(&args[0])).map_err(|error| eprintln!("{error}"))?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| eprintln!("runtime initialization failed"))?
-        .block_on(probe(config))
+        .block_on(probe(config, endpoint))
 }
 
-async fn probe(config: TorConfig) -> Result<(), ()> {
+async fn probe(config: TorConfig, endpoint: ClientEndpoint) -> Result<(), ()> {
     let started = Instant::now();
     let client = EmbeddedTor::new(config)
         .await
@@ -47,7 +46,14 @@ async fn probe(config: TorConfig) -> Result<(), ()> {
     eprintln!("bootstrap passed ({} ms)", started.elapsed().as_millis());
     // Both streams must use the same Arti instance. No automatic payload retry.
     for attempt in 1..=2 {
-        let mut stream = client.connect().await.map_err(|e| eprintln!("{e}"))?;
+        let mut stream = client
+            .connect_authenticated(&endpoint)
+            .await
+            .map_err(|e| eprintln!("{e}"))?;
+        let _context = stream.take_context().map_err(|e| eprintln!("{e}"))?;
+        if stream.take_context().is_ok() {
+            return Err(());
+        }
         let exchange = async {
             for (id, message) in [
                 (
@@ -88,10 +94,10 @@ async fn probe(config: TorConfig) -> Result<(), ()> {
             .map_err(|_| eprintln!("protocol exchange timed out"))?
             .map_err(|_| eprintln!("protocol exchange failed"))?;
         stream
-            .shutdown()
+            .close()
             .await
             .map_err(|_| eprintln!("stream shutdown failed"))?;
-        eprintln!("onion hello/ping passed; connection {attempt}");
+        eprintln!("verified TLS onion hello/ping passed; connection {attempt}");
     }
     eprintln!(
         "transport probe passed ({} ms)",

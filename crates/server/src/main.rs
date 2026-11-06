@@ -14,6 +14,24 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
+    let Some(files) = &config.tls_files else {
+        eprintln!("TLS service trust/certificate/key configuration is required\n{USAGE}");
+        return std::process::ExitCode::FAILURE;
+    };
+    let endpoint =
+        match mestor_service_channel::ServiceTrust::load(&files.trust).and_then(|trust| {
+            mestor_service_channel::ServerEndpoint::from_files(
+                trust,
+                &files.certificate,
+                &files.private_key,
+            )
+        }) {
+            Ok(endpoint) => endpoint,
+            Err(error) => {
+                eprintln!("{error}");
+                return std::process::ExitCode::FAILURE;
+            }
+        };
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -26,8 +44,8 @@ fn main() -> std::process::ExitCode {
     };
     let result = runtime.block_on(async {
         let listener = TcpListener::bind(config.bind).await?;
-        eprintln!("Mestor A1 shell listening on {}", listener.local_addr()?);
-        mestor_server::serve(listener, config, async {
+        eprintln!("Mestor TLS shell listening on {}", listener.local_addr()?);
+        mestor_server::serve_tls(listener, config, endpoint, async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await
@@ -35,12 +53,13 @@ fn main() -> std::process::ExitCode {
     match result {
         Ok(report) => {
             eprintln!(
-                "Server stopped: completed={}, rejected={}, protocol_errors={}, timeouts={}, task_failures={}",
+                "Server stopped: completed={}, rejected={}, protocol_errors={}, timeouts={}, task_failures={}, tls_errors={}",
                 report.completed,
                 report.rejected_at_capacity,
                 report.protocol_errors,
                 report.timeouts,
-                report.task_failures
+                report.task_failures,
+                report.tls_errors
             );
             std::process::ExitCode::SUCCESS
         }

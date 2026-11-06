@@ -56,3 +56,10 @@ Skia's available 29-line `LICENSE_SKIA` covers Skia itself, not a verified compl
 ## Plan consequence
 
 P0.4's **engineering decisions are recorded**; the source/feature boundary and disclosure tooling make them reviewable. A1's crypto-independent protocol/server-shell work may proceed. P0's full exit and the release gates remain open for the unverified physical ARM64 work, actual transport/account integration dispositions, and complete distribution evidence. P0.4 completion must not be represented as a clean security audit or alpha release readiness.
+
+The subsequent A2 integration's bounded role/source review and live onion evidence
+are recorded in [the adapter boundary](../embedded-tor.md). [ADR 0002](0002-authenticated-service-channel.md)
+selects application TLS 1.3/private-CA trust and channel binding for private
+implementation. The TLS server signs with Ed25519 through Ring, not the affected
+RustCrypto RSA crate. These increments do not close raw findings, prove exhaustive
+private-operation unreachability, or adopt production OPAQUE/account use.

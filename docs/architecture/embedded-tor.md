@@ -2,17 +2,18 @@
 
 `mestor-embedded-tor` wraps the pinned Arti 0.48.0 client selected in
 [ADR 0001](adrs/0001-platform-dependencies.md). This is the first A2 implementation
-increment. The account service and authenticated application channel-binding
-construction remain gated; a Tor stream is not an authenticated account/session.
+increment. The subsequent [TLS service channel](../protocol/service-channel.md)
+implements [ADR 0002](adrs/0002-authenticated-service-channel.md). Account services
+remain gated; a verified service transport is not an authenticated account session.
 
 ## Destination and instance ownership
 
 Native startup constructs `OnionService` from trusted configuration and starts one
 `EmbeddedTor`. Clones share the same `Arc<TorClient>`, cache, guards and four-attempt
-ceiling. Connection requests take no host parameter. The wrapper exposes no Arti
+ceiling. Connection requests take no arbitrary host parameter. The wrapper exposes no Arti
 builder, SOCKS listener, DNS/exit-stream API, client key import/signing API, relay
 configuration, generic key-manager RPC, environment configuration loader or direct
-TCP fallback. The qualification example's command-line pin is operator test input;
+TCP fallback. The qualification example's trust-record path is operator test input;
 shipping native applications still need their trusted configuration provisioning.
 
 Hostnames are bounded at exactly 62 ASCII bytes before Arti's parser allocates. The
@@ -21,11 +22,14 @@ validates its public-key encoding. Stored spelling is lowercase, port is nonzero
 URLs, IPs, v2 names, subdomains, embedded ports, trailing dots and whitespace fail.
 Arti receives only that stored hostname/port and uses its default non-optimistic
 onion stream, so `connect` waits for the upstream connection result. No application
-payload is sent by the adapter itself.
+payload is sent by the adapter itself. The public dial API is now
+`connect_authenticated`: a matching `ClientEndpoint` is required, hostname/port
+are checked before bootstrap, and TLS verification finishes before returning.
+There is no public raw/plaintext Arti stream API.
 
 Initialization uses manual bootstrap mode. Calls have a 120-second bootstrap wait
 and a subsequent 60-second connection wait. Four in-flight bootstrap/connect calls
-are admitted; excess calls return `Busy` immediately with no application waiter
+are admitted through TLS completion; excess calls return `Busy` immediately with no application waiter
 queue. Dropping a timed-out future does not promise that Arti's shared bootstrap
 tasks stop. Reuse the handle; do not create a client or change guards on each retry.
 The wrapper performs no payload retry or application replay. Limits on established
@@ -66,8 +70,9 @@ filesystem, or concurrent trusted-user attack proof.
 
 The adapter installs the selected Rustls Ring provider once, before constructing
 Arti's runtime. A provider already installed by another component returns an error;
-native startup must coordinate this with other TLS/UI initialization. No application
-TLS or exporter/channel-binding API is implemented by this transport increment.
+native startup must coordinate this with other TLS/UI initialization. Service-channel
+configurations use explicit Ring providers. Their sole root is the provisioned
+service CA, with standard WebPKI verification and no OS/public-root fallback.
 
 ## Errors, tracing and source review
 
@@ -85,8 +90,11 @@ on Windows and both Android targets. This confirms the adapter's role boundary,
 not a new exhaustive call graph or remediation of RUSTSEC-2023-0071. RSA private
 helpers remain compiled; the previous raw advisory and release holds remain open.
 
-Before accepting account traffic, settle the trusted service/OPAQUE-key provisioning,
-reviewed channel binding, key rotation/recovery rules and negative identity tests.
-Do not turn a static onion/context label into an invented transport exporter. A1
-account messages remain unavailable. See the [Linux runbook](../operations/onion-test-deployment.md)
-and [network execution evidence](../qa/networking/a2-transport.md).
+The channel construction and coordinated out-of-band trust-change policy are
+recorded in ADR 0002. Before accepting account traffic, A5 must validate the actual
+suite/setup/key pin, retain binding state, release material only after its checks,
+and close each mechanism's TLS connection. Native trust installation, persisted
+anti-rollback/lifecycle and production adoption remain open. Account messages are
+unavailable. See the [Linux runbook](../operations/onion-test-deployment.md),
+[first transport evidence](../qa/networking/a2-transport.md) and
+[TLS evidence](../qa/networking/a2-service-channel.md).

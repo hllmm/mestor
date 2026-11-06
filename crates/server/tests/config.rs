@@ -38,3 +38,21 @@ fn numeric_resource_limits_and_missing_values_are_rejected() {
         assert!(parse(&args).is_err());
     }
 }
+
+#[test]
+fn tls_options_are_complete_unique_and_redacted() {
+    assert!(parse(&["--tls-cert-der", "certificate"]).is_err());
+    assert!(parse(&["--max-requests", "1", "--max-requests", "2"]).is_err());
+    let config = parse(&[
+        "--service-trust",
+        "trust-file-canary",
+        "--tls-cert-der",
+        "certificate-canary",
+        "--tls-key-der",
+        "private-key-canary",
+    ])
+    .unwrap();
+    assert!(config.tls_files.is_some());
+    let debug = format!("{config:?}");
+    assert!(!debug.contains("canary"));
+}

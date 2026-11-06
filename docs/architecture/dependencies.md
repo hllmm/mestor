@@ -377,3 +377,29 @@ It exits 0 with the same unused-allowance warnings. The full workspace audit rem
 red and separate. Real Windows and Android x64 shell-process onion exchanges pass;
 production native lifecycle, channel binding, Linux deployment, physical ARM64,
 resource measurements and distribution holds remain open. See [network evidence](../qa/networking/a2-transport.md).
+
+## A2 authenticated-channel increment — 2026-11-06
+
+The new local `mestor-service-channel` adds `tokio-rustls 0.26.4` (default features
+disabled, Ring selected) as the only new registry package; existing dependency
+versions remain pinned. Rustls configurations explicitly use Ring, TLS 1.3, private
+service roots, exact SAN/ALPN, and no resumption/early data. Ed25519 is the initial
+server signing-key profile. The normal Linux server graph contains no Arti/RustCrypto
+RSA path; its focused audit excludes development dependencies and both client/probe
+workspace packages. Synthetic OPAQUE remains a service-channel dev dependency.
+
+The full audit was rerun with lock SHA-256
+`46A85073B12AD18EE75CDDE1BEF5225EAFB8466A3C90FDCF08C630A41352B973`:
+929 metadata packages, the same three selected advisory errors, and zero license/source
+errors. Existing source/feature checks pass. The current [ledger](dependency-validation.json)
+records the focused server **graph audit**, not a successful Linux compile: Ring's
+native build could not find the GNU Linux cross compiler on this Windows host.
+Earlier A1 Linux checks and P0.4 distribution inventories remain historical scopes.
+
+[ADR 0002](adrs/0002-authenticated-service-channel.md) and the
+[channel contract](../protocol/service-channel.md) record service trust and binding
+choices. Ten new channel tests include real TLS/OPAQUE synthetic interoperability;
+the workspace passes 67 tests. Real Windows and Android x64 shell-process TLS/onion
+exchanges and wrong-CA failures pass. No real account endpoint or production OPAQUE
+adoption is enabled; [execution evidence](../qa/networking/a2-service-channel.md)
+retains the Linux-toolchain, native lifecycle, physical-device and release holds.
