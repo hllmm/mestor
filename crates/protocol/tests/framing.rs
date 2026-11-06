@@ -263,3 +263,50 @@ fn arbitrary_short_inputs_never_panic() {
         let _ = decode_response(&bytes);
     }
 }
+
+#[test]
+fn structured_header_payload_mutations_never_panic() {
+    let mut state = 0x8765_4321u32;
+    for kind in [1u16, 2, 0x100, 0x101, 0x102, 0x103, 0x8001, 0x8002, 0x80ff] {
+        for length in 0..128 {
+            let mut frame = encode_request(&hello(1)).unwrap();
+            frame.truncate(24);
+            frame[20..22].copy_from_slice(&kind.to_be_bytes());
+            frame.extend((0..length).map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state as u8
+            }));
+            let body = frame.len() as u32 - 4;
+            frame[..4].copy_from_slice(&body.to_be_bytes());
+            let _ = decode_request(&frame);
+            let _ = decode_response(&frame);
+        }
+    }
+}
+
+#[test]
+fn server_hello_cannot_inflate_limits_or_select_unknown_format() {
+    let original = fixture(include_str!(
+        "../../../tests/fixtures/protocol/v1_server_hello.hex"
+    ));
+    let mut minor = original.clone();
+    minor[25] = 1;
+    assert_eq!(
+        decode_response(&minor).unwrap_err().code,
+        ErrorCode::UnsupportedVersion
+    );
+    let mut limit = original.clone();
+    limit[26..30].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert_eq!(
+        decode_response(&limit).unwrap_err().code,
+        ErrorCode::FrameTooLarge
+    );
+    let mut opaque = original;
+    opaque[30..32].copy_from_slice(&u16::MAX.to_be_bytes());
+    assert_eq!(
+        decode_response(&opaque).unwrap_err().code,
+        ErrorCode::FieldTooLarge
+    );
+}

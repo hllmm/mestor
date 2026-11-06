@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 2,
-  "capturedUtc": "2026-11-06T16:49:39.4391898Z",
+  "schemaVersion": 3,
+  "capturedUtc": "2026-11-06T17:27:43.1053573Z",
   "toolchain": "1.98.1",
-  "lockSha256": "B4CA5675E3B04637B2F992F158772225186A3003AA42B62267FFC89DD96A06D0",
+  "lockSha256": "F00ACB643DEDBDB0333B7D7FF4D56A7B0169405B79A0440819EC3AA9D5BB5D33",
   "lockUnchanged": true,
   "tools": {
     "deny": "0.20.2",
@@ -14,31 +14,31 @@
     "last-commit": "309392b18f6b17022f82c701f300433126901068",
     "last-updated": "2026-11-06T18:34:32+03:00"
   },
-  "metadataPackageCount": 923,
+  "metadataPackageCount": 926,
   "targets": [
     {
-      "treePackageCount": 597,
+      "treePackageCount": 601,
       "cryptoBigint": [
         "crypto-bigint v0.7.10"
       ],
       "triple": "x86_64-pc-windows-msvc",
-      "treeSha256": "0D54F452045FD600E9EA20E5193E01D834F02A3E9D4A238262F54FDBEF0225EB"
+      "treeSha256": "8ECDA3C01930BE86AE659C64D1D35FD0D6CFC86F76C292AC3856C396200D9002"
     },
     {
-      "treePackageCount": 603,
+      "treePackageCount": 607,
       "cryptoBigint": [
         "crypto-bigint v0.7.10"
       ],
       "triple": "aarch64-linux-android",
-      "treeSha256": "791B0D5F72508B36CEED071BA22D00E8EBF6B3ADB10DDC51F2F251A426D1DC68"
+      "treeSha256": "A2322DFD7931EC908FB490CD9195F5932F966485C077983E12DA427D1C596BAD"
     },
     {
-      "treePackageCount": 604,
+      "treePackageCount": 608,
       "cryptoBigint": [
         "crypto-bigint v0.7.10"
       ],
       "triple": "x86_64-linux-android",
-      "treeSha256": "DC723053E900DF3199F527C5765A98067510596A48082E12154F171BEC74B1A2"
+      "treeSha256": "8288502631D9823CDCF52872D0C17E4AA5BC2E9DB8724EB0E4C2456C518BA04E"
     }
   ],
   "gitSources": [
@@ -75,25 +75,25 @@
   ],
   "findings": [
     {
-      "package": "paste",
       "title": "paste - no longer maintained",
-      "id": "RUSTSEC-2024-0436",
+      "package": "paste",
       "kind": "unmaintained",
-      "disposition": "OPEN; no advisory ignore"
+      "disposition": "OPEN; no advisory ignore",
+      "id": "RUSTSEC-2024-0436"
     },
     {
-      "package": "pin-utils",
       "title": "`pin-utils` is unmaintained",
-      "id": "RUSTSEC-2026-0441",
+      "package": "pin-utils",
       "kind": "unmaintained",
-      "disposition": "OPEN; no advisory ignore"
+      "disposition": "OPEN; no advisory ignore",
+      "id": "RUSTSEC-2026-0441"
     },
     {
-      "package": "rsa",
       "title": "Marvin Attack: potential key recovery through timing sidechannels",
-      "id": "RUSTSEC-2023-0071",
+      "package": "rsa",
       "kind": "vulnerability",
-      "disposition": "OPEN; no advisory ignore"
+      "disposition": "OPEN; no advisory ignore",
+      "id": "RUSTSEC-2023-0071"
     }
   ],
   "lockfileVulnerabilities": [
@@ -119,7 +119,7 @@
     },
     "licenses": {
       "errors": 0,
-      "helps": 641,
+      "helps": 644,
       "notes": 0,
       "warnings": 0
     },
@@ -128,6 +128,32 @@
       "helps": 0,
       "notes": 6,
       "warnings": 0
+    }
+  },
+  "serverLinuxGraph": {
+    "scope": "server/protocol graph only; compile checked, not Linux runtime tested",
+    "target": "x86_64-unknown-linux-gnu",
+    "excludedWorkspacePackage": "mestor-platform-probe",
+    "reportSha256": "5638D8F3334A11A3374DB176064E00C1ADB116BD91811B43A8FBE37DC8833109",
+    "checks": {
+      "advisories": {
+        "errors": 0,
+        "helps": 0,
+        "notes": 0,
+        "warnings": 0
+      },
+      "licenses": {
+        "errors": 0,
+        "helps": 20,
+        "notes": 0,
+        "warnings": 10
+      },
+      "sources": {
+        "errors": 0,
+        "helps": 0,
+        "notes": 0,
+        "warnings": 3
+      }
     }
   }
 }

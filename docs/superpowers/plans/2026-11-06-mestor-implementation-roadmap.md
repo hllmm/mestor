@@ -100,10 +100,12 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 ### A1 — Protocol framing and server shell
 
-- [ ] Create `crates/protocol/src/frame.rs`, `error.rs`, and the account/session message types. Define explicit protocol versions, maximum frame length, per-message limits, request IDs, and typed error codes. Unknown major versions fail; unknown/unexpected state transitions fail without allocating large buffers.
-- [ ] Create the server dispatcher, configuration parser, bounded connection/task queues, shutdown path, and metadata-minimizing tracing policy. Secrets and ciphertext payloads are excluded from logs.
-- [ ] Add `crates/protocol/tests/framing.rs` with zero/oversized/truncated frames, invalid tags, excess nesting/field sizes, unsupported versions, and reordered handshake steps. Add fixtures to make client/server compatibility changes reviewable.
-- [ ] Verify: malformed requests return bounded typed failures; no panic or unbounded task spawn; old/new compatible fixtures round-trip. Commit the framing contract before consumers are implemented.
+- [x] Create `crates/protocol/src/frame.rs`, `error.rs`, and the account/session message types. Define explicit protocol versions, maximum frame length, per-message limits, request IDs, and typed error codes. Unknown major versions fail; unknown/unexpected state transitions fail without allocating large buffers.
+- [x] Create the server dispatcher, configuration parser, bounded connection/task queues, shutdown path, and metadata-minimizing tracing policy. Secrets and ciphertext payloads are excluded from logs.
+- [x] Add `crates/protocol/tests/framing.rs` with zero/oversized/truncated frames, invalid tags, excess nesting/field sizes, unsupported versions, and reordered handshake steps. Add fixtures to make client/server compatibility changes reviewable.
+- [x] Verify: malformed requests return bounded typed failures; no panic or unbounded task spawn; old/new compatible fixtures round-trip. Commit the framing contract before consumers are implemented.
+
+**A1 evidence, 2026-11-06:** protocol contract committed as `ee6bd52` before the server consumer. The workspace passes 44 tests (16 protocol, 14 server, 14 prior fixtures), formatting, and denied-warning Clippy. Real Windows loopback tests cover capacity, deadlines, malformed input, sequencing, logging canaries, and shutdown. Server/protocol Linux `cargo check` and the focused Linux server dependency check pass; Linux linking/runtime are not claimed. Account envelopes are draft bounded PAKE containers and all account operations remain unavailable. See [wire contract](../../protocol/framing.md) and [A1 execution report](../../build/a1-server.md). **Next: A2.**
 
 ### A2 — Embedded Tor and authenticated service connection
 

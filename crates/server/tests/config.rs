@@ -1,0 +1,40 @@
+use mestor_server::config::{Config, ConfigError};
+
+fn parse(args: &[&str]) -> Result<Config, ConfigError> {
+    Config::from_args(args.iter().map(|value| (*value).to_owned()))
+}
+
+#[test]
+fn defaults_and_ipv4_ipv6_loopback_bindings_are_valid() {
+    assert!(parse(&[]).is_ok());
+    assert!(parse(&["--bind", "127.0.0.1:0"]).is_ok());
+    assert!(parse(&["--bind", "[::1]:9847"]).is_ok());
+}
+#[test]
+fn public_or_dns_bindings_are_rejected() {
+    for address in [
+        "0.0.0.0:9847",
+        "[::]:9847",
+        "192.168.1.1:9847",
+        "example.com:9847",
+    ] {
+        assert!(parse(&["--bind", address]).is_err());
+    }
+}
+#[test]
+fn numeric_resource_limits_and_missing_values_are_rejected() {
+    for args in [
+        vec!["--max-connections", "0"],
+        vec!["--max-connections", "1025"],
+        vec!["--frame-timeout-ms", "0"],
+        vec!["--frame-timeout-ms", "120001"],
+        vec!["--max-requests", "0"],
+        vec!["--max-requests", "4097"],
+        vec!["--shutdown-grace-ms", "0"],
+        vec!["--shutdown-grace-ms", "10001"],
+        vec!["--max-requests", "not-a-number"],
+        vec!["--max-requests"],
+    ] {
+        assert!(parse(&args).is_err());
+    }
+}

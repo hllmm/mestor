@@ -271,11 +271,17 @@ pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
     let (version, request_id, kind, mut reader) = header(body_from_frame(frame)?)?;
     let parsed = (|| -> Result<Response, ErrorCode> {
         let message = match kind {
-            0x8001 => ResponseMessage::Hello {
-                selected_minor: reader.u16()?,
-                max_frame_body: reader.u32()?,
-                max_opaque_bytes: reader.u16()?,
-            },
+            0x8001 => {
+                let selected_minor = reader.u16()?;
+                let max_frame_body = reader.u32()?;
+                let max_opaque_bytes = reader.u16()?;
+                validate_hello_response(version, selected_minor, max_frame_body, max_opaque_bytes)?;
+                ResponseMessage::Hello {
+                    selected_minor,
+                    max_frame_body,
+                    max_opaque_bytes,
+                }
+            }
             0x8002 => ResponseMessage::Pong {
                 nonce: reader.u64()?,
             },
@@ -386,6 +392,12 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
             max_frame_body,
             max_opaque_bytes,
         } => {
+            validate_hello_response(
+                response.version,
+                selected_minor,
+                max_frame_body,
+                max_opaque_bytes,
+            )?;
             out.extend_from_slice(&selected_minor.to_be_bytes());
             out.extend_from_slice(&max_frame_body.to_be_bytes());
             out.extend_from_slice(&max_opaque_bytes.to_be_bytes());
@@ -394,4 +406,20 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
         ResponseMessage::Error(code) => out.extend_from_slice(&(code as u16).to_be_bytes()),
     }
     finish(out)
+}
+
+fn validate_hello_response(
+    version: Version,
+    minor: u16,
+    frame: u32,
+    opaque: u16,
+) -> Result<(), ErrorCode> {
+    if minor != version.minor {
+        return Err(ErrorCode::UnsupportedVersion);
+    }
+    validate_body_length(frame as usize)?;
+    if opaque == 0 || opaque as usize > MAX_OPAQUE_BYTES {
+        return Err(ErrorCode::FieldTooLarge);
+    }
+    Ok(())
 }

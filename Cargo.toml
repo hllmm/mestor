@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/platform-probe", "crates/protocol"]
+members = ["crates/platform-probe", "crates/protocol", "crates/server"]
 exclude = [
     ".validation/upstream/opaque-ke",
     ".validation/upstream/opaque-ke-fixed-review",
