@@ -106,3 +106,7 @@ target traffic/no-bypass inspection, physical ARM64 and production trust update/
 rollback remain unqualified. Android Doze/low-memory/notifications and durable
 account/message sync belong to R1/A9/M4. External VPS capacity/hardening, A5,
 advisory and distribution holds remain open.
+
+The follow-up Windows run covers manual pause, an onion service outage and recovery
+in the same process, normal close, socket sampling and simulated power notifications.
+[Windows lifecycle evidence](a2-windows-lifecycle.md).

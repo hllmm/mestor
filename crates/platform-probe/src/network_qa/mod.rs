@@ -1,6 +1,8 @@
 //! Debug-only native lifecycle qualification, not the production client core.
 pub mod lifecycle;
 mod revision;
+#[cfg(windows)]
+pub mod windows_power;
 
 use lifecycle::{Activity, Control};
 use mestor_embedded_tor::{EmbeddedTor, OnionService, TorConfig, TorError};
@@ -204,7 +206,7 @@ async fn run(
     let (mut attempts, mut successes) = (0u64, 0u64);
     loop {
         let state = *rx.borrow_and_update();
-        client.set_background(!state.active || state.stopped);
+        client.set_background(!state.active());
         let snapshot = |phase, error, attempts, successes| Snapshot {
             activity: state,
             generation: state.generation,
@@ -224,7 +226,7 @@ async fn run(
             .await;
             break;
         }
-        if !state.active {
+        if !state.active() {
             if emit(
                 &root,
                 &control,

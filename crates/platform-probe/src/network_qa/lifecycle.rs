@@ -2,57 +2,95 @@ use tokio::sync::watch;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Activity {
-    pub active: bool,
+    requested_active: bool,
+    #[cfg(windows)]
+    suspended: bool,
     pub stopped: bool,
     pub generation: u64,
 }
+
+impl Activity {
+    pub fn active(self) -> bool {
+        #[cfg(windows)]
+        if self.suspended {
+            return false;
+        }
+        self.requested_active && !self.stopped
+    }
+}
+
+enum Intent {
+    Active(bool),
+    Retry,
+    Stop,
+    #[cfg(windows)]
+    Suspended(bool),
+}
+
 #[derive(Clone)]
 pub struct Control(watch::Sender<Activity>);
 
 impl Control {
     pub fn new(active: bool) -> (Self, watch::Receiver<Activity>) {
         let (tx, rx) = watch::channel(Activity {
-            active,
+            requested_active: active,
+            #[cfg(windows)]
+            suspended: false,
             stopped: false,
             generation: 1,
         });
         (Self(tx), rx)
     }
-    fn change(&self, active: bool, retry: bool, stop: bool) {
+    fn change(&self, intent: Intent) {
         self.0.send_if_modified(|state| {
-            if state.stopped
-                || (!stop && !retry && state.active == active)
-                || (retry && !state.active)
+            if state.stopped {
+                return false;
+            }
+            let was_active = state.active();
+            match intent {
+                Intent::Active(active) => state.requested_active = active,
+                Intent::Retry => {}
+                Intent::Stop => state.stopped = true,
+                #[cfg(windows)]
+                Intent::Suspended(suspended) => state.suspended = suspended,
+            }
+            // A change to one gate may leave the other gate closed. Remember
+            // that intent without waking the worker or starting another attempt.
+            if !state.stopped
+                && state.active() == was_active
+                && !(matches!(intent, Intent::Retry) && was_active)
             {
                 return false;
             }
-            state.active = active && !stop;
-            state.stopped = stop;
             state.generation = state.generation.checked_add(1).unwrap_or_else(|| {
                 state.stopped = true;
-                state.active = false;
                 u64::MAX
             });
             true
         });
     }
     pub fn resume(&self) {
-        self.change(true, false, false);
+        self.change(Intent::Active(true));
     }
     pub fn pause(&self) {
-        self.change(false, false, false);
+        self.change(Intent::Active(false));
     }
     pub fn retry(&self) {
-        self.change(true, true, false);
+        self.change(Intent::Retry);
     }
     pub fn stop(&self) {
-        self.change(false, false, true);
+        self.change(Intent::Stop);
+    }
+    #[cfg(windows)]
+    pub(super) fn set_suspended(&self, suspended: bool) {
+        self.change(Intent::Suspended(suspended));
     }
     pub fn current(&self) -> Activity {
         *self.0.borrow()
     }
     pub fn is_current(&self, state: Activity) -> bool {
-        self.current() == state
+        let current = self.current();
+        current.generation == state.generation && current.stopped == state.stopped
     }
 }
 
@@ -84,7 +122,7 @@ mod tests {
                 .is_none()
         );
         let latest = *rx.borrow_and_update();
-        assert!(latest.active && latest.generation > original.generation);
+        assert!(latest.active() && latest.generation > original.generation);
         assert!(!control.is_current(original));
         assert_eq!(
             attempt(&mut rx, std::future::ready("fresh")).await,
@@ -109,6 +147,6 @@ mod tests {
         control.resume();
         control.retry();
         let stopped = control.current();
-        assert!(stopped.stopped && !stopped.active && stopped.generation > paused.generation);
+        assert!(stopped.stopped && !stopped.active() && stopped.generation > paused.generation);
     }
 }

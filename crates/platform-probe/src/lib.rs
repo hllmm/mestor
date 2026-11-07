@@ -113,6 +113,8 @@ fn run_probe_inner(
         .install_default()
         .map_err(|_| std::io::Error::other("Rustls provider already installed"))?;
     let window = ProbeWindow::new()?;
+    #[cfg(all(feature = "network-qualification", windows))]
+    let _power = network_qa::windows_power::Subscription::register(setup.control.clone())?;
     #[cfg(feature = "network-qualification")]
     let worker = {
         window.set_network_enabled(true);

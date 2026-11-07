@@ -14,7 +14,7 @@ name = "mestor-platform-probe-ui"
 path = "src/main.rs"
 
 [features]
-network-qualification = ["dep:mestor-embedded-tor", "dep:mestor-service-channel", "dep:mestor-protocol", "dep:serde_json", "tokio/sync", "tokio/io-util", "tokio/macros"]
+network-qualification = ["dep:mestor-embedded-tor", "dep:mestor-service-channel", "dep:mestor-protocol", "dep:serde_json", "dep:windows-sys", "tokio/sync", "tokio/io-util", "tokio/macros"]
 
 [dependencies]
 arti-client = { version = "=0.48.0", default-features = false, features = ["tokio", "rustls", "onion-service-client", "compression", "static-sqlite"] }
@@ -36,6 +36,9 @@ slint = { version = "=1.18.1", default-features = false, features = ["std", "com
 
 [target.'cfg(target_os = "android")'.dependencies]
 slint = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "accessibility"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 4,
-  "capturedUtc": "2026-11-06T20:09:07.6110542Z",
+  "capturedUtc": "2026-11-07T18:50:22.2377046Z",
   "toolchain": "1.98.1",
-  "lockSha256": "8635FA6873897A194D3ADCB1A3B28AA6B69495B0479EF0AF32F179FD521A9E5B",
+  "lockSha256": "C532AE80C2D70AB8AAD9D5F1B3EACCB6DF952D9C7CB483929CE0394156D47D97",
   "lockUnchanged": true,
   "tools": {
     "deny": "0.20.2",

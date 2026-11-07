@@ -124,7 +124,9 @@ application future; latest lifecycle intent wins over a ready result. UI deliver
 checks the generation again. Retry cannot resume a paused worker; Stop is terminal.
 Each active generation opens a fresh TLS Hello/Ping exchange with the same Tor
 instance and cache, without automatic timer/replay. Surface recreation alone does
-not change foreground state. Windows power-event handling remains unimplemented.
+not change Android foreground state. The Windows debug probe keeps a separate
+suspend gate. Wake starts a new check when the manual gate is open. The real
+system sleep/wake run remains open. [Windows lifecycle evidence](../qa/networking/a2-windows-lifecycle.md).
 
 `set_background` selects Arti Soft/Normal dormancy, a resource hint rather than a
 firewall. Shared bootstrap/relay work may continue; the caller must cancel/gate its
