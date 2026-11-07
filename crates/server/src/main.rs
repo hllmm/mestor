@@ -1,6 +1,6 @@
 use mestor_server::config::{Config, USAGE};
 use mestor_server::db::{self, Database};
-use std::{path::Path, process::ExitCode};
+use std::{path::Path, process::ExitCode, sync::Arc};
 use tokio::net::TcpListener;
 
 fn main() -> ExitCode {
@@ -24,6 +24,9 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+    if args.first().is_some_and(|arg| arg == "grant-registration") {
+        return grant_registration(&args);
     }
     let config = match Config::from_args(args) {
         Ok(config) => config,
@@ -56,7 +59,7 @@ fn main() -> ExitCode {
         .map(|file| Database::open(file.0.clone(), db::DEFAULT_QUEUE_CAPACITY))
         .transpose()
     {
-        Ok(database) => database,
+        Ok(database) => database.map(Arc::new),
         Err(error) => {
             eprintln!("Account database initialization failed: {error}");
             return ExitCode::FAILURE;
@@ -72,16 +75,27 @@ fn main() -> ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
+    let captcha = database
+        .as_ref()
+        .map(|database| CaptchaService::new(database.clone()));
     let result = runtime.block_on(async {
         let listener = TcpListener::bind(config.bind).await?;
         eprintln!("Mestor TLS shell listening on {}", listener.local_addr()?);
-        mestor_server::serve_tls(listener, config, endpoint, async {
+        let shutdown = async {
             let _ = tokio::signal::ctrl_c().await;
-        })
-        .await
+        };
+        match captcha {
+            Some(captcha) => {
+                mestor_server::serve_tls_with_captcha(listener, config, endpoint, captcha, shutdown)
+                    .await
+            }
+            None => mestor_server::serve_tls(listener, config, endpoint, shutdown).await,
+        }
     });
     if let Some(database) = database
-        && let Err(error) = database.close()
+        && let Err(error) = Arc::try_unwrap(database)
+            .map_err(|_| db::DbError::Closed)
+            .and_then(Database::close)
     {
         eprintln!("Account database shutdown failed: {error}");
         return ExitCode::FAILURE;
@@ -105,4 +119,54 @@ fn main() -> ExitCode {
             std::process::ExitCode::FAILURE
         }
     }
+}
+use mestor_protocol::account::FlowId;
+use mestor_server::captcha::{CaptchaService, issue_operator_grant};
+
+fn grant_registration(args: &[String]) -> ExitCode {
+    let [_, path, operation, commitment] = args else {
+        eprintln!("{USAGE}");
+        return ExitCode::FAILURE;
+    };
+    let result = (|| -> Result<(), db::DbError> {
+        let operation = decode_hex(operation)
+            .and_then(|bytes| FlowId::new(bytes).ok())
+            .ok_or(db::DbError::AuthorizationRejected)?;
+        let commitment = decode_hex(commitment).ok_or(db::DbError::AuthorizationRejected)?;
+        if !Path::new(path).is_file() {
+            return Err(db::DbError::InvalidPath);
+        }
+        let database = Database::open(path.into(), 1)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .map_err(|_| db::DbError::Storage)?;
+        let grant = runtime.block_on(issue_operator_grant(&database, operation, commitment));
+        database.close()?;
+        let token = grant?;
+        use std::io::Write;
+        let mut output = std::io::stdout().lock();
+        for byte in token.as_bytes() {
+            write!(output, "{byte:02x}").map_err(|_| db::DbError::Storage)?;
+        }
+        writeln!(output).map_err(|_| db::DbError::Storage)?;
+        output.flush().map_err(|_| db::DbError::Storage)
+    })();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Registration grant failed: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn decode_hex<const N: usize>(value: &str) -> Option<[u8; N]> {
+    if value.len() != N * 2 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut decoded = [0; N];
+    for (index, byte) in decoded.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(decoded)
 }

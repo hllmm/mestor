@@ -4,11 +4,16 @@ mod revision;
 #[cfg(windows)]
 pub mod windows_power;
 
-use lifecycle::{Activity, Control};
+use lifecycle::{Activity, Check, Control};
 use mestor_embedded_tor::{EmbeddedTor, OnionService, TorConfig, TorError};
-use mestor_protocol::frame::{
-    Request, RequestId, RequestMessage, ResponseMessage, decode_response, encode_request,
-    validate_body_length,
+use mestor_protocol::{
+    account::FlowId,
+    captcha::{CaptchaRequest, CaptchaResponse, ChallengeImages, RegistrationScope},
+    error::ErrorCode,
+    frame::{
+        Request, RequestId, RequestMessage, ResponseMessage, decode_response, encode_request,
+        validate_body_length,
+    },
 };
 use mestor_service_channel::{ClientEndpoint, ServiceTrust};
 use std::{
@@ -32,6 +37,8 @@ pub struct Snapshot {
     pub tor_instances: u64,
     pub attempts: u64,
     pub successes: u64,
+    #[serde(skip)]
+    pub images: Option<ChallengeImages>,
 }
 impl Snapshot {
     pub fn text(&self) -> String {
@@ -78,6 +85,7 @@ impl Worker {
                         tor_instances: 0,
                         attempts: 0,
                         successes: 0,
+                        images: None,
                     }),
                 }
                 let _ = done_tx.send(());
@@ -171,6 +179,7 @@ async fn run(
                     tor_instances: 0,
                     attempts: 0,
                     successes: 0,
+                    images: None,
                 },
                 view,
             )
@@ -199,11 +208,13 @@ async fn run(
                 tor_instances: 0,
                 attempts: 0,
                 successes: 0,
+                images: None,
             });
             return;
         }
     };
     let (mut attempts, mut successes) = (0u64, 0u64);
+    let mut pending = None;
     loop {
         let state = *rx.borrow_and_update();
         client.set_background(!state.active());
@@ -215,6 +226,7 @@ async fn run(
             tor_instances: 1,
             attempts,
             successes,
+            images: None,
         };
         if state.stopped {
             let _ = emit(
@@ -227,6 +239,7 @@ async fn run(
             break;
         }
         if !state.active() {
+            pending = None;
             if emit(
                 &root,
                 &control,
@@ -251,40 +264,43 @@ async fn run(
             {
                 break;
             }
-            let result =
-                lifecycle::attempt(&mut rx, roundtrip(&client, &endpoint, state.generation)).await;
+            if !matches!(state.check, Check::Solve(_)) {
+                pending = None;
+            }
+            let result = lifecycle::attempt(
+                &mut rx,
+                perform_check(&client, &endpoint, state, pending.as_ref()),
+            )
+            .await;
             if !control.is_current(state) {
                 continue;
             }
-            match result {
+            let outcome = match result {
                 None => continue,
-                Some(Ok(())) => {
+                Some(Ok(CheckResult::Ping)) => {
                     successes = successes.saturating_add(1);
-                    if emit(
-                        &root,
-                        &control,
-                        snapshot("connected", None, attempts, successes),
-                        view,
-                    )
-                    .await
-                    .is_err()
-                    {
-                        break;
+                    snapshot("connected", None, attempts, successes)
+                }
+                Some(Ok(CheckResult::Challenge(scope, images))) => {
+                    successes = successes.saturating_add(1);
+                    pending = Some((scope, images.id));
+                    Snapshot {
+                        images: Some(images),
+                        ..snapshot("captcha-challenge", None, attempts, successes)
                     }
                 }
-                Some(Err(error)) => {
-                    if emit(
-                        &root,
-                        &control,
-                        snapshot("failed", Some(error), attempts, successes),
-                        view,
-                    )
-                    .await
-                    .is_err()
-                    {
-                        break;
-                    }
+                Some(Ok(CheckResult::Granted)) => {
+                    successes = successes.saturating_add(1);
+                    pending = None;
+                    snapshot("captcha-granted", None, attempts, successes)
                 }
+                Some(Ok(CheckResult::Rejected)) => {
+                    snapshot("captcha-rejected", None, attempts, successes)
+                }
+                Some(Err(error)) => snapshot("failed", Some(error), attempts, successes),
+            };
+            if emit(&root, &control, outcome, view).await.is_err() {
+                break;
             }
         }
         if rx.changed().await.is_err() {
@@ -315,17 +331,77 @@ fn check_creation_policy() -> Result<(), &'static str> {
     Ok(())
 }
 
+enum CheckResult {
+    Ping,
+    Challenge(RegistrationScope, ChallengeImages),
+    Granted,
+    Rejected,
+}
+
+async fn perform_check(
+    client: &EmbeddedTor,
+    endpoint: &ClientEndpoint,
+    state: Activity,
+    pending: Option<&(RegistrationScope, FlowId)>,
+) -> Result<CheckResult, &'static str> {
+    let mut requested_scope = None;
+    let message = match state.check {
+        Check::Ping => RequestMessage::Ping {
+            nonce: state.generation,
+        },
+        Check::Challenge => {
+            let mut operation = [0; 16];
+            let mut nonce = [0; 32];
+            getrandom::fill(&mut operation).map_err(|_| "entropy")?;
+            getrandom::fill(&mut nonce).map_err(|_| "entropy")?;
+            let scope =
+                RegistrationScope::new(FlowId::new(operation).map_err(|_| "entropy")?, nonce)
+                    .map_err(|_| "entropy")?;
+            requested_scope = Some(scope.clone());
+            RequestMessage::Captcha(CaptchaRequest::Start(scope))
+        }
+        Check::Solve(turn) => {
+            let (scope, challenge) = pending.ok_or("challenge-unavailable")?;
+            RequestMessage::Captcha(CaptchaRequest::Solve {
+                scope: scope.clone(),
+                challenge: *challenge,
+                turn,
+            })
+        }
+    };
+    match (state.check, roundtrip(client, endpoint, message).await?) {
+        (Check::Ping, ResponseMessage::Pong { nonce }) if nonce == state.generation => {
+            Ok(CheckResult::Ping)
+        }
+        (Check::Challenge, ResponseMessage::Captcha(CaptchaResponse::Challenge(images))) => Ok(
+            CheckResult::Challenge(requested_scope.ok_or("response")?, images),
+        ),
+        (Check::Solve(_), ResponseMessage::Captcha(CaptchaResponse::Granted(_))) => {
+            Ok(CheckResult::Granted)
+        }
+        (Check::Solve(_), ResponseMessage::Error(ErrorCode::CaptchaRejected)) => {
+            Ok(CheckResult::Rejected)
+        }
+        (_, ResponseMessage::Error(ErrorCode::Busy)) => Err("server-busy"),
+        (_, ResponseMessage::Error(ErrorCode::OperationUnavailable)) => {
+            Err("operation-unavailable")
+        }
+        _ => Err("response"),
+    }
+}
+
 async fn roundtrip(
     client: &EmbeddedTor,
     endpoint: &ClientEndpoint,
-    nonce: u64,
-) -> Result<(), &'static str> {
+    message: RequestMessage,
+) -> Result<ResponseMessage, &'static str> {
     let mut channel = client
         .connect_authenticated(endpoint)
         .await
         .map_err(error_label)?;
     let _binding = channel.take_context().map_err(|_| "channel-context")?;
     let exchange = async {
+        let mut final_response = None;
         for (id, message) in [
             (
                 1,
@@ -334,7 +410,7 @@ async fn roundtrip(
                     max_minor: 0,
                 },
             ),
-            (2, RequestMessage::Ping { nonce }),
+            (2, message),
         ] {
             let request = Request::new(RequestId::new(id).map_err(|_| "frame")?, message);
             channel
@@ -351,22 +427,22 @@ async fn roundtrip(
                 .await
                 .map_err(|_| "read")?;
             let response = decode_response(&frame).map_err(|_| "frame")?;
-            let valid = match (id, response.message) {
-                (1, ResponseMessage::Hello { .. }) => true,
-                (2, ResponseMessage::Pong { nonce: returned }) => returned == nonce,
-                _ => false,
-            };
-            if response.request_id != id || !valid {
+            if response.request_id != id
+                || (id == 1 && !matches!(response.message, ResponseMessage::Hello { .. }))
+            {
                 return Err("response");
             }
+            if id == 2 {
+                final_response = Some(response.message);
+            }
         }
-        Ok(())
+        final_response.ok_or("response")
     };
     let result = tokio::time::timeout(Duration::from_secs(30), exchange)
         .await
         .map_err(|_| "exchange-timeout")?;
     let closed = channel.close().await.map_err(|_| "channel-close");
-    result.and(closed)
+    result.and_then(|response| closed.map(|()| response))
 }
 
 fn error_label(error: TorError) -> &'static str {

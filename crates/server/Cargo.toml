@@ -7,9 +7,12 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
+getrandom = "=0.4.3"
+mestor-captcha = { path = "../captcha" }
 mestor-protocol = { path = "../protocol" }
 mestor-service-channel = { path = "../service-channel" }
 rusqlite = { version = "=0.40.2", features = ["backup", "bundled"] }
+sha2 = "=0.11.1"
 tempfile = "=3.27.0"
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "macros", "net", "io-util", "time", "sync", "signal"] }
 tracing = "=0.1.44"

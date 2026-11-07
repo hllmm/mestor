@@ -20,6 +20,7 @@ pub enum DbError {
     Busy,
     Closed,
     Constraint,
+    AuthorizationRejected,
     Storage,
     Sqlite,
     BackupTooLarge,

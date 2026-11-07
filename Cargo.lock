@@ -4485,6 +4485,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mestor-captcha"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "mestor-protocol",
+]
+
+[[package]]
 name = "mestor-embedded-tor"
 version = "0.1.0"
 dependencies = [
@@ -4506,6 +4514,7 @@ version = "0.1.0"
 dependencies = [
  "arti-client",
  "async-trait",
+ "getrandom 0.4.3",
  "libsignal-protocol",
  "mestor-embedded-tor",
  "mestor-protocol",
@@ -4529,14 +4538,20 @@ dependencies = [
 [[package]]
 name = "mestor-protocol"
 version = "0.1.0"
+dependencies = [
+ "sha2 0.11.1",
+]
 
 [[package]]
 name = "mestor-server"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
+ "mestor-captcha",
  "mestor-protocol",
  "mestor-service-channel",
  "rusqlite",
+ "sha2 0.11.1",
  "tempfile",
  "tokio",
  "tracing",

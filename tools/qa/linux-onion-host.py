@@ -98,12 +98,15 @@ def issue_certificate(root):
         "ca_der_hex": (root / "ca.der").read_bytes().hex()}, indent=2) + "\n")
 
 
-def start_server(root):
+def start_server(root, captcha):
     log = root / "server.log"
     offset = log.stat().st_size if log.exists() else 0
-    saved = spawn(root, "server", [str(root / "mestor-server"),
+    args = [str(root / "mestor-server"),
         "--service-trust", str(root / "trust.json"), "--tls-cert-der", str(root / "leaf.der"),
-        "--tls-key-der", str(root / "leaf-key.der"), "--frame-timeout-ms", "15000"])
+        "--tls-key-der", str(root / "leaf-key.der"), "--frame-timeout-ms", "15000"]
+    if captcha:
+        args += ["--database", str(root / "accounts.sqlite")]
+    saved = spawn(root, "server", args)
     try:
         wait_for(lambda: log_contains(log, offset, b"TLS shell listening"), 10, saved)
     except BaseException:
@@ -124,6 +127,7 @@ def main():
     parser.add_argument("--root", type=Path, default=Path.home() / ".cache/mestor-validation/linux-runtime")
     parser.add_argument("--server", type=Path)
     parser.add_argument("--tor", type=Path)
+    parser.add_argument("--captcha", action="store_true", help="Enable the private QA registration challenge store")
     args = parser.parse_args()
     if os.getuid() == 0 or os.geteuid() == 0:
         raise RuntimeError("Run the qualification host as an unprivileged user")
@@ -159,7 +163,7 @@ def main():
             wait_for(lambda: (root / "service/hostname").exists(), 30, saved["tor"])
             if not (root / "trust.json").exists():
                 issue_certificate(root)
-            saved["server"] = start_server(root)
+            saved["server"] = start_server(root, args.captcha)
             save(root, saved)
             wait_for(lambda: log_contains(tor_log, tor_offset, b"Bootstrapped 100%"), 120, saved["tor"])
         except BaseException:
@@ -170,7 +174,7 @@ def main():
         stop_one(saved["server"])
         if args.server is not None:
             shutil.copy2(args.server.resolve(strict=True), root / "mestor-server")
-        saved["server"] = start_server(root)
+        saved["server"] = start_server(root, args.captcha)
         save(root, saved)
     elif args.command == "stop":
         for process in reversed(list(saved.values())):

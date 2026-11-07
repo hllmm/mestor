@@ -51,11 +51,11 @@ impl Running {
 pub(crate) fn request(id: u64, message: RequestMessage) -> Request {
     Request::new(RequestId::new(id).unwrap(), message)
 }
-pub(crate) async fn send(stream: &mut TcpStream, value: &Request) {
-    timeout(
-        Duration::from_secs(2),
-        stream.write_all(&encode_request(value).unwrap()),
-    )
+pub(crate) async fn send(stream: &mut (impl tokio::io::AsyncWrite + Unpin), value: &Request) {
+    timeout(Duration::from_secs(2), async {
+        stream.write_all(&encode_request(value).unwrap()).await?;
+        stream.flush().await
+    })
     .await
     .unwrap()
     .unwrap();

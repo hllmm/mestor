@@ -1,4 +1,12 @@
+use mestor_protocol::captcha::Turn;
 use tokio::sync::watch;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Check {
+    Ping,
+    Challenge,
+    Solve(Turn),
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Activity {
@@ -7,6 +15,7 @@ pub struct Activity {
     suspended: bool,
     pub stopped: bool,
     pub generation: u64,
+    pub check: Check,
 }
 
 impl Activity {
@@ -21,7 +30,7 @@ impl Activity {
 
 enum Intent {
     Active(bool),
-    Retry,
+    Check(Check),
     Stop,
     #[cfg(windows)]
     Suspended(bool),
@@ -38,6 +47,7 @@ impl Control {
             suspended: false,
             stopped: false,
             generation: 1,
+            check: Check::Ping,
         });
         (Self(tx), rx)
     }
@@ -47,20 +57,22 @@ impl Control {
                 return false;
             }
             let was_active = state.active();
+            let requested_check = matches!(intent, Intent::Check(_));
             match intent {
                 Intent::Active(active) => state.requested_active = active,
-                Intent::Retry => {}
+                Intent::Check(check) if was_active => state.check = check,
+                Intent::Check(_) => return false,
                 Intent::Stop => state.stopped = true,
                 #[cfg(windows)]
                 Intent::Suspended(suspended) => state.suspended = suspended,
             }
             // A change to one gate may leave the other gate closed. Remember
             // that intent without waking the worker or starting another attempt.
-            if !state.stopped
-                && state.active() == was_active
-                && !(matches!(intent, Intent::Retry) && was_active)
-            {
+            if !state.stopped && state.active() == was_active && !requested_check {
                 return false;
+            }
+            if !requested_check {
+                state.check = Check::Ping;
             }
             state.generation = state.generation.checked_add(1).unwrap_or_else(|| {
                 state.stopped = true;
@@ -76,7 +88,10 @@ impl Control {
         self.change(Intent::Active(false));
     }
     pub fn retry(&self) {
-        self.change(Intent::Retry);
+        self.check(Check::Ping);
+    }
+    pub fn check(&self, request: Check) {
+        self.change(Intent::Check(request));
     }
     pub fn stop(&self) {
         self.change(Intent::Stop);

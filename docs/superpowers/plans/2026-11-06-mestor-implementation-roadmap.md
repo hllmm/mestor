@@ -134,10 +134,12 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 ### A4 — Spatial CAPTCHA and accessible registration route
 
-- [ ] Implement one procedural rotation challenge with bounded geometry and render-on-demand interaction. Start with keyboard/touch controls and quantized target tolerances; server state remains authoritative and CSPRNG-generated.
+- [x] Implement one procedural rotation challenge with bounded geometry and render-on-demand interaction. Start with keyboard/touch controls and quantized target tolerances; server state remains authoritative and CSPRNG-generated.
 - [ ] Default to 120-second expiry, three attempts, and fixed challenge/geometry/concurrency ceilings. Store authorization tokens hashed, bind them to one registration operation/context, and consume them atomically with account creation.
-- [ ] Add a private-alpha nonvisual route using operator-approved, expiring, single-use registration authorization issued by a local administrative command. Document that it is an alternative verification route, not proof that a visual puzzle is accessible to blind users. It grants no account/session privileges by itself.
+- [x] Add a private-alpha nonvisual route using operator-approved, expiring, single-use registration authorization issued by a local administrative command. Document that it is an alternative verification route, not proof that a visual puzzle is accessible to blind users. It grants no account/session privileges by itself.
 - [ ] Test valid/invalid/expired/exhausted challenges, reused solutions, reused tokens, cross-operation reuse, concurrent redemption, allocation ceilings, and rendering on a low-resource Android device. CAPTCHA is never required for login, recovery, sending, receiving, or ordinary settings.
+
+**A4 evidence, 2026-11-07.** The TLS challenge, three-attempt and 120-second limits, local operator grant, scoped hashed storage and transactional consume helper pass backend tests. Consumption rolls back after a synthetic account write failure. The Android x64 native debug probe passes touch and keyboard rotation plus rejected/accepted solutions against the Linux onion server. Both Android ABIs build. Windows passes 86 default and 91 feature tests. Linux passes 62 selected tests. Account creation wiring remains in A5 and physical low-resource Android qualification remains open. [Contract and test evidence](../../protocol/registration-challenge.md).
 
 ### A5 — OPAQUE and atomic registration
 

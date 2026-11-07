@@ -1,4 +1,8 @@
 use crate::account::{AccountRequest, FlowId, MAX_OPAQUE_BYTES, OpaqueMessage, Username};
+use crate::captcha::{
+    CaptchaRequest, CaptchaResponse, ChallengeImages, GrantToken, IMAGE_BYTES, RegistrationScope,
+    Turn,
+};
 use crate::error::ErrorCode;
 use std::num::NonZeroU64;
 
@@ -32,6 +36,7 @@ pub enum RequestMessage {
     Hello { min_minor: u16, max_minor: u16 },
     Ping { nonce: u64 },
     Account(AccountRequest),
+    Captcha(CaptchaRequest),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
@@ -60,6 +65,7 @@ pub enum ResponseMessage {
         nonce: u64,
     },
     Error(ErrorCode),
+    Captcha(CaptchaResponse),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Response {
@@ -142,6 +148,17 @@ impl<'a> Cursor<'a> {
         let mut bytes = [0; 16];
         bytes.copy_from_slice(self.take(16)?);
         FlowId::new(bytes)
+    }
+    fn scope(&mut self) -> Result<RegistrationScope, ErrorCode> {
+        let operation = self.flow()?;
+        let mut nonce = [0; 32];
+        nonce.copy_from_slice(self.take(32)?);
+        RegistrationScope::new(operation, nonce)
+    }
+    fn captcha_image(&mut self) -> Result<Box<[u8; IMAGE_BYTES]>, ErrorCode> {
+        Box::<[u8]>::from(self.take(IMAGE_BYTES)?)
+            .try_into()
+            .map_err(|_| ErrorCode::MalformedPayload)
     }
     fn username(&mut self) -> Result<Username, ErrorCode> {
         let length = self.u8()? as usize;
@@ -252,6 +269,12 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                 flow: reader.flow()?,
                 opaque: reader.opaque()?,
             }),
+            0x110 => RequestMessage::Captcha(CaptchaRequest::Start(reader.scope()?)),
+            0x111 => RequestMessage::Captcha(CaptchaRequest::Solve {
+                scope: reader.scope()?,
+                challenge: reader.flow()?,
+                turn: Turn::new(reader.u8()?)?,
+            }),
             _ => return Err(ErrorCode::UnknownMessage),
         };
         reader.end()?;
@@ -285,6 +308,16 @@ pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
             0x8002 => ResponseMessage::Pong {
                 nonce: reader.u64()?,
             },
+            0x8110 => ResponseMessage::Captcha(CaptchaResponse::Challenge(ChallengeImages {
+                id: reader.flow()?,
+                reference: reader.captcha_image()?,
+                scrambled: reader.captcha_image()?,
+            })),
+            0x8111 => {
+                let mut token = [0; 32];
+                token.copy_from_slice(reader.take(32)?);
+                ResponseMessage::Captcha(CaptchaResponse::Granted(GrantToken::new(token)?))
+            }
             0x80ff => ResponseMessage::Error(
                 ErrorCode::from_wire(reader.u16()?).ok_or(ErrorCode::MalformedPayload)?,
             ),
@@ -329,10 +362,16 @@ fn put_opaque(out: &mut Vec<u8>, opaque: &OpaqueMessage) {
     out.extend_from_slice(&(opaque.as_bytes().len() as u16).to_be_bytes());
     out.extend_from_slice(opaque.as_bytes());
 }
+fn put_scope(out: &mut Vec<u8>, scope: &RegistrationScope) {
+    out.extend_from_slice(scope.operation().as_bytes());
+    out.extend_from_slice(scope.nonce());
+}
 pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
     let kind = match &request.message {
         RequestMessage::Hello { .. } => 1,
         RequestMessage::Ping { .. } => 2,
+        RequestMessage::Captcha(CaptchaRequest::Start(_)) => 0x110,
+        RequestMessage::Captcha(CaptchaRequest::Solve { .. }) => 0x111,
         RequestMessage::Account(account) => match account {
             AccountRequest::RegisterStart { .. } => 0x100,
             AccountRequest::RegisterFinish { .. } => 0x101,
@@ -353,6 +392,16 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
             out.extend_from_slice(&max_minor.to_be_bytes());
         }
         RequestMessage::Ping { nonce } => out.extend_from_slice(&nonce.to_be_bytes()),
+        RequestMessage::Captcha(CaptchaRequest::Start(scope)) => put_scope(&mut out, scope),
+        RequestMessage::Captcha(CaptchaRequest::Solve {
+            scope,
+            challenge,
+            turn,
+        }) => {
+            put_scope(&mut out, scope);
+            out.extend_from_slice(challenge.as_bytes());
+            out.push(turn.steps());
+        }
         RequestMessage::Account(account) => match account {
             AccountRequest::RegisterStart {
                 operation,
@@ -377,16 +426,18 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
     finish(out)
 }
 pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
-    let kind = match response.message {
+    let kind = match &response.message {
         ResponseMessage::Hello { .. } => 0x8001,
         ResponseMessage::Pong { .. } => 0x8002,
         ResponseMessage::Error(_) => 0x80ff,
+        ResponseMessage::Captcha(CaptchaResponse::Challenge(_)) => 0x8110,
+        ResponseMessage::Captcha(CaptchaResponse::Granted(_)) => 0x8111,
     };
     if response.request_id == 0 && !matches!(response.message, ResponseMessage::Error(_)) {
         return Err(ErrorCode::InvalidRequestId);
     }
     let mut out = encode_header(response.version, response.request_id, kind)?;
-    match response.message {
+    match &response.message {
         ResponseMessage::Hello {
             selected_minor,
             max_frame_body,
@@ -394,16 +445,24 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
         } => {
             validate_hello_response(
                 response.version,
-                selected_minor,
-                max_frame_body,
-                max_opaque_bytes,
+                *selected_minor,
+                *max_frame_body,
+                *max_opaque_bytes,
             )?;
             out.extend_from_slice(&selected_minor.to_be_bytes());
             out.extend_from_slice(&max_frame_body.to_be_bytes());
             out.extend_from_slice(&max_opaque_bytes.to_be_bytes());
         }
         ResponseMessage::Pong { nonce } => out.extend_from_slice(&nonce.to_be_bytes()),
-        ResponseMessage::Error(code) => out.extend_from_slice(&(code as u16).to_be_bytes()),
+        ResponseMessage::Error(code) => out.extend_from_slice(&(*code as u16).to_be_bytes()),
+        ResponseMessage::Captcha(CaptchaResponse::Challenge(images)) => {
+            out.extend_from_slice(images.id.as_bytes());
+            out.extend_from_slice(images.reference.as_ref());
+            out.extend_from_slice(images.scrambled.as_ref());
+        }
+        ResponseMessage::Captcha(CaptchaResponse::Granted(token)) => {
+            out.extend_from_slice(token.as_bytes());
+        }
     }
     finish(out)
 }

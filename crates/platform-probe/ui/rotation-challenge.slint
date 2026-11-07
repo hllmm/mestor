@@ -1,0 +1,89 @@
+import { Button, HorizontalBox, VerticalBox } from "std-widgets.slint";
+
+export component RotationChallenge inherits FocusScope {
+    in property <image> reference;
+    in property <image> scrambled;
+    in property <bool> ready: false;
+    in-out property <int> turn: 0;
+    callback submit(int);
+
+    function rotate(clockwise: bool) {
+        if clockwise {
+            root.turn = root.turn == 71 ? 0 : root.turn + 1;
+        } else {
+            root.turn = root.turn == 0 ? 71 : root.turn - 1;
+        }
+    }
+
+    changed ready => {
+        if root.ready { root.focus(); }
+    }
+    key-pressed(event) => {
+        if !root.ready { return reject; }
+        if event.text == Key.LeftArrow {
+            root.rotate(false);
+            return accept;
+        }
+        if event.text == Key.RightArrow {
+            root.rotate(true);
+            return accept;
+        }
+        reject
+    }
+
+    min-height: controls.min-height;
+    controls := VerticalBox {
+        padding: 0px;
+        spacing: 8px;
+        HorizontalBox {
+            spacing: 8px;
+            padding: 0px;
+            VerticalBox {
+                padding: 0px;
+                Text { text: "Reference"; horizontal-alignment: center; }
+                Rectangle {
+                    height: 144px;
+                    background: #161616;
+                    Image { width: 128px; height: 128px; source: root.reference; }
+                }
+            }
+            VerticalBox {
+                padding: 0px;
+                Text { text: "Your rotation"; horizontal-alignment: center; }
+                Rectangle {
+                    height: 144px;
+                    background: #161616;
+                    clip: true;
+                    Image {
+                        width: 128px;
+                        height: 128px;
+                        source: root.scrambled;
+                        transform-rotation: root.turn * 5deg;
+                    }
+                }
+            }
+        }
+        HorizontalBox {
+            padding: 0px;
+            Button {
+                text: "Turn left";
+                min-height: 48px;
+                enabled: root.ready;
+                clicked => { root.rotate(false); root.focus(); }
+            }
+            Button {
+                text: "Turn right";
+                min-height: 48px;
+                enabled: root.ready;
+                clicked => { root.rotate(true); root.focus(); }
+            }
+        }
+        Text { text: "Rotation: " + root.turn * 5 + "°"; horizontal-alignment: center; }
+        Button {
+            text: "Check alignment";
+            min-height: 48px;
+            enabled: root.ready;
+            clicked => { root.submit(root.turn); }
+        }
+    }
+}

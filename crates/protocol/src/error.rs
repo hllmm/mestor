@@ -21,6 +21,8 @@ pub enum ErrorCode {
     OperationUnavailable = 15,
     Timeout = 16,
     Internal = 17,
+    CaptchaRejected = 18,
+    Busy = 19,
 }
 
 impl ErrorCode {
@@ -44,6 +46,8 @@ impl ErrorCode {
             15 => OperationUnavailable,
             16 => Timeout,
             17 => Internal,
+            18 => CaptchaRejected,
+            19 => Busy,
             _ => return None,
         })
     }

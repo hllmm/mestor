@@ -47,6 +47,7 @@ pub fn storage_probe(path: &Path) -> Result<ProbeRecord, Box<dyn std::error::Err
 
 slint::slint! {
     import { Button, VerticalBox } from "std-widgets.slint";
+    import { RotationChallenge } from "../ui/rotation-challenge.slint";
     export component ProbeWindow inherits Window {
         title: "Mestor platform validation";
         width: 400px;
@@ -58,7 +59,15 @@ slint::slint! {
         callback network-retry();
         callback network-pause();
         callback network-resume();
-        VerticalBox {
+        in-out property <bool> captcha-open: false;
+        in-out property <bool> captcha-ready: false;
+        in property <image> captcha-reference;
+        in property <image> captcha-scrambled;
+        in-out property <int> captcha-turn: 0;
+        in property <string> captcha-status;
+        callback captcha-start();
+        callback captcha-solve(int);
+        if !root.captcha-open: VerticalBox {
             padding-top: 24px + root.safe-area-insets.top;
             padding-bottom: 24px + root.safe-area-insets.bottom;
             padding-left: 24px + root.safe-area-insets.left;
@@ -77,8 +86,38 @@ slint::slint! {
                 Button { text: "Check onion"; clicked => { root.network-retry(); } }
                 Button { text: "Pause checks"; clicked => { root.network-pause(); } }
                 Button { text: "Resume checks"; clicked => { root.network-resume(); } }
+                Button {
+                    text: "Rotation challenge";
+                    clicked => { root.captcha-open = true; root.captcha-start(); }
+                }
             }
             Text { text: "Build probe only. No accounts or messages."; wrap: word-wrap; }
+        }
+        if root.captcha-open: VerticalBox {
+            padding-top: 16px + root.safe-area-insets.top;
+            padding-bottom: 16px + root.safe-area-insets.bottom;
+            padding-left: 16px + root.safe-area-insets.left;
+            padding-right: 16px + root.safe-area-insets.right;
+            spacing: 8px;
+            Text { text: "Align the rotation"; font-size: 24px; }
+            Text { text: "Match the two images with the arrow keys or turn buttons."; wrap: word-wrap; }
+            RotationChallenge {
+                ready: root.captcha-ready;
+                reference: root.captcha-reference;
+                scrambled: root.captcha-scrambled;
+                turn <=> root.captcha-turn;
+                submit(turn) => { root.captcha-ready = false; root.captcha-solve(turn); }
+            }
+            Text { text: root.captcha-status; wrap: word-wrap; }
+            Button {
+                text: "New challenge";
+                clicked => { root.captcha-start(); }
+            }
+            Button {
+                text: "Back to probe";
+                clicked => { root.captcha-open = false; root.network-retry(); }
+            }
+            Text { text: "For a nonvisual registration check, ask the operator for approval."; wrap: word-wrap; }
         }
     }
 }
@@ -124,6 +163,33 @@ fn run_probe_inner(
         window.on_network_pause(move || pause.pause());
         let resume = setup.control.clone();
         window.on_network_resume(move || resume.resume());
+        let start = setup.control.clone();
+        let start_view = window.as_weak();
+        window.on_captcha_start(move || {
+            let active = start.current().active();
+            if let Some(window) = start_view.upgrade() {
+                window.set_captcha_ready(false);
+                window.set_captcha_status(
+                    if active {
+                        "Requesting challenge…"
+                    } else {
+                        "Checks are paused."
+                    }
+                    .into(),
+                );
+            }
+            if active {
+                start.check(network_qa::lifecycle::Check::Challenge);
+            }
+        });
+        let solve = setup.control.clone();
+        window.on_captcha_solve(move |turn| {
+            if let Ok(turn) = u8::try_from(turn)
+                && let Ok(turn) = mestor_protocol::captcha::Turn::new(turn)
+            {
+                solve.check(network_qa::lifecycle::Check::Solve(turn));
+            }
+        });
         let close = setup.control.clone();
         window.window().on_close_requested(move || {
             close.stop();
@@ -140,6 +206,9 @@ fn run_probe_inner(
                 let _ = weak.upgrade_in_event_loop(move |window| {
                     if control.is_current(snapshot.activity) {
                         window.set_network_status(snapshot.text().into());
+                        if window.get_captcha_open() {
+                            show_captcha_snapshot(&window, snapshot);
+                        }
                     }
                 });
             },
@@ -159,6 +228,42 @@ fn run_probe_inner(
     worker.finish().map_err(std::io::Error::other)?;
     result?;
     Ok(())
+}
+
+#[cfg(feature = "network-qualification")]
+fn show_captcha_snapshot(window: &ProbeWindow, snapshot: network_qa::Snapshot) {
+    let status = match snapshot.state {
+        "captcha-challenge" => "The challenge is ready.",
+        "captcha-rejected" => "Alignment rejected. Try again or request a new challenge.",
+        "captcha-granted" => "Alignment accepted. Registration check passed.",
+        "connecting" => "Waiting for the onion service…",
+        "paused" | "stopped" => "Checks are paused.",
+        _ => "Request a new challenge to continue.",
+    };
+    window.set_captcha_status(status.into());
+    window.set_captcha_ready(matches!(
+        snapshot.state,
+        "captcha-challenge" | "captcha-rejected"
+    ));
+    if let Some(images) = snapshot.images {
+        window.set_captcha_turn(0);
+        window.set_captcha_reference(captcha_image(&images.reference));
+        window.set_captcha_scrambled(captcha_image(&images.scrambled));
+    }
+}
+
+#[cfg(feature = "network-qualification")]
+fn captcha_image(pixels: &[u8; mestor_protocol::captcha::IMAGE_BYTES]) -> slint::Image {
+    let side = mestor_protocol::captcha::IMAGE_SIDE as u32;
+    let mut rgb = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(side, side);
+    for (pixel, gray) in rgb.make_mut_slice().iter_mut().zip(pixels) {
+        *pixel = slint::Rgb8Pixel {
+            r: *gray,
+            g: *gray,
+            b: *gray,
+        };
+    }
+    slint::Image::from_rgb8(rgb)
 }
 
 #[cfg(target_os = "android")]

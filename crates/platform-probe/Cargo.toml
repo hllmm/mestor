@@ -14,9 +14,10 @@ name = "mestor-platform-probe-ui"
 path = "src/main.rs"
 
 [features]
-network-qualification = ["dep:mestor-embedded-tor", "dep:mestor-service-channel", "dep:mestor-protocol", "dep:serde_json", "dep:windows-sys", "tokio/sync", "tokio/io-util", "tokio/macros"]
+network-qualification = ["dep:getrandom", "dep:mestor-embedded-tor", "dep:mestor-service-channel", "dep:mestor-protocol", "dep:serde_json", "dep:windows-sys", "tokio/sync", "tokio/io-util", "tokio/macros"]
 
 [dependencies]
+getrandom = { version = "=0.4.3", optional = true }
 arti-client = { version = "=0.48.0", default-features = false, features = ["tokio", "rustls", "onion-service-client", "compression", "static-sqlite"] }
 opaque-ke = { git = "https://github.com/meta/opaque-ke.git", rev = "027abbc91115baa38b70ad3af7f5a22f072f978b", default-features = false, features = ["ristretto255", "argon2", "std"] }
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal.git", tag = "v0.106.2" }
