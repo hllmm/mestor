@@ -23,6 +23,7 @@ pub enum ErrorCode {
     Internal = 17,
     CaptchaRejected = 18,
     Busy = 19,
+    RegistrationRejected = 20,
 }
 
 impl ErrorCode {
@@ -48,6 +49,7 @@ impl ErrorCode {
             17 => Internal,
             18 => CaptchaRejected,
             19 => Busy,
+            20 => RegistrationRejected,
             _ => return None,
         })
     }

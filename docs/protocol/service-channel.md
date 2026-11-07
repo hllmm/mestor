@@ -65,13 +65,12 @@ finish-time argument caveat remains. Stable account IDs identify the client; the
 public-key default identifies the server, keeping transport revisions out of stored
 envelope identities.
 
-Use one authentication mechanism instance per TLS connection and close it on success
-or failure. A5 must enforce that lifecycle and withhold upload/export/session material
-until its TLS/AKE/key-pin checks succeed. `as_bytes` can be borrowed/copied for the
-upstream API; Rust types alone cannot enforce correct caller behavior or replace the
-A5 state machine. The current server only dispatches Hello/Ping/unavailable errors.
-Synthetic tests carry upstream registration/login messages over in-memory verified
-TLS; they do not enable production account endpoints.
+Use one authentication mechanism instance per TLS connection and close it on
+success or failure. The private A5 service enforces that lifecycle for
+registration. The client withholds the upload and export-key use until its TLS
+and pin checks succeed. Login will bind the AKE itself. The normal server
+dispatches Hello, Ping, and optional CAPTCHA, and rejects account operations.
+[Qualification registration](registration.md).
 
 ## Resource/error boundary
 

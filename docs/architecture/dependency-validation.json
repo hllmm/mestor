@@ -1,8 +1,8 @@
 {
   "schemaVersion": 4,
-  "capturedUtc": "2026-11-07T20:09:55.3582587Z",
+  "capturedUtc": "2026-11-07T20:54:55.9473747Z",
   "toolchain": "1.98.1",
-  "lockSha256": "C9C84F5C4E8D4952C3E6DDF30D370901238147EC9C83BB1F10F96D059427CE89",
+  "lockSha256": "7F1C0A7EDEC33CB726E674BC93C55A391E57DF93333DE9928FB821A80C2A6E93",
   "lockUnchanged": true,
   "tools": {
     "deny": "0.20.2",
@@ -12,32 +12,32 @@
   "advisoryDatabase": {
     "advisory-count": 1422,
     "last-commit": "309392b18f6b17022f82c701f300433126901068",
-    "last-updated": "2026-11-06T18:34:32+03:00"
+    "last-updated": "2026-11-06T16:34:32+01:00"
   },
-  "metadataPackageCount": 930,
+  "metadataPackageCount": 931,
   "targets": [
     {
       "cryptoBigint": [
         "crypto-bigint v0.7.10"
       ],
-      "treePackageCount": 604,
-      "treeSha256": "D9D76A537AB788738B1013B5B9A14E9ADE938E84DA2A8C496A8CDAE5E8A7A2AB",
+      "treePackageCount": 605,
+      "treeSha256": "2F4C9ED7F4B5F92A750C0C6A519C1EB36C48B94BB503A06B0E6B0498DB0A16E9",
       "triple": "x86_64-pc-windows-msvc"
     },
     {
       "cryptoBigint": [
         "crypto-bigint v0.7.10"
       ],
-      "treePackageCount": 610,
-      "treeSha256": "5FB8D8D1E3D436F84D99CBFEDBA1243F9D0917C98F6D48A5B29BE96D290917E1",
+      "treePackageCount": 611,
+      "treeSha256": "C6DF4BC46F27E421B7D4B6C2D775A15319D64DFACD09D79FBE533EC65FBC4EE7",
       "triple": "aarch64-linux-android"
     },
     {
       "cryptoBigint": [
         "crypto-bigint v0.7.10"
       ],
-      "treePackageCount": 611,
-      "treeSha256": "52D17FBF8A840B5745088CBA9551CBC3928F5679C69C387AF99E8689EE58A91F",
+      "treePackageCount": 612,
+      "treeSha256": "517E0FA4BDDD52173E40DF57C54BEB3AF3009B54914DB9A64156E1C6C015A998",
       "triple": "x86_64-linux-android"
     }
   ],
@@ -111,7 +111,7 @@
     }
   ],
   "serverLinuxGraph": {
-    "scope": "Normal/build graph audit and native Ubuntu/WSL2 registration challenge release, tests and Android onion/TLS qualification",
+    "scope": "Default normal/build graph audit and native Ubuntu/WSL2 release and tests",
     "target": "x86_64-unknown-linux-gnu",
     "reportSha256": "1075B615FB82260E24F9716BFDB85927561FA6D443F29B4FD2382C8A5C6AA9D7",
     "checks": {
@@ -136,16 +136,48 @@
     },
     "excludedWorkspacePackages": [
       "mestor-platform-probe",
-      "mestor-embedded-tor"
+      "mestor-embedded-tor",
+      "mestor-authentication"
     ],
     "excludeDev": true,
     "nativeValidation": {
-      "report": "docs/protocol/registration-challenge.md",
+      "report": "docs/protocol/registration.md",
       "platform": "Ubuntu 26.04.1 LTS on WSL2, unprivileged user",
-      "testsPassed": 62,
-      "capturedUtc": "2026-11-07T20:23:39.3536662Z",
-      "reportSha256": "C6881A7296AF7306E97A9A16875D5C5655180BCB5A8D651A0C3DBDFC852B18CF",
-      "binarySha256": "B4656693E985DC1382A00734B8BD254E667A2591000BD68CE638D3C50D8D88AD"
+      "testsPassed": 63,
+      "capturedUtc": "2026-11-07T21:00:57.966351+00:00",
+      "reportSha256": "91A62B979CBF6C82A79CB3939424FBD62C633CE2314B0817F94C7A4605EC4511",
+      "binarySha256": "1342EB5D38208C3E8ACAE5CA95009DE3B499D20002EE5BB05C0C8B74A8721D53"
+    },
+    "qualification": {
+      "scope": "Normal/build graph with synthetic enrollment enabled",
+      "features": [
+        "mestor-server/registration-qualification"
+      ],
+      "excludedWorkspacePackages": [
+        "mestor-platform-probe",
+        "mestor-embedded-tor"
+      ],
+      "reportSha256": "9189EFE452C9BB8CD335FFE8BBFC8CC563D89A230117E31B576B9FAEBD47FD94",
+      "checks": {
+        "advisories": {
+          "errors": 0,
+          "helps": 0,
+          "notes": 0,
+          "warnings": 0
+        },
+        "licenses": {
+          "errors": 0,
+          "helps": 99,
+          "notes": 0,
+          "warnings": 5
+        },
+        "sources": {
+          "errors": 0,
+          "helps": 0,
+          "notes": 1,
+          "warnings": 2
+        }
+      }
     }
   },
   "checks": {
@@ -157,7 +189,7 @@
     },
     "licenses": {
       "errors": 0,
-      "helps": 648,
+      "helps": 649,
       "notes": 0,
       "warnings": 0
     },

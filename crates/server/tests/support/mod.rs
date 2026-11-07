@@ -74,7 +74,9 @@ pub(crate) async fn response(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -
     .await
     .unwrap()
 }
-pub(crate) async fn hello(stream: &mut TcpStream) {
+pub(crate) async fn hello(
+    stream: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
+) {
     send(
         stream,
         &request(

@@ -4,6 +4,10 @@ use crate::captcha::{
     Turn,
 };
 use crate::error::ErrorCode;
+use crate::registration::{
+    ReceiptQuery, RegisterBegin, RegisterFinish, RegisterPrepared, RegistrationRequest,
+    RegistrationResponse,
+};
 use std::num::NonZeroU64;
 
 pub const MAGIC: &[u8; 4] = b"MSTR";
@@ -37,6 +41,7 @@ pub enum RequestMessage {
     Ping { nonce: u64 },
     Account(AccountRequest),
     Captcha(CaptchaRequest),
+    Registration(RegistrationRequest),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
@@ -66,6 +71,7 @@ pub enum ResponseMessage {
     },
     Error(ErrorCode),
     Captcha(CaptchaResponse),
+    Registration(RegistrationResponse),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Response {
@@ -145,9 +151,12 @@ impl<'a> Cursor<'a> {
         Ok(u64::from_be_bytes(bytes))
     }
     fn flow(&mut self) -> Result<FlowId, ErrorCode> {
-        let mut bytes = [0; 16];
-        bytes.copy_from_slice(self.take(16)?);
-        FlowId::new(bytes)
+        FlowId::new(self.fixed()?)
+    }
+    fn fixed<const N: usize>(&mut self) -> Result<[u8; N], ErrorCode> {
+        self.take(N)?
+            .try_into()
+            .map_err(|_| ErrorCode::MalformedPayload)
     }
     fn scope(&mut self) -> Result<RegistrationScope, ErrorCode> {
         let operation = self.flow()?;
@@ -275,6 +284,26 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                 challenge: reader.flow()?,
                 turn: Turn::new(reader.u8()?)?,
             }),
+            0x120 => RequestMessage::Registration(RegistrationRequest::Begin(RegisterBegin {
+                scope: reader.scope()?,
+                grant: GrantToken::new(reader.fixed()?)?,
+                username: reader.username()?,
+                channel: reader.fixed()?,
+                opaque: reader.opaque()?,
+            })),
+            0x121 => RequestMessage::Registration(RegistrationRequest::Finish(RegisterFinish {
+                account: reader.flow()?,
+                upload: reader.opaque()?,
+                ownership_key: reader.fixed()?,
+                device_key: reader.fixed()?,
+                device_authorization: reader.fixed()?,
+                backup: Box::new(reader.fixed()?),
+            })),
+            0x122 => RequestMessage::Registration(RegistrationRequest::Receipt(ReceiptQuery {
+                scope: reader.scope()?,
+                channel: reader.fixed()?,
+                request_digest: reader.fixed()?,
+            })),
             _ => return Err(ErrorCode::UnknownMessage),
         };
         reader.end()?;
@@ -317,6 +346,16 @@ pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
                 let mut token = [0; 32];
                 token.copy_from_slice(reader.take(32)?);
                 ResponseMessage::Captcha(CaptchaResponse::Granted(GrantToken::new(token)?))
+            }
+            0x8120 => {
+                ResponseMessage::Registration(RegistrationResponse::Prepared(RegisterPrepared {
+                    account: reader.flow()?,
+                    channel: reader.fixed()?,
+                    opaque: reader.opaque()?,
+                }))
+            }
+            0x8121 => {
+                ResponseMessage::Registration(RegistrationResponse::Committed(reader.flow()?))
             }
             0x80ff => ResponseMessage::Error(
                 ErrorCode::from_wire(reader.u16()?).ok_or(ErrorCode::MalformedPayload)?,
@@ -372,6 +411,9 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
         RequestMessage::Ping { .. } => 2,
         RequestMessage::Captcha(CaptchaRequest::Start(_)) => 0x110,
         RequestMessage::Captcha(CaptchaRequest::Solve { .. }) => 0x111,
+        RequestMessage::Registration(RegistrationRequest::Begin(_)) => 0x120,
+        RequestMessage::Registration(RegistrationRequest::Finish(_)) => 0x121,
+        RequestMessage::Registration(RegistrationRequest::Receipt(_)) => 0x122,
         RequestMessage::Account(account) => match account {
             AccountRequest::RegisterStart { .. } => 0x100,
             AccountRequest::RegisterFinish { .. } => 0x101,
@@ -401,6 +443,26 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
             put_scope(&mut out, scope);
             out.extend_from_slice(challenge.as_bytes());
             out.push(turn.steps());
+        }
+        RequestMessage::Registration(RegistrationRequest::Begin(begin)) => {
+            put_scope(&mut out, &begin.scope);
+            out.extend_from_slice(begin.grant.as_bytes());
+            put_username(&mut out, &begin.username);
+            out.extend_from_slice(&begin.channel);
+            put_opaque(&mut out, &begin.opaque);
+        }
+        RequestMessage::Registration(RegistrationRequest::Finish(finish)) => {
+            out.extend_from_slice(finish.account.as_bytes());
+            put_opaque(&mut out, &finish.upload);
+            out.extend_from_slice(&finish.ownership_key);
+            out.extend_from_slice(&finish.device_key);
+            out.extend_from_slice(&finish.device_authorization);
+            out.extend_from_slice(finish.backup.as_ref());
+        }
+        RequestMessage::Registration(RegistrationRequest::Receipt(query)) => {
+            put_scope(&mut out, &query.scope);
+            out.extend_from_slice(&query.channel);
+            out.extend_from_slice(&query.request_digest);
         }
         RequestMessage::Account(account) => match account {
             AccountRequest::RegisterStart {
@@ -432,6 +494,8 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
         ResponseMessage::Error(_) => 0x80ff,
         ResponseMessage::Captcha(CaptchaResponse::Challenge(_)) => 0x8110,
         ResponseMessage::Captcha(CaptchaResponse::Granted(_)) => 0x8111,
+        ResponseMessage::Registration(RegistrationResponse::Prepared(_)) => 0x8120,
+        ResponseMessage::Registration(RegistrationResponse::Committed(_)) => 0x8121,
     };
     if response.request_id == 0 && !matches!(response.message, ResponseMessage::Error(_)) {
         return Err(ErrorCode::InvalidRequestId);
@@ -462,6 +526,14 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
         }
         ResponseMessage::Captcha(CaptchaResponse::Granted(token)) => {
             out.extend_from_slice(token.as_bytes());
+        }
+        ResponseMessage::Registration(RegistrationResponse::Prepared(prepared)) => {
+            out.extend_from_slice(prepared.account.as_bytes());
+            out.extend_from_slice(&prepared.channel);
+            put_opaque(&mut out, &prepared.opaque);
+        }
+        ResponseMessage::Registration(RegistrationResponse::Committed(account)) => {
+            out.extend_from_slice(account.as_bytes());
         }
     }
     finish(out)

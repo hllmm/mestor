@@ -185,6 +185,35 @@ pub fn consume_grant(
     Ok(())
 }
 
+#[cfg(feature = "registration-qualification")]
+pub(crate) async fn check_grant(
+    database: &Database,
+    scope: RegistrationScope,
+    token: GrantToken,
+) -> Result<(), DbError> {
+    database
+        .transaction(move |connection| {
+            let valid: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM registration_authorizations
+             WHERE token_hash = ?1 AND operation_id = ?2 AND context_hash = ?3
+               AND consumed_at IS NULL AND created_at <= ?4 AND expires_at > ?4)",
+                params![
+                    token_hash(&token),
+                    scope.operation().as_bytes(),
+                    scope.commitment(),
+                    unix_seconds()?
+                ],
+                |row| row.get(0),
+            )?;
+            if valid {
+                Ok(())
+            } else {
+                Err(DbError::AuthorizationRejected)
+            }
+        })
+        .await
+}
+
 fn insert_grant(
     tx: &Transaction<'_>,
     operation: FlowId,
@@ -256,7 +285,7 @@ fn token_hash(token: &GrantToken) -> [u8; 32] {
     hash.finalize().into()
 }
 
-fn unix_seconds() -> Result<i64, DbError> {
+pub(crate) fn unix_seconds() -> Result<i64, DbError> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| DbError::Storage)?

@@ -1,0 +1,225 @@
+//! Synthetic account enrollment exercised by the private TLS test harness.
+use crate::{
+    captcha::{CaptchaService, check_grant, consume_grant, unix_seconds},
+    db::{Database, DbError},
+};
+use mestor_authentication::opaque::{QualificationSetup, credential_record};
+use mestor_protocol::{
+    account::FlowId,
+    error::ErrorCode,
+    registration::{
+        BACKUP_FORMAT, QUALIFICATION_SUITE, ReceiptQuery, RegisterBegin, RegisterFinish,
+        RegistrationRequest, RegistrationResponse, channel_confirmation, request_digest,
+    },
+};
+use mestor_service_channel::BoundContext;
+use rusqlite::{OptionalExtension, params};
+use std::sync::Arc;
+use tokio::time::{Duration, Instant};
+
+const RECEIPT_TTL_SECONDS: i64 = 600;
+const MAX_RECEIPTS: i64 = 256;
+const FINISH_DEADLINE: Duration = Duration::from_secs(30);
+const RESERVED_NAMES: &[&str] = &[
+    "admin",
+    "administrator",
+    "mestor",
+    "root",
+    "support",
+    "system",
+];
+
+pub struct RegistrationService {
+    database: Arc<Database>,
+    setup: QualificationSetup,
+}
+
+impl RegistrationService {
+    pub fn new(database: Arc<Database>, setup: QualificationSetup) -> Self {
+        Self { database, setup }
+    }
+
+    pub(crate) fn public_key(&self) -> [u8; 32] {
+        self.setup.public_key()
+    }
+
+    pub(crate) fn captcha(&self) -> CaptchaService {
+        CaptchaService::new(Arc::clone(&self.database))
+    }
+
+    pub(crate) fn session(self: &Arc<Self>, binding: BoundContext) -> RegistrationSession {
+        RegistrationSession {
+            service: Arc::clone(self),
+            state: State::Fresh(channel_confirmation(binding.as_bytes()), binding),
+        }
+    }
+
+    async fn commit(
+        &self,
+        begin: RegisterBegin,
+        finish: RegisterFinish,
+    ) -> Result<FlowId, DbError> {
+        let record = credential_record(&finish).map_err(|_| DbError::AuthorizationRejected)?;
+        let digest = request_digest(&begin, &finish);
+        self.database.transaction(move |tx| {
+            let now = unix_seconds()?;
+            let expires = now.checked_add(RECEIPT_TTL_SECONDS).ok_or(DbError::Storage)?;
+            let scope = begin.scope.commitment();
+            let operation = begin.scope.operation();
+            let account = finish.account.as_bytes();
+            tx.execute(
+                "DELETE FROM operation_receipts WHERE (scope_hash, operation_id) IN (
+                    SELECT scope_hash, operation_id FROM operation_receipts
+                    WHERE kind = 1 AND expires_at <= ?1 ORDER BY expires_at LIMIT 32
+                )", [now],
+            )?;
+            let count: i64 = tx.query_row(
+                "SELECT count(*) FROM operation_receipts WHERE kind = 1", [], |row| row.get(0),
+            )?;
+            if count >= MAX_RECEIPTS {
+                return Err(DbError::Busy);
+            }
+            consume_grant(tx, &begin.scope, &begin.grant)?;
+            tx.execute("INSERT INTO accounts (account_id, created_at) VALUES (?1, ?2)", params![account, now])?;
+            tx.execute(
+                "INSERT INTO usernames (canonical, account_id) VALUES (?1, ?2)",
+                params![begin.username.as_str(), account],
+            )?;
+            tx.execute(
+                "INSERT INTO opaque_credentials (account_id, suite, record) VALUES (?1, ?2, ?3)",
+                params![account, QUALIFICATION_SUITE, record],
+            )?;
+            tx.execute(
+                "INSERT INTO public_identities (account_id, format, ownership_public_key, record)
+                 VALUES (?1, 1, ?2, ?3)",
+                params![account, finish.ownership_key, finish.device_authorization],
+            )?;
+            tx.execute(
+                "INSERT INTO identity_backups (account_id, credential_revision, format, encrypted_envelope)
+                 VALUES (?1, 1, ?2, ?3)",
+                params![account, BACKUP_FORMAT, finish.backup.as_slice()],
+            )?;
+            tx.execute(
+                "INSERT INTO device_authorizations (account_id, generation, device_public_key, authorized_at)
+                 VALUES (?1, 1, ?2, ?3)",
+                params![account, finish.device_key, now],
+            )?;
+            tx.execute(
+                "INSERT INTO operation_receipts
+                 (scope_hash, operation_id, kind, request_digest, account_id, account_revision,
+                  device_generation, result_code, created_at, expires_at)
+                 VALUES (?1, ?2, 1, ?3, ?4, 1, 1, 0, ?5, ?6)",
+                params![scope, operation.as_bytes(), digest, account, now, expires],
+            )?;
+            Ok(finish.account)
+        }).await
+    }
+
+    async fn receipt(&self, query: ReceiptQuery) -> Result<FlowId, DbError> {
+        self.database
+            .transaction(move |connection| {
+                let id: Option<[u8; 16]> = connection
+                    .query_row(
+                        "SELECT account_id FROM operation_receipts
+                 WHERE scope_hash = ?1 AND operation_id = ?2 AND kind = 1 AND request_digest = ?3
+                   AND result_code = 0 AND account_id IS NOT NULL
+                   AND created_at <= ?4 AND expires_at > ?4",
+                        params![
+                            query.scope.commitment(),
+                            query.scope.operation().as_bytes(),
+                            query.request_digest,
+                            unix_seconds()?
+                        ],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let id = id.ok_or(DbError::AuthorizationRejected)?;
+                FlowId::new(id).map_err(|_| DbError::Sqlite)
+            })
+            .await
+    }
+}
+
+pub(crate) struct RegistrationSession {
+    service: Arc<RegistrationService>,
+    state: State,
+}
+
+enum State {
+    Fresh([u8; 32], BoundContext),
+    Prepared {
+        begin: RegisterBegin,
+        account: FlowId,
+        deadline: Instant,
+    },
+    Done,
+}
+
+impl RegistrationSession {
+    pub(crate) fn awaiting_finish(&self) -> bool {
+        matches!(self.state, State::Prepared { .. })
+    }
+
+    pub(crate) async fn handle(
+        &mut self,
+        request: RegistrationRequest,
+    ) -> Result<RegistrationResponse, ErrorCode> {
+        let state = std::mem::replace(&mut self.state, State::Done);
+        match (state, request) {
+            (State::Fresh(channel, binding), RegistrationRequest::Begin(begin))
+                if channel == begin.channel
+                    && !RESERVED_NAMES.contains(&begin.username.as_str()) =>
+            {
+                check_grant(
+                    &self.service.database,
+                    begin.scope.clone(),
+                    begin.grant.clone(),
+                )
+                .await
+                .map_err(wire_error)?;
+                let response = self
+                    .service
+                    .setup
+                    .prepare(&binding, &begin)
+                    .map_err(|_| ErrorCode::RegistrationRejected)?;
+                self.state = State::Prepared {
+                    begin,
+                    account: response.account,
+                    deadline: Instant::now() + FINISH_DEADLINE,
+                };
+                Ok(RegistrationResponse::Prepared(response))
+            }
+            (
+                State::Prepared {
+                    begin,
+                    account,
+                    deadline,
+                },
+                RegistrationRequest::Finish(finish),
+            ) if account == finish.account && Instant::now() < deadline => self
+                .service
+                .commit(begin, finish)
+                .await
+                .map(RegistrationResponse::Committed)
+                .map_err(wire_error),
+            (State::Fresh(channel, _), RegistrationRequest::Receipt(query))
+                if channel == query.channel =>
+            {
+                self.service
+                    .receipt(query)
+                    .await
+                    .map(RegistrationResponse::Committed)
+                    .map_err(wire_error)
+            }
+            _ => Err(ErrorCode::RegistrationRejected),
+        }
+    }
+}
+
+fn wire_error(error: DbError) -> ErrorCode {
+    match error {
+        DbError::AuthorizationRejected | DbError::Constraint => ErrorCode::RegistrationRejected,
+        DbError::Busy => ErrorCode::Busy,
+        _ => ErrorCode::Internal,
+    }
+}

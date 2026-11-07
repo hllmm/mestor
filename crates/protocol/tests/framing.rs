@@ -1,6 +1,8 @@
 use mestor_protocol::account::*;
+use mestor_protocol::captcha::RegistrationScope;
 use mestor_protocol::error::ErrorCode;
 use mestor_protocol::frame::*;
+use mestor_protocol::registration::{ReceiptQuery, RegistrationRequest};
 use mestor_protocol::session::*;
 
 fn fixture(text: &str) -> Vec<u8> {
@@ -34,6 +36,37 @@ fn versioned_client_and_server_fixtures_are_stable() {
     ));
     assert_eq!(encode_response(&response).unwrap(), expected);
     assert_eq!(decode_response(&expected).unwrap(), response);
+}
+
+#[test]
+fn registration_receipt_fixture_is_exact_and_requires_an_enabled_service() {
+    let bytes = fixture(include_str!(
+        "../../../tests/fixtures/protocol/v1_registration_receipt.hex"
+    ));
+    let query = Request::new(
+        RequestId::new(3).unwrap(),
+        RequestMessage::Registration(RegistrationRequest::Receipt(ReceiptQuery {
+            scope: RegistrationScope::new(FlowId::new([0x11; 16]).unwrap(), [0x22; 32]).unwrap(),
+            channel: [0x33; 32],
+            request_digest: [0x44; 32],
+        })),
+    );
+    assert_eq!(decode_request(&bytes).unwrap(), query);
+    assert_eq!(encode_request(&query).unwrap(), bytes);
+    let mut short = bytes.clone();
+    short.pop();
+    short[3] -= 1;
+    assert_code(&short, ErrorCode::MalformedPayload);
+    let mut extra = bytes;
+    extra.push(0);
+    extra[3] += 1;
+    assert_code(&extra, ErrorCode::MalformedPayload);
+    let mut session = ConnectionSession::new(8);
+    session.handle(hello(1));
+    assert_eq!(
+        session.handle(query),
+        Response::error(3, ErrorCode::OperationUnavailable)
+    );
 }
 
 #[test]

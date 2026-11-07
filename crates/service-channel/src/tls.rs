@@ -82,6 +82,10 @@ impl ClientEndpoint {
 }
 
 impl ServerEndpoint {
+    pub fn trust(&self) -> &ServiceTrust {
+        &self.trust
+    }
+
     pub fn from_files(
         trust: ServiceTrust,
         certificate: &std::path::Path,

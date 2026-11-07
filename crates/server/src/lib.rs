@@ -2,7 +2,12 @@
 pub mod captcha;
 pub mod config;
 pub mod db;
+#[cfg(feature = "registration-qualification")]
+pub mod registration;
 pub mod transport;
+
+#[cfg(all(feature = "registration-qualification", not(debug_assertions)))]
+compile_error!("synthetic registration qualification requires a debug build");
 
 use captcha::{CONNECTION_CAPTCHA_BUDGET, CaptchaService};
 use config::Config;
@@ -10,6 +15,8 @@ use mestor_protocol::error::ErrorCode;
 use mestor_protocol::frame::{CURRENT_VERSION, Response, ResponseMessage};
 use mestor_protocol::session::{ConnectionSession, ConnectionState, Dispatch};
 use mestor_service_channel::{ChannelError, ServerEndpoint};
+#[cfg(feature = "registration-qualification")]
+use registration::{RegistrationService, RegistrationSession};
 use std::future::Future;
 use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -40,6 +47,13 @@ struct ConnectionReport {
     transport_errors: u64,
     tls_errors: u64,
 }
+
+#[derive(Clone, Default)]
+struct Services {
+    captcha: Option<Arc<CaptchaService>>,
+    #[cfg(feature = "registration-qualification")]
+    registration: Option<Arc<RegistrationService>>,
+}
 impl ServerReport {
     fn collect(&mut self, outcome: Result<ConnectionReport, JoinError>) {
         match outcome {
@@ -64,7 +78,7 @@ async fn connection(
     mut stop: watch::Receiver<bool>,
     permit: OwnedSemaphorePermit,
     tls: Option<ServerEndpoint>,
-    captcha: Option<Arc<CaptchaService>>,
+    services: Services,
 ) -> ConnectionReport {
     let _permit = permit;
     if let Some(endpoint) = tls {
@@ -83,13 +97,40 @@ async fn connection(
                 };
             }
         };
-        // A5 must retain/take this connection's one-use context in its saved
-        // authentication exchange. This shell still disables every account op.
-        let report = protocol_connection(&mut stream, config, stop, captcha).await;
+        #[cfg(feature = "registration-qualification")]
+        let registration = match services.registration {
+            Some(service) => match stream.take_context() {
+                Ok(binding) => Some(service.session(binding)),
+                Err(_) => {
+                    return ConnectionReport {
+                        tls_errors: 1,
+                        ..ConnectionReport::default()
+                    };
+                }
+            },
+            None => None,
+        };
+        let report = protocol_connection(
+            &mut stream,
+            config,
+            stop,
+            services.captcha,
+            #[cfg(feature = "registration-qualification")]
+            registration,
+        )
+        .await;
         let _ = stream.close().await;
         return report;
     }
-    protocol_connection(stream, config, stop, None).await
+    protocol_connection(
+        stream,
+        config,
+        stop,
+        None,
+        #[cfg(feature = "registration-qualification")]
+        None,
+    )
+    .await
 }
 
 async fn protocol_connection(
@@ -97,6 +138,7 @@ async fn protocol_connection(
     config: Config,
     mut stop: watch::Receiver<bool>,
     captcha: Option<Arc<CaptchaService>>,
+    #[cfg(feature = "registration-qualification")] mut registration: Option<RegistrationSession>,
 ) -> ConnectionReport {
     let mut report = ConnectionReport::default();
     let mut session = ConnectionSession::new(config.max_requests);
@@ -113,6 +155,37 @@ async fn protocol_connection(
                 Ok(Err(ReadFailure::Io(_))) => { report.transport_errors += 1; return report; }
                 Err(_) => (Dispatch::Reply(Response::error(0, ErrorCode::Timeout)), true),
             }
+        };
+        #[cfg(feature = "registration-qualification")]
+        let mut registration_done = false;
+        #[cfg(not(feature = "registration-qualification"))]
+        let registration_done = false;
+        #[cfg(feature = "registration-qualification")]
+        let dispatch = if !read_failed
+            && registration
+                .as_ref()
+                .is_some_and(RegistrationSession::awaiting_finish)
+        {
+            match dispatch {
+                Dispatch::Reply(response) => {
+                    registration_done = true;
+                    if matches!(response.message, ResponseMessage::Error(_)) {
+                        Dispatch::Reply(response)
+                    } else {
+                        Dispatch::Reply(Response::error(
+                            response.request_id,
+                            ErrorCode::UnexpectedMessage,
+                        ))
+                    }
+                }
+                Dispatch::Captcha { request_id, .. } => {
+                    registration_done = true;
+                    Dispatch::Reply(Response::error(request_id, ErrorCode::UnexpectedMessage))
+                }
+                Dispatch::Registration { .. } => dispatch,
+            }
+        } else {
+            dispatch
         };
         let response = match dispatch {
             Dispatch::Reply(response) => response,
@@ -142,14 +215,47 @@ async fn protocol_connection(
                     Err(code) => Response::error(request_id, code),
                 }
             }
+            Dispatch::Registration {
+                request_id,
+                request,
+            } => {
+                #[cfg(feature = "registration-qualification")]
+                if let Some(registration) = registration.as_mut() {
+                    let result = tokio::select! {
+                        biased;
+                        _ = stop.changed() => return report,
+                        result = timeout(config.frame_timeout, registration.handle(request)) =>
+                            result.unwrap_or(Err(ErrorCode::Timeout)),
+                    };
+                    registration_done = !registration.awaiting_finish();
+                    match result {
+                        Ok(message) => Response {
+                            request_id,
+                            version: CURRENT_VERSION,
+                            message: ResponseMessage::Registration(message),
+                        },
+                        Err(code) => Response::error(request_id, code),
+                    }
+                } else {
+                    Response::error(request_id, ErrorCode::OperationUnavailable)
+                }
+                #[cfg(not(feature = "registration-qualification"))]
+                {
+                    drop(request);
+                    Response::error(request_id, ErrorCode::OperationUnavailable)
+                }
+            }
         };
         // Wire/read errors are produced outside the session and close the stream.
         let close = read_failed
+            || registration_done
             || session.state() == ConnectionState::Closed
             || matches!(response.message, ResponseMessage::Error(ErrorCode::Timeout));
         match response.message {
             ResponseMessage::Error(ErrorCode::Timeout) => report.timeouts += 1,
-            ResponseMessage::Error(ErrorCode::CaptchaRejected | ErrorCode::Busy) => {}
+            ResponseMessage::Error(
+                ErrorCode::CaptchaRejected | ErrorCode::RegistrationRejected | ErrorCode::Busy,
+            ) => {}
             ResponseMessage::Error(_) => report.protocol_errors += 1,
             _ => {}
         }
@@ -184,7 +290,7 @@ pub async fn serve(
 ) -> std::io::Result<ServerReport> {
     // Legacy A1 test API. It has no account implementation and is not used by
     // the executable. Future account dispatch must require a verified channel.
-    serve_inner(listener, config, None, None, shutdown).await
+    serve_inner(listener, config, None, Services::default(), shutdown).await
 }
 
 pub async fn serve_tls(
@@ -193,7 +299,14 @@ pub async fn serve_tls(
     endpoint: ServerEndpoint,
     shutdown: impl Future<Output = ()>,
 ) -> std::io::Result<ServerReport> {
-    serve_inner(listener, config, Some(endpoint), None, shutdown).await
+    serve_inner(
+        listener,
+        config,
+        Some(endpoint),
+        Services::default(),
+        shutdown,
+    )
+    .await
 }
 
 pub async fn serve_tls_with_captcha(
@@ -207,7 +320,39 @@ pub async fn serve_tls_with_captcha(
         listener,
         config,
         Some(endpoint),
-        Some(Arc::new(captcha)),
+        Services {
+            captcha: Some(Arc::new(captcha)),
+            #[cfg(feature = "registration-qualification")]
+            registration: None,
+        },
+        shutdown,
+    )
+    .await
+}
+
+/// Private synthetic qualification entry point. The executable never calls it.
+#[cfg(feature = "registration-qualification")]
+pub async fn serve_tls_with_registration(
+    listener: TcpListener,
+    config: Config,
+    endpoint: ServerEndpoint,
+    registration: RegistrationService,
+    shutdown: impl Future<Output = ()>,
+) -> std::io::Result<ServerReport> {
+    if endpoint.trust().opaque_server_key() != &registration.public_key() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "qualification setup does not match the service pin",
+        ));
+    }
+    serve_inner(
+        listener,
+        config,
+        Some(endpoint),
+        Services {
+            captcha: Some(Arc::new(registration.captcha())),
+            registration: Some(Arc::new(registration)),
+        },
         shutdown,
     )
     .await
@@ -217,7 +362,7 @@ async fn serve_inner(
     listener: TcpListener,
     config: Config,
     tls: Option<ServerEndpoint>,
-    captcha: Option<Arc<CaptchaService>>,
+    services: Services,
     shutdown: impl Future<Output = ()>,
 ) -> std::io::Result<ServerReport> {
     config.validate().map_err(|_| {
@@ -262,7 +407,7 @@ async fn serve_inner(
                     Err(_) => { report.rejected_at_capacity = report.rejected_at_capacity.saturating_add(1); drop(stream); continue; }
                 };
                 if stream.set_nodelay(true).is_err() { report.transport_errors = report.transport_errors.saturating_add(1); continue; }
-                tasks.spawn(connection(stream, config.clone(), stop_rx.clone(), permit, tls.clone(), captcha.clone()).with_current_subscriber());
+                tasks.spawn(connection(stream, config.clone(), stop_rx.clone(), permit, tls.clone(), services.clone()).with_current_subscriber());
                 report.peak_tasks = report.peak_tasks.max(tasks.len());
             }
         }

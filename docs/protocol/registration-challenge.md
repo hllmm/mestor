@@ -48,8 +48,9 @@ drops the reply.
 A grant is 32 random bytes. The database stores only SHA-256 of
 `Mestor/registration-token/v1\0 || token`. `consume_grant` checks the token,
 operation, scope, time window and unused state in the caller's SQLite transaction.
-A5 must combine this with account creation and an operation receipt. Synthetic
-account writes verify that a later SQL failure rolls back consumption.
+The A5 debug harness combines this check with account creation and an operation
+receipt. Its integration test redeems a grant issued by the TLS CAPTCHA route.
+[Atomic enrollment](registration.md).
 
 ## Nonvisual operator route
 

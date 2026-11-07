@@ -1,0 +1,276 @@
+use crate::backup;
+use mestor_protocol::{
+    account::{FlowId, OpaqueMessage, Username},
+    captcha::{GrantToken, RegistrationScope},
+    registration::{
+        BACKUP_FORMAT, ReceiptQuery, RegisterBegin, RegisterFinish, RegisterPrepared,
+        channel_confirmation, initial_device_statement, request_digest,
+    },
+};
+use mestor_service_channel::BoundContext;
+use opaque_ke::{
+    CipherSuite, ClientRegistration, ClientRegistrationFinishParameters, Identifiers,
+    RegistrationRequest, RegistrationResponse, RegistrationUpload, ServerRegistration, ServerSetup,
+    argon2::{Algorithm, Argon2, Params, Version},
+};
+use rand::{
+    SeedableRng,
+    rngs::{StdRng, SysRng},
+};
+use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
+use zeroize::Zeroizing;
+
+#[cfg(test)]
+mod tests;
+
+struct Suite;
+impl CipherSuite for Suite {
+    type OprfCs = opaque_ke::Ristretto255;
+    type KeyExchange = opaque_ke::TripleDh<opaque_ke::Ristretto255, sha2::Sha512>;
+    type Ksf = Argon2<'static>;
+}
+
+const MIN_REGISTRATION_SCALARS: usize = 12;
+const MAX_PASSWORD_BYTES: usize = 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthError {
+    PasswordPolicy,
+    Entropy,
+    Channel,
+    Opaque,
+    Identity,
+    Backup,
+}
+
+fn rng() -> Result<StdRng, AuthError> {
+    StdRng::try_from_rng(&mut SysRng).map_err(|_| AuthError::Entropy)
+}
+
+fn ksf() -> Result<Argon2<'static>, AuthError> {
+    let params = Params::new(19 * 1024, 2, 1, None).map_err(|_| AuthError::Opaque)?;
+    Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
+}
+
+fn identifiers(account: &FlowId) -> Identifiers<'_> {
+    Identifiers {
+        client: Some(account.as_bytes()),
+        server: None,
+    }
+}
+
+pub struct QualificationSetup(ServerSetup<Suite>);
+
+impl QualificationSetup {
+    pub fn generate() -> Result<Self, AuthError> {
+        Ok(Self(ServerSetup::new(&mut rng()?)))
+    }
+    pub fn public_key(&self) -> [u8; 32] {
+        self.0.keypair().public().serialize().into()
+    }
+    pub fn prepare(
+        &self,
+        binding: &BoundContext,
+        begin: &RegisterBegin,
+    ) -> Result<RegisterPrepared, AuthError> {
+        binding
+            .verify_server_key(&self.public_key())
+            .map_err(|_| AuthError::Channel)?;
+        let channel = channel_confirmation(binding.as_bytes());
+        if channel != begin.channel {
+            return Err(AuthError::Channel);
+        }
+        let mut id = [0; 16];
+        getrandom::fill(&mut id).map_err(|_| AuthError::Entropy)?;
+        let account = FlowId::new(id).map_err(|_| AuthError::Entropy)?;
+        let request = RegistrationRequest::deserialize(begin.opaque.as_bytes())
+            .map_err(|_| AuthError::Opaque)?;
+        let response = ServerRegistration::<Suite>::start(&self.0, request, account.as_bytes())
+            .map_err(|_| AuthError::Opaque)?;
+        Ok(RegisterPrepared {
+            account,
+            channel,
+            opaque: OpaqueMessage::new(response.message.serialize().as_slice())
+                .map_err(|_| AuthError::Opaque)?,
+        })
+    }
+}
+
+/// Validate public enrollment material before the server enters its write transaction.
+pub fn credential_record(finish: &RegisterFinish) -> Result<Vec<u8>, AuthError> {
+    if finish.backup[0] != BACKUP_FORMAT || finish.device_key == [0; 32] {
+        return Err(AuthError::Identity);
+    }
+    UnparsedPublicKey::new(&ED25519, finish.ownership_key)
+        .verify(
+            &initial_device_statement(finish.account, &finish.device_key),
+            &finish.device_authorization,
+        )
+        .map_err(|_| AuthError::Identity)?;
+    let upload = RegistrationUpload::<Suite>::deserialize(finish.upload.as_bytes())
+        .map_err(|_| AuthError::Opaque)?;
+    Ok(ServerRegistration::finish(upload).serialize().to_vec())
+}
+
+pub struct ClientEnrollment {
+    binding: BoundContext,
+    password: Zeroizing<Vec<u8>>,
+    state: ClientRegistration<Suite>,
+    request: RegisterBegin,
+}
+
+impl ClientEnrollment {
+    pub fn start(
+        binding: BoundContext,
+        scope: RegistrationScope,
+        grant: GrantToken,
+        username: Username,
+        password: &str,
+    ) -> Result<Self, AuthError> {
+        if password.len() > MAX_PASSWORD_BYTES
+            || password.chars().take(MIN_REGISTRATION_SCALARS).count() < MIN_REGISTRATION_SCALARS
+        {
+            return Err(AuthError::PasswordPolicy);
+        }
+        let password = Zeroizing::new(password.as_bytes().to_vec());
+        let start = ClientRegistration::<Suite>::start(&mut rng()?, &password)
+            .map_err(|_| AuthError::Opaque)?;
+        let request = RegisterBegin {
+            scope,
+            grant,
+            username,
+            channel: channel_confirmation(binding.as_bytes()),
+            opaque: OpaqueMessage::new(start.message.serialize().as_slice())
+                .map_err(|_| AuthError::Opaque)?,
+        };
+        Ok(Self {
+            binding,
+            password,
+            state: start.state,
+            request,
+        })
+    }
+
+    pub fn request(&self) -> &RegisterBegin {
+        &self.request
+    }
+
+    pub fn finish(self, response: RegisterPrepared) -> Result<PreparedEnrollment, AuthError> {
+        if response.channel != self.request.channel {
+            return Err(AuthError::Channel);
+        }
+        let opaque = RegistrationResponse::deserialize(response.opaque.as_bytes())
+            .map_err(|_| AuthError::Opaque)?;
+        let mut result = self
+            .state
+            .finish(
+                &mut rng()?,
+                &self.password,
+                opaque,
+                ClientRegistrationFinishParameters::new(
+                    identifiers(&response.account),
+                    Some(&ksf()?),
+                ),
+            )
+            .map_err(|_| AuthError::Opaque)?;
+        let export = Zeroizing::new(std::mem::take(&mut result.export_key));
+        let server_key: [u8; 32] = result.server_s_pk.serialize().into();
+        self.binding
+            .verify_server_key(&server_key)
+            .map_err(|_| AuthError::Channel)?;
+
+        let ownership_seed = generate_seed()?;
+        let device_seed = generate_seed()?;
+        let owner = Ed25519KeyPair::from_seed_unchecked(ownership_seed.as_ref())
+            .map_err(|_| AuthError::Identity)?;
+        let device = Ed25519KeyPair::from_seed_unchecked(device_seed.as_ref())
+            .map_err(|_| AuthError::Identity)?;
+        let ownership_key = owner
+            .public_key()
+            .as_ref()
+            .try_into()
+            .map_err(|_| AuthError::Identity)?;
+        let device_key = device
+            .public_key()
+            .as_ref()
+            .try_into()
+            .map_err(|_| AuthError::Identity)?;
+        let authorization = owner.sign(&initial_device_statement(response.account, &device_key));
+        let backup = backup::encrypt(
+            &export,
+            self.binding.service_identity(),
+            response.account,
+            &ownership_key,
+            &ownership_seed,
+        )?;
+        let finish = RegisterFinish {
+            account: response.account,
+            upload: OpaqueMessage::new(result.message.serialize().as_slice())
+                .map_err(|_| AuthError::Opaque)?,
+            ownership_key,
+            device_key,
+            device_authorization: authorization
+                .as_ref()
+                .try_into()
+                .map_err(|_| AuthError::Identity)?,
+            backup,
+        };
+        let digest = request_digest(&self.request, &finish);
+        let service = self
+            .binding
+            .service_identity()
+            .try_into()
+            .map_err(|_| AuthError::Channel)?;
+        Ok(PreparedEnrollment {
+            finish,
+            digest,
+            scope: self.request.scope,
+            service,
+            server_key,
+            ownership_seed,
+            device_seed,
+        })
+    }
+}
+
+fn generate_seed() -> Result<Zeroizing<[u8; 32]>, AuthError> {
+    let mut seed = Zeroizing::new([0; 32]);
+    getrandom::fill(seed.as_mut()).map_err(|_| AuthError::Entropy)?;
+    Ok(seed)
+}
+
+pub struct PreparedEnrollment {
+    finish: RegisterFinish,
+    digest: [u8; 32],
+    scope: RegistrationScope,
+    service: [u8; 64],
+    server_key: [u8; 32],
+    ownership_seed: Zeroizing<[u8; 32]>,
+    device_seed: Zeroizing<[u8; 32]>,
+}
+
+impl PreparedEnrollment {
+    pub fn finish_request(&self) -> &RegisterFinish {
+        &self.finish
+    }
+
+    pub fn receipt(&self, binding: BoundContext) -> Result<ReceiptQuery, AuthError> {
+        if binding.service_identity() != self.service {
+            return Err(AuthError::Channel);
+        }
+        binding
+            .verify_server_key(&self.server_key)
+            .map_err(|_| AuthError::Channel)?;
+        Ok(ReceiptQuery {
+            scope: self.scope.clone(),
+            channel: channel_confirmation(binding.as_bytes()),
+            request_digest: self.digest,
+        })
+    }
+
+    /// Local qualification material. Production callers need platform protection
+    /// before sending the finish request. The device seed is absent from the backup.
+    pub fn private_seeds(&self) -> (&[u8; 32], &[u8; 32]) {
+        (&self.ownership_seed, &self.device_seed)
+    }
+}

@@ -104,6 +104,9 @@ impl ServiceTrust {
     pub fn hostname(&self) -> &str {
         &self.hostname
     }
+    pub fn opaque_server_key(&self) -> &[u8; 32] {
+        &self.opaque_pin
+    }
     pub fn port(&self) -> u16 {
         self.port
     }

@@ -4485,6 +4485,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "mestor-authentication"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "mestor-protocol",
+ "mestor-service-channel",
+ "opaque-ke",
+ "rand 0.10.3",
+ "ring",
+ "serde_json",
+ "sha2 0.11.1",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "mestor-captcha"
 version = "0.1.0"
 dependencies = [
@@ -4547,10 +4563,12 @@ name = "mestor-server"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
+ "mestor-authentication",
  "mestor-captcha",
  "mestor-protocol",
  "mestor-service-channel",
  "rusqlite",
+ "serde_json",
  "sha2 0.11.1",
  "tempfile",
  "tokio",

@@ -4,6 +4,7 @@ use crate::error::ErrorCode;
 use crate::frame::{
     CURRENT_VERSION, MAX_FRAME_BODY, Request, RequestMessage, Response, ResponseMessage,
 };
+use crate::registration::RegistrationRequest;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -17,6 +18,10 @@ pub enum Dispatch {
     Captcha {
         request_id: u64,
         request: CaptchaRequest,
+    },
+    Registration {
+        request_id: u64,
+        request: RegistrationRequest,
     },
 }
 
@@ -42,7 +47,7 @@ impl ConnectionSession {
     pub fn handle(&mut self, request: Request) -> Response {
         match self.route(request) {
             Dispatch::Reply(response) => response,
-            Dispatch::Captcha { request_id, .. } => {
+            Dispatch::Captcha { request_id, .. } | Dispatch::Registration { request_id, .. } => {
                 Response::error(request_id, ErrorCode::OperationUnavailable)
             }
         }
@@ -53,6 +58,12 @@ impl ConnectionSession {
             Ok(()) => match request.message {
                 RequestMessage::Captcha(request) if self.state == ConnectionState::Ready => {
                     return Dispatch::Captcha {
+                        request_id: id,
+                        request,
+                    };
+                }
+                RequestMessage::Registration(request) if self.state == ConnectionState::Ready => {
+                    return Dispatch::Registration {
                         request_id: id,
                         request,
                     };
