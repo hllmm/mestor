@@ -1,8 +1,8 @@
 {
   "schemaVersion": 4,
-  "capturedUtc": "2026-11-07T18:50:22.2377046Z",
+  "capturedUtc": "2026-11-07T19:13:12.8599927Z",
   "toolchain": "1.98.1",
-  "lockSha256": "C532AE80C2D70AB8AAD9D5F1B3EACCB6DF952D9C7CB483929CE0394156D47D97",
+  "lockSha256": "464477B1B8CE9802A123ACBE318B5B7C3620F7CFAC4299C5849029B1C6D0FAFA",
   "lockUnchanged": true,
   "tools": {
     "deny": "0.20.2",
@@ -21,7 +21,7 @@
         "crypto-bigint v0.7.10"
       ],
       "treePackageCount": 603,
-      "treeSha256": "0A697FF6F86882F10616512EC02C1F0A4693D655042E582148FD110A81DB2E68",
+      "treeSha256": "816D61D63165A89E8D6B6F918F272EF34FE06315CA3129CED09F4C333C71C34F",
       "triple": "x86_64-pc-windows-msvc"
     },
     {
@@ -29,7 +29,7 @@
         "crypto-bigint v0.7.10"
       ],
       "treePackageCount": 609,
-      "treeSha256": "7DFCFD76052E82FDACCF1DE8DA3DE0A01800B0D2EA1A770B84E785079F4E786E",
+      "treeSha256": "749876110145CD14E8801E76F808714DE10F678997ADEE2858C3ADEA2EB62E0D",
       "triple": "aarch64-linux-android"
     },
     {
@@ -37,7 +37,7 @@
         "crypto-bigint v0.7.10"
       ],
       "treePackageCount": 610,
-      "treeSha256": "605D06560D0E1BCA894665AFDE95D0AEACEE1C202F321D20A97DE8A8295FD1EE",
+      "treeSha256": "68BBD7E25D35B9DBB74F52622FDB9E985B7A7247710056CC6DDC74FBA26F4360",
       "triple": "x86_64-linux-android"
     }
   ],
@@ -111,9 +111,9 @@
     }
   ],
   "serverLinuxGraph": {
-    "scope": "Normal/build graph audit plus native Ubuntu/WSL2 release build, tests and local Linux onion runtime; no VPS qualification",
+    "scope": "Normal/build graph audit and native Ubuntu/WSL2 SQLite server release, tests and local TLS startup/backup smoke",
     "target": "x86_64-unknown-linux-gnu",
-    "reportSha256": "543A6587699D77A8A1955BC66277289B3BBCB1906DDE3E6F6B5AAA70D7E1B650",
+    "reportSha256": "88B9210E22BCFB38E6081A2ABBA3F17345BD9AB6F51706229A935C7EBA2E6EF8",
     "checks": {
       "advisories": {
         "errors": 0,
@@ -123,9 +123,9 @@
       },
       "licenses": {
         "errors": 0,
-        "helps": 41,
+        "helps": 57,
         "notes": 0,
-        "warnings": 7
+        "warnings": 5
       },
       "sources": {
         "errors": 0,
@@ -140,12 +140,12 @@
     ],
     "excludeDev": true,
     "nativeValidation": {
-      "report": "docs/build/linux-server-validation.json",
+      "report": "docs/build/a3-database.md",
       "platform": "Ubuntu 26.04.1 LTS on WSL2, unprivileged user",
-      "testsPassed": 45,
-      "capturedUtc": "2026-11-06T19:36:41.983968Z",
-      "reportSha256": "5C7710A1F8981D845DB7A8593BEE1CA3AACA204F1F698B7336274721144BEA62",
-      "binarySha256": "C3B31341B1315A2E45160B21A2B3092077CAD7E5EE9D3FF81C93BADE0CA2428F"
+      "testsPassed": 55,
+      "capturedUtc": "2026-11-07T19:16:39.6834911Z",
+      "reportSha256": "ECA32915F02E877AC48B98A6DED1422A4A4ABC625EC21A80DDB4C940CB104611",
+      "binarySha256": "321D265F5435FA08C7D005524DBFB6BC881F8824EB83B4436476E39301AFF939"
     }
   },
   "checks": {

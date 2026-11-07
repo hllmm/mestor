@@ -4536,6 +4536,8 @@ version = "0.1.0"
 dependencies = [
  "mestor-protocol",
  "mestor-service-channel",
+ "rusqlite",
+ "tempfile",
  "tokio",
  "tracing",
 ]

@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub const USAGE: &str = "mestor-server --service-trust <public-record.json> --tls-cert-der <leaf.der> --tls-key-der <key.der> [--bind 127.0.0.1:9847] [--max-connections 64] [--frame-timeout-ms 5000] [--max-requests 256] [--shutdown-grace-ms 1000]\nTLS 1.3 loopback protocol shell. Account operations are unavailable.";
+pub const USAGE: &str = "mestor-server --service-trust <public-record.json> --tls-cert-der <leaf.der> --tls-key-der <key.der> [--database <absolute-path>] [--bind 127.0.0.1:9847] [--max-connections 64] [--frame-timeout-ms 5000] [--max-requests 256] [--shutdown-grace-ms 1000]\nmestor-server backup <absolute-database-path> <absolute-new-output-path>\nTLS 1.3 loopback protocol shell. Account operations are unavailable.";
 
 #[derive(Clone)]
 pub struct TlsFiles {
@@ -17,6 +17,15 @@ impl fmt::Debug for TlsFiles {
     }
 }
 
+#[derive(Clone)]
+pub struct DatabaseFile(pub PathBuf);
+
+impl fmt::Debug for DatabaseFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DatabaseFile([redacted])")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub bind: SocketAddr,
@@ -25,6 +34,7 @@ pub struct Config {
     pub max_requests: u32,
     pub shutdown_grace: Duration,
     pub tls_files: Option<TlsFiles>,
+    pub database: Option<DatabaseFile>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -35,6 +45,7 @@ impl Default for Config {
             max_requests: 256,
             shutdown_grace: Duration::from_secs(1),
             tls_files: None,
+            database: None,
         }
     }
 }
@@ -64,7 +75,7 @@ impl Config {
         let mut seen = std::collections::HashSet::new();
         while let Some(option) = args.next() {
             count += 1;
-            if count > 8 {
+            if count > 9 {
                 return Err(ConfigError::TooManyArguments);
             }
             if !matches!(
@@ -77,6 +88,7 @@ impl Config {
                     | "--service-trust"
                     | "--tls-cert-der"
                     | "--tls-key-der"
+                    | "--database"
             ) {
                 return Err(ConfigError::UnknownOption);
             }
@@ -106,6 +118,7 @@ impl Config {
                 "--service-trust" => trust = Some(PathBuf::from(value)),
                 "--tls-cert-der" => certificate = Some(PathBuf::from(value)),
                 "--tls-key-der" => private_key = Some(PathBuf::from(value)),
+                "--database" => config.database = Some(DatabaseFile(PathBuf::from(value))),
                 _ => return Err(ConfigError::UnknownOption),
             }
         }

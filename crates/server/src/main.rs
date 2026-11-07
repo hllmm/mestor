@@ -1,11 +1,29 @@
 use mestor_server::config::{Config, USAGE};
+use mestor_server::db::{self, Database};
+use std::{path::Path, process::ExitCode};
 use tokio::net::TcpListener;
 
-fn main() -> std::process::ExitCode {
+fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--help"] {
         println!("{USAGE}");
         return std::process::ExitCode::SUCCESS;
+    }
+    if args.first().is_some_and(|arg| arg == "backup") {
+        let [_, source, output] = args.as_slice() else {
+            eprintln!("{USAGE}");
+            return ExitCode::FAILURE;
+        };
+        return match db::backup(Path::new(source), Path::new(output)) {
+            Ok(()) => {
+                eprintln!("Account database snapshot saved");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("Database snapshot failed: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let config = match Config::from_args(args) {
         Ok(config) => config,
@@ -32,6 +50,18 @@ fn main() -> std::process::ExitCode {
                 return std::process::ExitCode::FAILURE;
             }
         };
+    let database = match config
+        .database
+        .as_ref()
+        .map(|file| Database::open(file.0.clone(), db::DEFAULT_QUEUE_CAPACITY))
+        .transpose()
+    {
+        Ok(database) => database,
+        Err(error) => {
+            eprintln!("Account database initialization failed: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -50,6 +80,12 @@ fn main() -> std::process::ExitCode {
         })
         .await
     });
+    if let Some(database) = database
+        && let Err(error) = database.close()
+    {
+        eprintln!("Account database shutdown failed: {error}");
+        return ExitCode::FAILURE;
+    }
     match result {
         Ok(report) => {
             eprintln!(

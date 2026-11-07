@@ -1,5 +1,6 @@
 //! A1 bounded loopback dispatcher; account operations never authenticate a peer.
 pub mod config;
+pub mod db;
 pub mod transport;
 
 use config::Config;

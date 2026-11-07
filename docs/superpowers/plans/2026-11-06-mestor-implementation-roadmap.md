@@ -126,9 +126,11 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 ### A3 — SQLite schema and bounded database access
 
-- [ ] Add `migrations/server/0001_accounts.sql` for accounts, canonical/retired usernames, OPAQUE credentials, public identity records, encrypted identity backups, device authorizations, sessions, CAPTCHA challenges/authorizations, and operation receipts. Use uniqueness constraints, foreign keys, revision columns, and indexed expiry.
-- [ ] Add a bounded database worker and explicit transaction helpers in `crates/server/src/db/`. Configure SQLite WAL/busy handling, bounded backups, and durable-commit settings; document the actual crash guarantees selected.
-- [ ] Test migration from an empty database, foreign-key violations, concurrent same-username inserts, bounded worker saturation, rollback after each injected SQL failure, and reopening after process termination.
+- [x] Add `migrations/server/0001_accounts.sql` for accounts, canonical/retired usernames, OPAQUE credentials, public identity records, encrypted identity backups, device authorizations, sessions, CAPTCHA challenges/authorizations, and operation receipts. Use uniqueness constraints, foreign keys, revision columns, and indexed expiry.
+- [x] Add a bounded database worker and explicit transaction helpers in `crates/server/src/db/`. Configure SQLite WAL/busy handling, bounded backups, and durable-commit settings; document the actual crash guarantees selected.
+- [x] Test migration from an empty database, foreign-key violations, concurrent same-username inserts, bounded worker saturation, rollback after each injected SQL failure, and reopening after process termination.
+
+**A3 evidence, 2026-11-07.** The version-1 schema, bounded writer and operator backup command pass ten database tests on Windows and native Ubuntu/WSL2. Windows passes 79 default and 84 feature tests. Linux passes 55 selected tests, Clippy, release link and a live TLS shell startup/backup smoke test. Account operation handlers begin in A4/A5. A2 hardware and traffic qualification remains open in parallel. [Storage and execution evidence](../../build/a3-database.md).
 
 ### A4 — Spatial CAPTCHA and accessible registration route
 

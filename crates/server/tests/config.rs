@@ -50,9 +50,12 @@ fn tls_options_are_complete_unique_and_redacted() {
         "certificate-canary",
         "--tls-key-der",
         "private-key-canary",
+        "--database",
+        "database-path-canary",
     ])
     .unwrap();
     assert!(config.tls_files.is_some());
+    assert!(config.database.is_some());
     let debug = format!("{config:?}");
     assert!(!debug.contains("canary"));
 }
