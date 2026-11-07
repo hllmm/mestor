@@ -2,10 +2,12 @@
 use crate::{
     captcha::{CaptchaService, check_grant, consume_grant, unix_seconds},
     db::{Database, DbError},
+    login::{LoginAttempt, LoginBudget, session_action},
 };
 use mestor_authentication::opaque::{QualificationSetup, credential_record};
 use mestor_protocol::{
     account::FlowId,
+    authentication::{AuthenticationRequest, AuthenticationResponse},
     error::ErrorCode,
     registration::{
         BACKUP_FORMAT, QUALIFICATION_SUITE, ReceiptQuery, RegisterBegin, RegisterFinish,
@@ -32,11 +34,16 @@ const RESERVED_NAMES: &[&str] = &[
 pub struct RegistrationService {
     database: Arc<Database>,
     setup: QualificationSetup,
+    login_budget: LoginBudget,
 }
 
 impl RegistrationService {
     pub fn new(database: Arc<Database>, setup: QualificationSetup) -> Self {
-        Self { database, setup }
+        Self {
+            database,
+            setup,
+            login_budget: LoginBudget::default(),
+        }
     }
 
     pub(crate) fn public_key(&self) -> [u8; 32] {
@@ -47,8 +54,8 @@ impl RegistrationService {
         CaptchaService::new(Arc::clone(&self.database))
     }
 
-    pub(crate) fn session(self: &Arc<Self>, binding: BoundContext) -> RegistrationSession {
-        RegistrationSession {
+    pub(crate) fn session(self: &Arc<Self>, binding: BoundContext) -> QualificationSession {
+        QualificationSession {
             service: Arc::clone(self),
             state: State::Fresh(channel_confirmation(binding.as_bytes()), binding),
         }
@@ -140,7 +147,7 @@ impl RegistrationService {
     }
 }
 
-pub(crate) struct RegistrationSession {
+pub(crate) struct QualificationSession {
     service: Arc<RegistrationService>,
     state: State,
 }
@@ -152,12 +159,60 @@ enum State {
         account: FlowId,
         deadline: Instant,
     },
+    Authenticating(Box<LoginAttempt>, Instant),
     Done,
 }
 
-impl RegistrationSession {
+impl QualificationSession {
     pub(crate) fn awaiting_finish(&self) -> bool {
-        matches!(self.state, State::Prepared { .. })
+        matches!(
+            self.state,
+            State::Prepared { .. } | State::Authenticating(..)
+        )
+    }
+
+    pub(crate) async fn authenticate(
+        &mut self,
+        request: AuthenticationRequest,
+    ) -> Result<AuthenticationResponse, ErrorCode> {
+        let state = std::mem::replace(&mut self.state, State::Done);
+        match (state, request) {
+            (State::Fresh(_, binding), AuthenticationRequest::Begin { username, opaque }) => {
+                let (response, pending) = LoginAttempt::start(
+                    &self.service.database,
+                    &self.service.setup,
+                    &self.service.login_budget,
+                    binding,
+                    username,
+                    opaque,
+                )
+                .await?;
+                self.state =
+                    State::Authenticating(Box::new(pending), Instant::now() + FINISH_DEADLINE);
+                Ok(response)
+            }
+            (
+                State::Authenticating(pending, deadline),
+                AuthenticationRequest::Finish {
+                    opaque,
+                    device_key,
+                    proof,
+                },
+            ) if Instant::now() < deadline => {
+                pending
+                    .finish(&self.service.database, opaque, device_key, proof)
+                    .await
+            }
+            (
+                State::Fresh(_, binding),
+                AuthenticationRequest::Session {
+                    action,
+                    token,
+                    proof,
+                },
+            ) => session_action(&self.service.database, binding, action, token, proof).await,
+            _ => Err(ErrorCode::AuthenticationRejected),
+        }
     }
 
     pub(crate) async fn handle(

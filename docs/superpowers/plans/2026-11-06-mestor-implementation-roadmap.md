@@ -153,10 +153,12 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 ### A6 — Login, local protection, and sessions
 
-- [ ] Implement generic authentication errors, bounded online guessing controls, session expiry/revocation, logout, safe resume, and device proof bound to the authenticated channel. A bearer token alone must not be described as replay-proof.
+- [x] In the debug qualification service, implement generic authentication errors, bounded login attempts, session expiry and revocation, logout, and resume with device proof bound to the verified channel.
 - [ ] Add protected local key storage using Windows platform protection and Android Keystore-backed wrapping. Keep portable identity-backup encryption distinct from a non-exportable device-local wrapping key. Failure to protect credentials aborts persistence rather than writing plaintext.
-- [ ] New installations receive a recovery-scoped session first. Existing working devices remain authorized until backup decryption and replacement commit succeed.
+- [x] In qualification, a new device receives a recovery-scoped session. Login leaves the existing device authorization intact. Replacement commit belongs to A7.
 - [ ] Test wrong password, wrong service/context, token replay on another channel/device, expiry, logout, secure-store failures, app locking, and redaction of UI/debug/tracing data.
+
+**A6 login increment, 2026-11-08.** The debug TLS service runs OPAQUE login with the enrollment profile, fake-record challenges, and signed session operations. Backend tests exercise wrong passwords and contexts, replay, expiry, logout, device revocation, and changed credential revisions. A6 is 2/4 task groups complete in the qualification scope. Windows and Android protected storage and app locking remain open. Production review still needs timing measurements and a decision on pre-authentication identifier exposure. [Login contract and test evidence](../../protocol/login.md).
 
 ### A7 — Recovery, password changes, and device replacement
 

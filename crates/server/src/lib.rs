@@ -3,6 +3,8 @@ pub mod captcha;
 pub mod config;
 pub mod db;
 #[cfg(feature = "registration-qualification")]
+mod login;
+#[cfg(feature = "registration-qualification")]
 pub mod registration;
 pub mod transport;
 
@@ -16,7 +18,7 @@ use mestor_protocol::frame::{CURRENT_VERSION, Response, ResponseMessage};
 use mestor_protocol::session::{ConnectionSession, ConnectionState, Dispatch};
 use mestor_service_channel::{ChannelError, ServerEndpoint};
 #[cfg(feature = "registration-qualification")]
-use registration::{RegistrationService, RegistrationSession};
+use registration::{QualificationSession, RegistrationService};
 use std::future::Future;
 use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -138,7 +140,7 @@ async fn protocol_connection(
     config: Config,
     mut stop: watch::Receiver<bool>,
     captcha: Option<Arc<CaptchaService>>,
-    #[cfg(feature = "registration-qualification")] mut registration: Option<RegistrationSession>,
+    #[cfg(feature = "registration-qualification")] mut registration: Option<QualificationSession>,
 ) -> ConnectionReport {
     let mut report = ConnectionReport::default();
     let mut session = ConnectionSession::new(config.max_requests);
@@ -164,7 +166,7 @@ async fn protocol_connection(
         let dispatch = if !read_failed
             && registration
                 .as_ref()
-                .is_some_and(RegistrationSession::awaiting_finish)
+                .is_some_and(QualificationSession::awaiting_finish)
         {
             match dispatch {
                 Dispatch::Reply(response) => {
@@ -182,7 +184,7 @@ async fn protocol_connection(
                     registration_done = true;
                     Dispatch::Reply(Response::error(request_id, ErrorCode::UnexpectedMessage))
                 }
-                Dispatch::Registration { .. } => dispatch,
+                Dispatch::Registration { .. } | Dispatch::Authentication { .. } => dispatch,
             }
         } else {
             dispatch
@@ -245,6 +247,36 @@ async fn protocol_connection(
                     Response::error(request_id, ErrorCode::OperationUnavailable)
                 }
             }
+            Dispatch::Authentication {
+                request_id,
+                request,
+            } => {
+                #[cfg(feature = "registration-qualification")]
+                if let Some(qualification) = registration.as_mut() {
+                    let result = tokio::select! {
+                        biased;
+                        _ = stop.changed() => return report,
+                        result = timeout(config.frame_timeout, qualification.authenticate(request)) =>
+                            result.unwrap_or(Err(ErrorCode::Timeout)),
+                    };
+                    registration_done = !qualification.awaiting_finish();
+                    match result {
+                        Ok(message) => Response {
+                            request_id,
+                            version: CURRENT_VERSION,
+                            message: ResponseMessage::Authentication(message),
+                        },
+                        Err(code) => Response::error(request_id, code),
+                    }
+                } else {
+                    Response::error(request_id, ErrorCode::OperationUnavailable)
+                }
+                #[cfg(not(feature = "registration-qualification"))]
+                {
+                    drop(request);
+                    Response::error(request_id, ErrorCode::OperationUnavailable)
+                }
+            }
         };
         // Wire/read errors are produced outside the session and close the stream.
         let close = read_failed
@@ -254,7 +286,10 @@ async fn protocol_connection(
         match response.message {
             ResponseMessage::Error(ErrorCode::Timeout) => report.timeouts += 1,
             ResponseMessage::Error(
-                ErrorCode::CaptchaRejected | ErrorCode::RegistrationRejected | ErrorCode::Busy,
+                ErrorCode::CaptchaRejected
+                | ErrorCode::RegistrationRejected
+                | ErrorCode::AuthenticationRejected
+                | ErrorCode::Busy,
             ) => {}
             ResponseMessage::Error(_) => report.protocol_errors += 1,
             _ => {}

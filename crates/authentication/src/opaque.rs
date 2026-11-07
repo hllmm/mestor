@@ -20,8 +20,10 @@ use rand::{
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use zeroize::Zeroizing;
 
+mod login;
 #[cfg(test)]
 mod tests;
+pub use login::{ClientLoginExchange, ClientSession, LoginCompletion, PendingLogin, verify_device};
 
 struct Suite;
 impl CipherSuite for Suite {
@@ -59,11 +61,16 @@ fn identifiers(account: &FlowId) -> Identifiers<'_> {
     }
 }
 
-pub struct QualificationSetup(ServerSetup<Suite>);
+pub struct QualificationSetup(ServerSetup<Suite>, ring::hmac::Key);
 
 impl QualificationSetup {
     pub fn generate() -> Result<Self, AuthError> {
-        Ok(Self(ServerSetup::new(&mut rng()?)))
+        let mut secret = Zeroizing::new([0u8; 32]);
+        getrandom::fill(secret.as_mut()).map_err(|_| AuthError::Entropy)?;
+        Ok(Self(
+            ServerSetup::new(&mut rng()?),
+            ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_ref()),
+        ))
     }
     pub fn public_key(&self) -> [u8; 32] {
         self.0.keypair().public().serialize().into()

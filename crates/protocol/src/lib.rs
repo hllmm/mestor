@@ -1,5 +1,6 @@
 //! Experimental bounded wire contract and registration scope encoding.
 pub mod account;
+pub mod authentication;
 pub mod captcha;
 pub mod error;
 pub mod frame;

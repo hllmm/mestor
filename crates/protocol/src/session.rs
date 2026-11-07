@@ -1,4 +1,5 @@
 use crate::account::{AccountRequest, MAX_OPAQUE_BYTES};
+use crate::authentication::AuthenticationRequest;
 use crate::captcha::CaptchaRequest;
 use crate::error::ErrorCode;
 use crate::frame::{
@@ -22,6 +23,10 @@ pub enum Dispatch {
     Registration {
         request_id: u64,
         request: RegistrationRequest,
+    },
+    Authentication {
+        request_id: u64,
+        request: AuthenticationRequest,
     },
 }
 
@@ -47,7 +52,9 @@ impl ConnectionSession {
     pub fn handle(&mut self, request: Request) -> Response {
         match self.route(request) {
             Dispatch::Reply(response) => response,
-            Dispatch::Captcha { request_id, .. } | Dispatch::Registration { request_id, .. } => {
+            Dispatch::Captcha { request_id, .. }
+            | Dispatch::Registration { request_id, .. }
+            | Dispatch::Authentication { request_id, .. } => {
                 Response::error(request_id, ErrorCode::OperationUnavailable)
             }
         }
@@ -64,6 +71,12 @@ impl ConnectionSession {
                 }
                 RequestMessage::Registration(request) if self.state == ConnectionState::Ready => {
                     return Dispatch::Registration {
+                        request_id: id,
+                        request,
+                    };
+                }
+                RequestMessage::Authentication(request) if self.state == ConnectionState::Ready => {
+                    return Dispatch::Authentication {
                         request_id: id,
                         request,
                     };

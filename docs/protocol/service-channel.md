@@ -67,10 +67,10 @@ envelope identities.
 
 Use one authentication mechanism instance per TLS connection and close it on
 success or failure. The private A5 service enforces that lifecycle for
-registration. The client withholds the upload and export-key use until its TLS
-and pin checks succeed. Login will bind the AKE itself. The normal server
+registration and login. The client withholds the upload and export-key use
+until its TLS and pin checks succeed. Login binds the AKE itself. The normal server
 dispatches Hello, Ping, and optional CAPTCHA, and rejects account operations.
-[Qualification registration](registration.md).
+[Qualification registration](registration.md), [qualification login](login.md).
 
 ## Resource/error boundary
 

@@ -1,4 +1,7 @@
 use crate::account::{AccountRequest, FlowId, MAX_OPAQUE_BYTES, OpaqueMessage, Username};
+use crate::authentication::{
+    AuthenticationRequest, AuthenticationResponse, SessionAction, SessionScope, SessionToken,
+};
 use crate::captcha::{
     CaptchaRequest, CaptchaResponse, ChallengeImages, GrantToken, IMAGE_BYTES, RegistrationScope,
     Turn,
@@ -42,6 +45,7 @@ pub enum RequestMessage {
     Account(AccountRequest),
     Captcha(CaptchaRequest),
     Registration(RegistrationRequest),
+    Authentication(AuthenticationRequest),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
@@ -72,6 +76,7 @@ pub enum ResponseMessage {
     Error(ErrorCode),
     Captcha(CaptchaResponse),
     Registration(RegistrationResponse),
+    Authentication(AuthenticationResponse),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Response {
@@ -157,6 +162,13 @@ impl<'a> Cursor<'a> {
         self.take(N)?
             .try_into()
             .map_err(|_| ErrorCode::MalformedPayload)
+    }
+    fn session_scope(&mut self) -> Result<SessionScope, ErrorCode> {
+        match self.u8()? {
+            1 => Ok(SessionScope::Device),
+            2 => Ok(SessionScope::Recovery),
+            _ => Err(ErrorCode::MalformedPayload),
+        }
     }
     fn scope(&mut self) -> Result<RegistrationScope, ErrorCode> {
         let operation = self.flow()?;
@@ -304,6 +316,24 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                 channel: reader.fixed()?,
                 request_digest: reader.fixed()?,
             })),
+            0x130 => RequestMessage::Authentication(AuthenticationRequest::Begin {
+                username: reader.username()?,
+                opaque: reader.opaque()?,
+            }),
+            0x131 => RequestMessage::Authentication(AuthenticationRequest::Finish {
+                opaque: reader.opaque()?,
+                device_key: reader.fixed()?,
+                proof: reader.fixed()?,
+            }),
+            0x132 | 0x133 => RequestMessage::Authentication(AuthenticationRequest::Session {
+                action: if kind == 0x132 {
+                    SessionAction::Resume
+                } else {
+                    SessionAction::Logout
+                },
+                token: SessionToken::new(reader.fixed()?)?,
+                proof: reader.fixed()?,
+            }),
             _ => return Err(ErrorCode::UnknownMessage),
         };
         reader.end()?;
@@ -357,6 +387,18 @@ pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
             0x8121 => {
                 ResponseMessage::Registration(RegistrationResponse::Committed(reader.flow()?))
             }
+            0x8130 => ResponseMessage::Authentication(AuthenticationResponse::Challenge {
+                account: reader.flow()?,
+                opaque: reader.opaque()?,
+            }),
+            0x8131 => ResponseMessage::Authentication(AuthenticationResponse::Accepted {
+                scope: reader.session_scope()?,
+                token: SessionToken::new(reader.fixed()?)?,
+            }),
+            0x8132 => ResponseMessage::Authentication(AuthenticationResponse::Resumed(
+                reader.session_scope()?,
+            )),
+            0x8133 => ResponseMessage::Authentication(AuthenticationResponse::LoggedOut),
             0x80ff => ResponseMessage::Error(
                 ErrorCode::from_wire(reader.u16()?).ok_or(ErrorCode::MalformedPayload)?,
             ),
@@ -414,6 +456,18 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
         RequestMessage::Registration(RegistrationRequest::Begin(_)) => 0x120,
         RequestMessage::Registration(RegistrationRequest::Finish(_)) => 0x121,
         RequestMessage::Registration(RegistrationRequest::Receipt(_)) => 0x122,
+        RequestMessage::Authentication(request) => match request {
+            AuthenticationRequest::Begin { .. } => 0x130,
+            AuthenticationRequest::Finish { .. } => 0x131,
+            AuthenticationRequest::Session {
+                action: SessionAction::Resume,
+                ..
+            } => 0x132,
+            AuthenticationRequest::Session {
+                action: SessionAction::Logout,
+                ..
+            } => 0x133,
+        },
         RequestMessage::Account(account) => match account {
             AccountRequest::RegisterStart { .. } => 0x100,
             AccountRequest::RegisterFinish { .. } => 0x101,
@@ -464,6 +518,25 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
             out.extend_from_slice(&query.channel);
             out.extend_from_slice(&query.request_digest);
         }
+        RequestMessage::Authentication(request) => match request {
+            AuthenticationRequest::Begin { username, opaque } => {
+                put_username(&mut out, username);
+                put_opaque(&mut out, opaque);
+            }
+            AuthenticationRequest::Finish {
+                opaque,
+                device_key,
+                proof,
+            } => {
+                put_opaque(&mut out, opaque);
+                out.extend_from_slice(device_key);
+                out.extend_from_slice(proof);
+            }
+            AuthenticationRequest::Session { token, proof, .. } => {
+                out.extend_from_slice(token.as_bytes());
+                out.extend_from_slice(proof);
+            }
+        },
         RequestMessage::Account(account) => match account {
             AccountRequest::RegisterStart {
                 operation,
@@ -496,6 +569,12 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
         ResponseMessage::Captcha(CaptchaResponse::Granted(_)) => 0x8111,
         ResponseMessage::Registration(RegistrationResponse::Prepared(_)) => 0x8120,
         ResponseMessage::Registration(RegistrationResponse::Committed(_)) => 0x8121,
+        ResponseMessage::Authentication(response) => match response {
+            AuthenticationResponse::Challenge { .. } => 0x8130,
+            AuthenticationResponse::Accepted { .. } => 0x8131,
+            AuthenticationResponse::Resumed(_) => 0x8132,
+            AuthenticationResponse::LoggedOut => 0x8133,
+        },
     };
     if response.request_id == 0 && !matches!(response.message, ResponseMessage::Error(_)) {
         return Err(ErrorCode::InvalidRequestId);
@@ -535,6 +614,18 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
         ResponseMessage::Registration(RegistrationResponse::Committed(account)) => {
             out.extend_from_slice(account.as_bytes());
         }
+        ResponseMessage::Authentication(response) => match response {
+            AuthenticationResponse::Challenge { account, opaque } => {
+                out.extend_from_slice(account.as_bytes());
+                put_opaque(&mut out, opaque);
+            }
+            AuthenticationResponse::Accepted { scope, token } => {
+                out.push(*scope as u8);
+                out.extend_from_slice(token.as_bytes());
+            }
+            AuthenticationResponse::Resumed(scope) => out.push(*scope as u8),
+            AuthenticationResponse::LoggedOut => {}
+        },
     }
     finish(out)
 }

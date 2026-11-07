@@ -8,9 +8,13 @@ mod support;
 mod tls_fixture;
 
 use capture::Capture;
-use mestor_authentication::opaque::{ClientEnrollment, PreparedEnrollment, QualificationSetup};
+use mestor_authentication::opaque::{
+    AuthError, ClientEnrollment, ClientLoginExchange, ClientSession, PreparedEnrollment,
+    QualificationSetup,
+};
 use mestor_protocol::{
-    account::{FlowId, Username},
+    account::{FlowId, OpaqueMessage, Username},
+    authentication::{AuthenticationRequest, AuthenticationResponse, SessionAction, SessionScope},
     captcha::{CaptchaRequest, CaptchaResponse, GrantToken, RegistrationScope, Turn},
     error::ErrorCode,
     frame::*,
@@ -576,6 +580,277 @@ async fn lost_reply_uses_a_bounded_receipt_and_canary_stays_out_of_artifacts() {
 
 fn contains(bytes: &[u8], value: &[u8]) -> bool {
     bytes.windows(value.len()).any(|window| window == value)
+}
+
+async fn enroll(server: &Running) -> PreparedEnrollment {
+    let scope = scope(1);
+    let grant = server.grant(&scope).await;
+    let mut channel = server.connect().await;
+    let enrollment = begin(&mut channel, &scope, &grant, "alice");
+    let prepared = prepare(&mut channel, enrollment).await;
+    assert_eq!(commit(&mut channel, &prepared).await, committed(&prepared));
+    prepared
+}
+
+async fn auth(channel: &mut Channel, id: u64, message: AuthenticationRequest) -> Response {
+    send(
+        channel,
+        &request(id, RequestMessage::Authentication(message)),
+    )
+    .await;
+    response(channel).await
+}
+
+async fn login_begin(
+    channel: &mut Channel,
+    name: &str,
+    password: &str,
+) -> (ClientLoginExchange, Response) {
+    let (exchange, begin) = ClientLoginExchange::start(
+        channel.take_context().unwrap(),
+        Username::new(name).unwrap(),
+        password,
+    )
+    .unwrap();
+    (exchange, auth(channel, 2, begin).await)
+}
+
+async fn login(server: &Running, seed: &[u8; 32], expected: SessionScope) -> ClientSession {
+    let mut channel = server.connect().await;
+    let (exchange, challenge) = login_begin(&mut channel, "alice", PASSWORD).await;
+    let ResponseMessage::Authentication(challenge) = challenge.message else {
+        panic!("expected OPAQUE challenge");
+    };
+    let (finish, completion) = exchange.finish(challenge, seed).unwrap();
+    let ResponseMessage::Authentication(accepted) = auth(&mut channel, 3, finish).await.message
+    else {
+        panic!("expected session");
+    };
+    let session = completion.accept(accepted).unwrap();
+    assert_eq!(session.scope(), expected);
+    session
+}
+
+async fn session(
+    server: &Running,
+    action: SessionAction,
+    session: &ClientSession,
+    seed: &[u8; 32],
+) -> ResponseMessage {
+    let mut channel = server.connect().await;
+    let request = session
+        .request(channel.take_context().unwrap(), action, seed)
+        .unwrap();
+    auth(&mut channel, 2, request).await.message
+}
+
+const AUTH_REJECTED: ResponseMessage = ResponseMessage::Error(ErrorCode::AuthenticationRejected);
+
+#[tokio::test]
+async fn device_and_recovery_sessions_require_channel_bound_proofs() {
+    let server = Running::start().await;
+    let prepared = enroll(&server).await;
+    let (_, authorized) = prepared.private_seeds();
+    let candidate = &[33; 32];
+    let device = login(&server, authorized, SessionScope::Device).await;
+    let recovery = login(&server, candidate, SessionScope::Recovery).await;
+    assert_eq!(
+        session(&server, SessionAction::Resume, &recovery, candidate).await,
+        ResponseMessage::Authentication(AuthenticationResponse::Resumed(SessionScope::Recovery))
+    );
+    assert_eq!(
+        session(&server, SessionAction::Resume, &device, candidate).await,
+        AUTH_REJECTED
+    );
+
+    let mut original = server.connect().await;
+    let proof = device
+        .request(
+            original.take_context().unwrap(),
+            SessionAction::Resume,
+            authorized,
+        )
+        .unwrap();
+    let mut other = server.connect().await;
+    assert_eq!(
+        auth(&mut other, 2, proof.clone()).await.message,
+        AUTH_REJECTED
+    );
+    assert_eq!(
+        auth(&mut original, 2, proof).await.message,
+        ResponseMessage::Authentication(AuthenticationResponse::Resumed(SessionScope::Device))
+    );
+
+    let mut channel = server.connect().await;
+    let AuthenticationRequest::Session { token, proof, .. } = device
+        .request(
+            channel.take_context().unwrap(),
+            SessionAction::Resume,
+            authorized,
+        )
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        auth(
+            &mut channel,
+            2,
+            AuthenticationRequest::Session {
+                action: SessionAction::Logout,
+                token,
+                proof,
+            }
+        )
+        .await
+        .message,
+        AUTH_REJECTED
+    );
+    assert_eq!(
+        session(&server, SessionAction::Logout, &device, authorized).await,
+        ResponseMessage::Authentication(AuthenticationResponse::LoggedOut)
+    );
+    assert_eq!(
+        session(&server, SessionAction::Resume, &device, authorized).await,
+        AUTH_REJECTED
+    );
+    assert_eq!(
+        session(&server, SessionAction::Resume, &recovery, candidate).await,
+        ResponseMessage::Authentication(AuthenticationResponse::Resumed(SessionScope::Recovery))
+    );
+    let wal = std::fs::read(server.db_file("-wal")).unwrap();
+    assert!(contains(&wal, &recovery.token().digest()));
+    assert!(!contains(&wal, recovery.token().as_bytes()));
+    assert_eq!(
+        format!("{:?}", recovery.token()),
+        "SessionToken([REDACTED])"
+    );
+
+    let wrong_pin = ClientEndpoint::new(tls_fixture::trust()).unwrap();
+    let mut wrong_service = server.connect_with(&wrong_pin, None).await;
+    assert!(matches!(
+        recovery.request(
+            wrong_service.take_context().unwrap(),
+            SessionAction::Resume,
+            candidate
+        ),
+        Err(AuthError::Channel)
+    ));
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn expired_or_revoked_device_and_changed_credential_sessions_fail() {
+    let server = Running::start().await;
+    let prepared = enroll(&server).await;
+    let (_, device_seed) = prepared.private_seeds();
+    let recovery_seed = &[77; 32];
+    let expired = login(&server, device_seed, SessionScope::Device).await;
+    server
+        .sql("UPDATE sessions SET created_at = 0, expires_at = 1".into())
+        .await;
+    assert_eq!(
+        session(&server, SessionAction::Resume, &expired, device_seed).await,
+        AUTH_REJECTED
+    );
+    let device = login(&server, device_seed, SessionScope::Device).await;
+    let recovery = login(&server, recovery_seed, SessionScope::Recovery).await;
+    server
+        .sql("UPDATE device_authorizations SET revoked_at = authorized_at".into())
+        .await;
+    assert_eq!(
+        session(&server, SessionAction::Resume, &device, device_seed).await,
+        AUTH_REJECTED
+    );
+    server
+        .sql(
+            "UPDATE identity_backups SET credential_revision = 2;
+        UPDATE opaque_credentials SET revision = 2;"
+                .into(),
+        )
+        .await;
+    assert_eq!(
+        session(&server, SessionAction::Resume, &recovery, recovery_seed).await,
+        AUTH_REJECTED
+    );
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn missing_and_wrong_password_challenges_have_the_same_shape_and_rejection() {
+    let server = Running::start().await;
+    let prepared = enroll(&server).await;
+    let (_, device_seed) = prepared.private_seeds();
+    let mut shape = None;
+    let mut dummy = None;
+    for (name, password) in [
+        ("alice", "wrong synthetic password"),
+        ("missing", PASSWORD),
+        ("missing", PASSWORD),
+    ] {
+        let mut channel = server.connect().await;
+        let (exchange, challenge) = login_begin(&mut channel, name, password).await;
+        let len = encode_response(&challenge).unwrap().len();
+        assert_eq!(*shape.get_or_insert(len), len);
+        let ResponseMessage::Authentication(challenge) = challenge.message else {
+            panic!("expected OPAQUE challenge");
+        };
+        if let AuthenticationResponse::Challenge { account, .. } = &challenge
+            && name == "missing"
+        {
+            assert_eq!(*dummy.get_or_insert(*account), *account);
+        }
+        assert!(matches!(
+            exchange.finish(challenge, device_seed),
+            Err(AuthError::Opaque)
+        ));
+        let invalid = AuthenticationRequest::Finish {
+            opaque: OpaqueMessage::new(&[0; 64]).unwrap(),
+            device_key: [0; 32],
+            proof: [0; 64],
+        };
+        assert_eq!(auth(&mut channel, 3, invalid).await.message, AUTH_REJECTED);
+    }
+    let mut changed_trust = tls_fixture::record(server.client.trust().opaque_server_key());
+    changed_trust["revision"] = 2.into();
+    let different_revision = ClientEndpoint::new(tls_fixture::parse(&changed_trust)).unwrap();
+    let mut channel = server.connect_with(&different_revision, None).await;
+    let (exchange, challenge) = login_begin(&mut channel, "alice", PASSWORD).await;
+    let ResponseMessage::Authentication(challenge) = challenge.message else {
+        panic!("expected challenge")
+    };
+    assert!(matches!(
+        exchange.finish(challenge, device_seed),
+        Err(AuthError::Opaque)
+    ));
+    let count: i64 = server
+        .database
+        .transaction(|tx| {
+            tx.query_row("SELECT count(*) FROM sessions", [], |row| row.get(0))
+                .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn login_budget_applies_to_unknown_names() {
+    let server = Running::start().await;
+    for attempt in 0..9 {
+        let mut channel = server.connect().await;
+        let (_, response) = login_begin(&mut channel, "missing", PASSWORD).await;
+        if attempt < 8 {
+            assert!(matches!(
+                response.message,
+                ResponseMessage::Authentication(AuthenticationResponse::Challenge { .. })
+            ));
+        } else {
+            assert_eq!(response.message, AUTH_REJECTED);
+        }
+    }
+    server.finish().await;
 }
 
 type Captured = Arc<Mutex<Vec<u8>>>;

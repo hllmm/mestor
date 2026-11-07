@@ -50,10 +50,8 @@ measurement on the minimum supported physical Android device. Newly
 registered passwords use exact UTF-8 bytes with a minimum of 12 Unicode
 scalar values and a maximum of 1,024 bytes. The client applies these limits
 without trimming, normalization, or composition rules. Login and credential
-replacement must preserve byte encoding. A6 will define the login exchange
-with one response shape for existing and missing handles. A candidate design
-uses the stored ID for an existing account and a secret-key-derived dummy ID
-for a missing handle. A6 must check response shape and timing for both paths.
+replacement must preserve byte encoding. The A6 debug login uses one response
+shape for existing and missing handles. [Login and session contract](login.md).
 
 The client generates distinct Ed25519 ownership and device seeds locally.
 The ownership key signs `Mestor/initial-device/v1\0 || account_id || 1u64be ||
