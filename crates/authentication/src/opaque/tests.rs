@@ -170,6 +170,7 @@ async fn later_opaque_login_recovers_only_the_ownership_seed() {
             account,
             &finish.ownership_key,
             envelope,
+            [1, 1],
         )
     };
     let seed = recover(client.service_identity(), finish.account, &finish.backup).unwrap();

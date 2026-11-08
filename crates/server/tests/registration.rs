@@ -631,6 +631,120 @@ async fn login(server: &Running, seed: &[u8; 32], expected: SessionScope) -> Cli
     session
 }
 
+async fn recovery_login(server: &Running, seed: &[u8; 32]) -> ClientSession {
+    let mut channel = server.connect().await;
+    let (exchange, challenge) = login_begin(&mut channel, "alice", PASSWORD).await;
+    let ResponseMessage::Authentication(challenge) = challenge.message else {
+        panic!("expected OPAQUE challenge");
+    };
+    let (finish, completion) = exchange.finish_for_recovery(challenge, seed).unwrap();
+    let ResponseMessage::Authentication(accepted) = auth(&mut channel, 3, finish).await.message
+    else {
+        panic!("expected recovery session");
+    };
+    let session = completion.accept(accepted).unwrap();
+    assert_eq!(session.scope(), SessionScope::Recovery);
+    session
+}
+
+#[tokio::test]
+async fn recovery_proof_fetches_the_backup_without_replacing_the_active_device() {
+    let server = Running::start().await;
+    let enrolled = enroll(&server).await;
+    let (_, original) = enrolled.private_seeds();
+    let new_device = &[101; 32];
+    let device_session = login(&server, original, SessionScope::Device).await;
+    let mut recovery = recovery_login(&server, new_device).await;
+    assert_eq!(
+        session(
+            &server,
+            SessionAction::FetchBackup,
+            &device_session,
+            original
+        )
+        .await,
+        AUTH_REJECTED
+    );
+    assert_eq!(
+        session(&server, SessionAction::FetchBackup, &recovery, original).await,
+        AUTH_REJECTED
+    );
+    let mut channel = server.connect().await;
+    let AuthenticationRequest::Session { token, proof, .. } = recovery
+        .request(
+            channel.take_context().unwrap(),
+            SessionAction::Resume,
+            new_device,
+        )
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        auth(
+            &mut channel,
+            2,
+            AuthenticationRequest::Session {
+                action: SessionAction::FetchBackup,
+                token,
+                proof,
+            }
+        )
+        .await
+        .message,
+        AUTH_REJECTED
+    );
+
+    let ResponseMessage::Authentication(AuthenticationResponse::Backup(backup)) =
+        session(&server, SessionAction::FetchBackup, &recovery, new_device).await
+    else {
+        panic!("expected encrypted ownership backup")
+    };
+    assert_eq!(backup.envelope, enrolled.finish_request().backup);
+    let ownership = recovery
+        .open_backup(AuthenticationResponse::Backup(backup.clone()))
+        .unwrap();
+    assert_eq!(
+        ownership.public_key().unwrap(),
+        enrolled.finish_request().ownership_key
+    );
+    assert!(matches!(
+        recovery.open_backup(AuthenticationResponse::Backup(backup)),
+        Err(AuthError::Backup)
+    ));
+    assert_eq!(
+        session(&server, SessionAction::Resume, &device_session, original).await,
+        ResponseMessage::Authentication(AuthenticationResponse::Resumed(SessionScope::Device))
+    );
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn recovery_rejects_wrong_account_revision_and_corrupt_envelope() {
+    let server = Running::start().await;
+    enroll(&server).await;
+    let new_device = &[102; 32];
+    for edit in 0..4 {
+        let mut recovery = recovery_login(&server, new_device).await;
+        let ResponseMessage::Authentication(AuthenticationResponse::Backup(mut backup)) =
+            session(&server, SessionAction::FetchBackup, &recovery, new_device).await
+        else {
+            panic!("expected encrypted ownership backup")
+        };
+        match edit {
+            0 => backup.account = FlowId::new([0x77; 16]).unwrap(),
+            1 => backup.credential_revision += 1,
+            2 => backup.backup_revision += 1,
+            _ => backup.envelope[120] ^= 1,
+        }
+        assert!(matches!(
+            recovery.open_backup(AuthenticationResponse::Backup(backup)),
+            Err(AuthError::Backup)
+        ));
+    }
+    server.finish().await;
+}
+
 async fn session(
     server: &Running,
     action: SessionAction,

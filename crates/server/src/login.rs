@@ -6,10 +6,11 @@ use mestor_authentication::opaque::{PendingLogin, QualificationSetup, verify_dev
 use mestor_protocol::{
     account::{FlowId, OpaqueMessage, Username},
     authentication::{
-        AuthenticationResponse, SessionAction, SessionScope, SessionToken, session_proof_message,
+        AuthenticationResponse, OwnershipBackup, SessionAction, SessionScope, SessionToken,
+        session_proof_message,
     },
     error::ErrorCode,
-    registration::QUALIFICATION_SUITE,
+    registration::{BACKUP_FORMAT, QUALIFICATION_SUITE},
 };
 use mestor_service_channel::BoundContext;
 use rusqlite::{OptionalExtension, params};
@@ -192,9 +193,10 @@ pub(crate) async fn session_action(
     database
         .transaction(move |tx| {
             let now = unix_seconds()?;
-            let (scope, key): (String, [u8; 32]) = tx
+            let (scope, key, account, revision): (String, [u8; 32], [u8; 16], i64) = tx
                 .query_row(
-                    "SELECT s.scope, coalesce(s.recovery_device_public_key, d.device_public_key)
+                    "SELECT s.scope, coalesce(s.recovery_device_public_key, d.device_public_key),
+                            s.account_id, s.credential_revision
              FROM sessions s JOIN accounts a USING (account_id)
              JOIN opaque_credentials c ON c.account_id = s.account_id
              LEFT JOIN device_authorizations d ON d.account_id = s.account_id
@@ -204,7 +206,7 @@ pub(crate) async fn session_action(
                AND s.credential_revision = c.revision AND c.suite = ?3
                AND (s.scope = 'recovery' OR d.generation IS NOT NULL)",
                     params![hash, now, QUALIFICATION_SUITE],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?
                 .ok_or(DbError::AuthorizationRejected)?;
@@ -225,6 +227,23 @@ pub(crate) async fn session_action(
                     )?;
                     Ok(AuthenticationResponse::LoggedOut)
                 }
+                SessionAction::FetchBackup if scope == "recovery" => {
+                    let account = FlowId::new(account).map_err(|_| DbError::Sqlite)?;
+                    let (ownership_key, backup_revision, credential_revision, envelope) = tx.query_row(
+                        "SELECT i.ownership_public_key, b.revision, b.credential_revision, b.encrypted_envelope
+                         FROM identity_backups b JOIN public_identities i USING (account_id)
+                         WHERE b.account_id = ?1 AND b.credential_revision = ?2 AND b.format = ?3 AND i.format = 1",
+                        params![account.as_bytes(), revision, BACKUP_FORMAT],
+                        |row| Ok((row.get(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get(3)?)),
+                    ).optional()?.ok_or(DbError::AuthorizationRejected)?;
+                    Ok(AuthenticationResponse::Backup(OwnershipBackup {
+                        account, ownership_key,
+                        backup_revision: backup_revision.try_into().map_err(|_| DbError::Sqlite)?,
+                        credential_revision: credential_revision.try_into().map_err(|_| DbError::Sqlite)?,
+                        envelope: Box::new(envelope),
+                    }))
+                }
+                SessionAction::FetchBackup => Err(DbError::AuthorizationRejected),
             }
         })
         .await

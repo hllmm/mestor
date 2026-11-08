@@ -8,13 +8,14 @@ use zeroize::Zeroizing;
 
 const ALGORITHM: &aead::Algorithm = &aead::CHACHA20_POLY1305;
 
-fn context(service: &[u8], account: FlowId, owner: &[u8; 32]) -> Vec<u8> {
+fn context(service: &[u8], account: FlowId, owner: &[u8; 32], revisions: [u64; 2]) -> Vec<u8> {
     let mut bytes = b"Mestor/identity-backup/v1\0".to_vec();
     bytes.extend_from_slice(service);
     bytes.extend_from_slice(account.as_bytes());
     bytes.extend_from_slice(owner);
-    bytes.extend_from_slice(&1u64.to_be_bytes()); // backup revision
-    bytes.extend_from_slice(&1u64.to_be_bytes()); // credential revision
+    for revision in revisions {
+        bytes.extend_from_slice(&revision.to_be_bytes());
+    }
     bytes
 }
 
@@ -56,7 +57,7 @@ pub(super) fn encrypt(
     owner: &[u8; 32],
     seed: &[u8; 32],
 ) -> Result<Box<[u8; BACKUP_BYTES]>, AuthError> {
-    let aad = context(service, account, owner);
+    let aad = context(service, account, owner, [1, 1]);
     let mut data_key = Zeroizing::new([0; 32]);
     getrandom::fill(data_key.as_mut()).map_err(|_| AuthError::Entropy)?;
     let payload_key = aead::LessSafeKey::new(
@@ -75,13 +76,13 @@ pub(super) fn encrypt(
     Ok(backup)
 }
 
-#[cfg(test)]
 pub(super) fn decrypt(
     export_key: &[u8],
     service: &[u8],
     account: FlowId,
     owner: &[u8; 32],
     backup: &[u8; BACKUP_BYTES],
+    revisions: [u64; 2],
 ) -> Result<Zeroizing<[u8; 32]>, AuthError> {
     fn open(
         key: &aead::LessSafeKey,
@@ -98,10 +99,10 @@ pub(super) fn decrypt(
         secret.copy_from_slice(plain);
         Ok(secret)
     }
-    if backup[0] != BACKUP_FORMAT {
+    if backup[0] != BACKUP_FORMAT || revisions.contains(&0) {
         return Err(AuthError::Backup);
     }
-    let aad = context(service, account, owner);
+    let aad = context(service, account, owner, revisions);
     let data_key = open(&wrap_key(export_key, &aad)?, &aad, &backup[1..61])?;
     let key = aead::LessSafeKey::new(
         aead::UnboundKey::new(ALGORITHM, data_key.as_ref()).map_err(|_| AuthError::Backup)?,

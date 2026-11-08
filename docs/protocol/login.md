@@ -62,6 +62,7 @@ revision, and device authorization. Resume confirms scope without extending
 expiry. Logout revokes the token in the same transaction as proof
 verification. These exchanges currently end with a confirmation and closure.
 Account data requests and recovery replacement are separate plan steps.
+[Ownership backup retrieval](recovery.md).
 
 ## Qualification scope
 

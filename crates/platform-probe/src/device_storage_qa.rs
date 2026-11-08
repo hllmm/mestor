@@ -3,8 +3,8 @@
 compile_error!("device-storage qualification requires a debug build");
 
 use jni::{
-    JNIEnv,
-    objects::{JClass, JString},
+    JNIEnv, JavaVM,
+    objects::{JClass, JObject, JString, JValue},
     sys::{jboolean, jint},
 };
 use mestor_authentication::device_storage::{
@@ -12,6 +12,39 @@ use mestor_authentication::device_storage::{
 };
 use mestor_protocol::account::FlowId;
 use std::{fs, path::PathBuf};
+
+pub fn activity_protector(
+    app: &slint::android::AndroidApp,
+) -> Result<AndroidProtector, StoreError> {
+    // AndroidApp owns these JNI references for the duration of this call.
+    let vm =
+        unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.map_err(|_| StoreError::Unavailable)?;
+    let raw: jni::sys::jobject = app.activity_as_ptr().cast();
+    // JObject is transparent over jobject. Borrow the reference owned by AndroidApp.
+    let activity = unsafe { &*std::ptr::from_ref(&raw).cast::<JObject<'_>>() };
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|_| StoreError::Unavailable)?;
+    let result = env.with_local_frame(8, |env| -> jni::errors::Result<Option<AndroidProtector>> {
+        let loader = env
+            .call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+            .l()?;
+        let name = env.new_string("org.mestor.probe.KeystoreBridge")?;
+        let class = env
+            .call_method(
+                loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[JValue::Object(name.as_ref())],
+            )?
+            .l()?;
+        Ok(AndroidProtector::new(env, &JClass::from(class)).ok())
+    });
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+    result.ok().flatten().ok_or(StoreError::Unavailable)
+}
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_org_mestor_probe_DeviceStoreQualification_verifyNative(

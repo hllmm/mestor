@@ -1,6 +1,7 @@
 use crate::account::{AccountRequest, FlowId, MAX_OPAQUE_BYTES, OpaqueMessage, Username};
 use crate::authentication::{
-    AuthenticationRequest, AuthenticationResponse, SessionAction, SessionScope, SessionToken,
+    AuthenticationRequest, AuthenticationResponse, OwnershipBackup, SessionAction, SessionScope,
+    SessionToken,
 };
 use crate::captcha::{
     CaptchaRequest, CaptchaResponse, ChallengeImages, GrantToken, IMAGE_BYTES, RegistrationScope,
@@ -325,11 +326,11 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                 device_key: reader.fixed()?,
                 proof: reader.fixed()?,
             }),
-            0x132 | 0x133 => RequestMessage::Authentication(AuthenticationRequest::Session {
-                action: if kind == 0x132 {
-                    SessionAction::Resume
-                } else {
-                    SessionAction::Logout
+            0x132..=0x134 => RequestMessage::Authentication(AuthenticationRequest::Session {
+                action: match kind {
+                    0x132 => SessionAction::Resume,
+                    0x133 => SessionAction::Logout,
+                    _ => SessionAction::FetchBackup,
                 },
                 token: SessionToken::new(reader.fixed()?)?,
                 proof: reader.fixed()?,
@@ -399,6 +400,22 @@ pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
                 reader.session_scope()?,
             )),
             0x8133 => ResponseMessage::Authentication(AuthenticationResponse::LoggedOut),
+            0x8134 => {
+                let account = reader.flow()?;
+                let ownership_key = reader.fixed()?;
+                let backup_revision = reader.u64()?;
+                let credential_revision = reader.u64()?;
+                if backup_revision == 0 || credential_revision == 0 {
+                    return Err(ErrorCode::MalformedPayload);
+                }
+                ResponseMessage::Authentication(AuthenticationResponse::Backup(OwnershipBackup {
+                    account,
+                    ownership_key,
+                    backup_revision,
+                    credential_revision,
+                    envelope: Box::new(reader.fixed()?),
+                }))
+            }
             0x80ff => ResponseMessage::Error(
                 ErrorCode::from_wire(reader.u16()?).ok_or(ErrorCode::MalformedPayload)?,
             ),
@@ -467,6 +484,10 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
                 action: SessionAction::Logout,
                 ..
             } => 0x133,
+            AuthenticationRequest::Session {
+                action: SessionAction::FetchBackup,
+                ..
+            } => 0x134,
         },
         RequestMessage::Account(account) => match account {
             AccountRequest::RegisterStart { .. } => 0x100,
@@ -574,6 +595,7 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
             AuthenticationResponse::Accepted { .. } => 0x8131,
             AuthenticationResponse::Resumed(_) => 0x8132,
             AuthenticationResponse::LoggedOut => 0x8133,
+            AuthenticationResponse::Backup(_) => 0x8134,
         },
     };
     if response.request_id == 0 && !matches!(response.message, ResponseMessage::Error(_)) {
@@ -625,6 +647,16 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
             }
             AuthenticationResponse::Resumed(scope) => out.push(*scope as u8),
             AuthenticationResponse::LoggedOut => {}
+            AuthenticationResponse::Backup(backup) => {
+                if backup.backup_revision == 0 || backup.credential_revision == 0 {
+                    return Err(ErrorCode::MalformedPayload);
+                }
+                out.extend_from_slice(backup.account.as_bytes());
+                out.extend_from_slice(&backup.ownership_key);
+                out.extend_from_slice(&backup.backup_revision.to_be_bytes());
+                out.extend_from_slice(&backup.credential_revision.to_be_bytes());
+                out.extend_from_slice(backup.envelope.as_ref());
+            }
         },
     }
     finish(out)

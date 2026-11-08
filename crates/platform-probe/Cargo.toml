@@ -42,6 +42,8 @@ mestor-authentication = { path = "../authentication", optional = true, features 
 jni = { version = "=0.21.1", optional = true }
 
 [target.'cfg(windows)'.dependencies]
+mestor-authentication = { path = "../authentication", optional = true, features = ["device-storage"] }
+slint = { version = "=1.18.1", default-features = false, features = ["unstable-winit-030"] }
 windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]

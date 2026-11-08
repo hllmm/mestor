@@ -23,7 +23,10 @@ use zeroize::Zeroizing;
 mod login;
 #[cfg(test)]
 mod tests;
-pub use login::{ClientLoginExchange, ClientSession, LoginCompletion, PendingLogin, verify_device};
+pub use login::{
+    ClientLoginExchange, ClientSession, LoginCompletion, PendingLogin, RecoveredOwnership,
+    verify_device,
+};
 
 struct Suite;
 impl CipherSuite for Suite {

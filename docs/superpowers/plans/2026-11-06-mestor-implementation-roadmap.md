@@ -156,19 +156,23 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 - [x] In the debug qualification service, implement generic authentication errors, bounded login attempts, session expiry and revocation, logout, and resume with device proof bound to the verified channel.
 - [x] Add protected device seed storage with Windows DPAPI and Android Keystore wrapping. Keep it separate from portable ownership backups. Abort persistence if platform protection fails.
 - [x] In qualification, a new device receives a recovery-scoped session. Login leaves the existing device authorization intact. Replacement commit belongs to A7.
-- [ ] Test wrong password, wrong service/context, token replay on another channel/device, expiry, logout, secure-store failures, app locking, and redaction of UI/debug/tracing data.
+- [x] Qualify wrong password and service context, token and proof replay, expiry, logout, protected-store errors, and synthetic native vault lock and redaction.
 
 **A6 login increment, 2026-11-08.** The debug TLS service runs OPAQUE login with the enrollment profile, fake-record challenges, and signed session operations. Backend tests exercise wrong passwords and contexts, replay, expiry, logout, device revocation, and changed credential revisions. A6 is 2/4 task groups complete in the qualification scope. Windows and Android protected storage and app locking remain open. Production review still needs timing measurements and a decision on pre-authentication identifier exposure. [Login contract and test evidence](../../protocol/login.md).
 
 **A6 device storage increment, 2026-11-08.** The client can persist a protected device seed before registration Finish and use it to sign login and session proofs. Windows DPAPI and Android x86-64 Keystore reopen and tamper checks passed. A6 is 3/4 task groups complete in the qualification scope. The vault enforces its locked state. App lifecycle and user unlock wiring, UI redaction coverage, and physical ARM64 runtime remain open. [Device storage contract and evidence](../../protocol/device-storage.md).
 
+**A6 lifecycle increment, 2026-11-08.** The synthetic native vault locks on Windows focus loss and Android backgrounding and requires a new explicit unlock. Native Windows and Android x86-64 emulator checks passed. A6 is 4/4 task groups complete in qualification. Physical ARM64 and production account UI authentication remain open. [Device storage contract and evidence](../../protocol/device-storage.md).
+
 ### A7 — Recovery, password changes, and device replacement
 
-- [ ] Implement versioned authenticated backup encryption using a random data key. Wrap it with a domain-separated key derived from the authenticated OPAQUE export key; optionally add a high-entropy recovery-key wrapper. Bind account/service identity, format/suite, backup revision, and credential revision.
+- [x] Implement the qualification ownership backup envelope and authenticated retrieval. Wrap a random data key with a domain-separated OPAQUE export key. Validate account, service, ownership key, format and suite, and backup and credential revisions during recovery.
 - [ ] Implement password change as a revision-checked, retryable transaction updating OPAQUE credentials and the corresponding wrapped backup key. Define authenticated recovery-key proof for lost-password replacement; the server stores no recovery master secret.
 - [ ] Implement replacement preparation, local key protection, and a compare-and-swap generation commit. Revocation checks apply to open connections and every later operation. Lost replies are resolved through an operation receipt without authorizing two generations.
 - [ ] Add `tests/system/src/recovery.rs`: same identity after restore/password change, corrupt/wrong-account/obsolete backup, interrupted password change, concurrent replacement, lost response, old tokens/open streams, forgotten-password recovery with/without recovery key, and local credential cleanup.
 - [ ] Explain backup rollback limitations and exactly which identity/configuration data returns. Account foundation makes no claim to restore messaging history or old ratchet state.
+
+**A7 recovery increment, 2026-11-08.** A proof-bound recovery session retrieves and decrypts the ownership backup. The prior device remains active after retrieval. A7 is 1/5 task groups complete. Device replacement, credential rotation, and lost-password recovery remain open. [Recovery contract and evidence](../../protocol/recovery.md).
 
 ### A8 — Directory, privacy settings, and account maintenance
 

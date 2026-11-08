@@ -1,5 +1,6 @@
 use crate::account::{FlowId, OpaqueMessage, Username};
 use crate::error::ErrorCode;
+use crate::registration::BACKUP_BYTES;
 use sha2::{Digest, Sha256};
 use std::fmt;
 
@@ -37,6 +38,16 @@ pub enum SessionScope {
 pub enum SessionAction {
     Resume,
     Logout,
+    FetchBackup,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct OwnershipBackup {
+    pub account: FlowId,
+    pub ownership_key: [u8; 32],
+    pub backup_revision: u64,
+    pub credential_revision: u64,
+    pub envelope: Box<[u8; BACKUP_BYTES]>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -69,6 +80,7 @@ pub enum AuthenticationResponse {
     },
     Resumed(SessionScope),
     LoggedOut,
+    Backup(OwnershipBackup),
 }
 
 macro_rules! redacted {
@@ -80,7 +92,12 @@ macro_rules! redacted {
         }
     )+};
 }
-redacted!(SessionToken, AuthenticationRequest, AuthenticationResponse);
+redacted!(
+    SessionToken,
+    AuthenticationRequest,
+    AuthenticationResponse,
+    OwnershipBackup
+);
 
 pub fn login_proof_message(context: &[u8], finish: &OpaqueMessage) -> [u8; 32] {
     proof_message(b"Mestor/login-device/v1\0", context, finish.as_bytes())
@@ -94,6 +111,7 @@ pub fn session_proof_message(
     let domain: &[u8] = match action {
         SessionAction::Resume => b"Mestor/session-resume/v1\0",
         SessionAction::Logout => b"Mestor/session-logout/v1\0",
+        SessionAction::FetchBackup => b"Mestor/session-backup/v1\0",
     };
     proof_message(domain, context, &token.digest())
 }

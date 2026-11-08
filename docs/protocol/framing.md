@@ -27,11 +27,13 @@ Unknown major/minor formats, tags, flags, zero request IDs, malformed fields, an
 | `0110` / `0111` | Client | Registration challenge start and solve |
 | `0120` / `0121` / `0122` | Client | Qualification registration begin, finish, and receipt query |
 | `0130`–`0133` | Client | Qualification login begin, finish, resume, and logout |
+| `0134` | Client | Qualification ownership backup fetch |
 | `8001` | Server | Hello: selected minor u16, frame-body limit u32, OPAQUE limit u16 |
 | `8002` | Server | Pong: nonce u64 |
 | `8110` / `8111` | Server | Fixed rotation rasters or a registration grant |
 | `8120` / `8121` | Server | Qualification registration prepared or committed |
 | `8130`–`8133` | Server | Qualification login challenge, accepted, resumed, and logged out |
+| `8134` | Server | Qualification encrypted ownership backup |
 | `80ff` | Server | Error: stable error code u16; no peer text |
 
 Username is a u8 length followed by 3–32 ASCII lowercase letters, digits, or underscores. OPAQUE bytes are a u16 length followed by 1–1,024 uninterpreted bytes. Field limits are checked before copying or reading their claimed content. Flow and operation IDs are nonzero 16-byte correlation identifiers. The qualification service applies name reservations and transactional uniqueness. [Registration rules](registration.md).

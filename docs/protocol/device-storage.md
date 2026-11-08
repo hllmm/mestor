@@ -36,8 +36,15 @@ New vaults start locked. The caller unlocks after its app authentication
 step and locks when leaving that state. Locking blocks writes, reads, and
 new proofs through the vault. The vault holds no cached plaintext seed. The
 client loads a zeroizing seed only for signing after the login server pin or
-session issuer check. The app still needs to wire its foreground, background,
-and user unlock events to this API.
+session issuer check.
+
+The native qualification window starts locked and uses a synthetic test
+record. A Windows focus loss or Android Pause, Stop, or Destroy invalidates
+the unlock. Foregrounding enables the unlock control and requires a new
+explicit action. The probe performs at most one vault operation at a time
+off the UI thread and ignores stale results after a lock. It displays
+fixed state labels for vault operations. Production account screens still
+need to connect their authenticated unlock and lifecycle to these rules.
 
 ## Qualification
 
@@ -64,11 +71,20 @@ Both phases passed on the Pixel_8 x86-64 API 37 emulator. The APK includes both
 Android ABIs, passed signature and 16 KiB alignment checks, and launched
 NativeActivity after the instrumentation run.
 
-Windows passed 90 default and 108 qualification tests. Linux on WSL2 passed
-63 default and 77 qualification tests and linked the default release server.
+Windows UI Automation exercised explicit unlock, minimize and restore,
+explicit unlock again, and manual lock. On the x86-64 Android emulator the
+same activity process relocked on Home and resumed locked. Touch reopened
+it and locked it manually. A deliberately damaged synthetic record produced
+the generic unavailable label. Android's automation tree did not expose
+the Slint control labels in this run, so the Android UI check used touch
+and screen observations.
+
+Windows passed 90 default and 111 qualification tests. Linux on WSL2 passed
+63 default and 79 qualification tests and linked the default release server.
+Clippy passed on both hosts and both Android ABIs.
 The focused Linux dependency graphs reported zero advisory, license, and
 source errors. The full workspace retains the three existing advisory
 findings. [Dependency evidence](../architecture/dependency-validation.json).
 
-Physical ARM64 runtime and application-level lock and unlock integration
-remain open.
+Physical ARM64 runtime, accessible Android account screens, and production
+account unlock integration remain open.

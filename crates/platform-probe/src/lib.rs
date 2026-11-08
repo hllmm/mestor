@@ -1,6 +1,26 @@
 use slint::ComponentHandle;
 use std::path::{Path, PathBuf};
 
+#[cfg(all(feature = "device-storage-qualification", not(debug_assertions)))]
+compile_error!("device-storage qualification requires a debug build");
+#[cfg(all(
+    feature = "device-storage-qualification",
+    any(windows, target_os = "android")
+))]
+mod vault_lifecycle;
+#[cfg(all(
+    feature = "device-storage-qualification",
+    any(windows, target_os = "android")
+))]
+struct VaultSetup {
+    control: vault_lifecycle::Control,
+    directory: PathBuf,
+    #[cfg(windows)]
+    protector: mestor_authentication::device_storage::DpapiProtector,
+    #[cfg(target_os = "android")]
+    protector: mestor_authentication::device_storage::AndroidProtector,
+}
+
 #[cfg(all(feature = "network-qualification", not(debug_assertions)))]
 compile_error!("network-qualification is debug-only");
 #[cfg(feature = "network-qualification")]
@@ -51,7 +71,7 @@ slint::slint! {
     export component ProbeWindow inherits Window {
         title: "Mestor platform validation";
         width: 400px;
-        height: root.network-enabled ? 520px : 300px;
+        height: (root.network-enabled ? 520px : 300px) + (root.vault-enabled ? 100px : 0px);
         in property <string> status: "Checking local persistence...";
         in-out property <string> input-status: "Press the button to check native input.";
         in property <bool> network-enabled: false;
@@ -65,6 +85,11 @@ slint::slint! {
         in property <image> captcha-scrambled;
         in-out property <int> captcha-turn: 0;
         in property <string> captcha-status;
+        in property <bool> vault-enabled: false;
+        in property <bool> vault-available: false;
+        in property <bool> vault-unlocked: false;
+        in property <string> vault-status: "Test vault locked.";
+        callback vault-toggle();
         callback captcha-start();
         callback captcha-solve(int);
         if !root.captcha-open: VerticalBox {
@@ -80,6 +105,15 @@ slint::slint! {
                 clicked => { root.input-status = "Native input received."; }
             }
             Text { text: root.input-status; wrap: word-wrap; }
+            if root.vault-enabled: VerticalBox {
+                spacing: 6px;
+                Text { text: root.vault-status; wrap: word-wrap; }
+                Button {
+                    text: root.vault-unlocked ? "Lock test vault" : "Unlock test vault";
+                    enabled: root.vault-available;
+                    clicked => { root.vault-toggle(); }
+                }
+            }
             if root.network-enabled: VerticalBox {
                 spacing: 8px;
                 Text { text: root.network-status; wrap: word-wrap; }
@@ -123,6 +157,27 @@ slint::slint! {
 }
 
 pub fn run_probe(storage_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(
+        feature = "device-storage-qualification",
+        any(windows, target_os = "android")
+    ))]
+    let vault = {
+        #[cfg(windows)]
+        {
+            let directory = std::env::var_os("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .ok_or_else(|| std::io::Error::other("Private application parent unavailable"))?
+                .join("MestorProbe")
+                .join("device-vault-qualification");
+            Some(VaultSetup {
+                control: vault_lifecycle::Control::default(),
+                directory,
+                protector: mestor_authentication::device_storage::DpapiProtector,
+            })
+        }
+        #[cfg(target_os = "android")]
+        None
+    };
     #[cfg(feature = "network-qualification")]
     {
         let parent = std::env::var_os("LOCALAPPDATA")
@@ -135,15 +190,32 @@ pub fn run_probe(storage_path: PathBuf) -> Result<(), Box<dyn std::error::Error>
                 control,
                 receiver,
             },
+            #[cfg(all(
+                feature = "device-storage-qualification",
+                any(windows, target_os = "android")
+            ))]
+            vault,
         )
     }
     #[cfg(not(feature = "network-qualification"))]
-    run_probe_inner(storage_path)
+    run_probe_inner(
+        storage_path,
+        #[cfg(all(
+            feature = "device-storage-qualification",
+            any(windows, target_os = "android")
+        ))]
+        vault,
+    )
 }
 
 fn run_probe_inner(
     storage_path: PathBuf,
     #[cfg(feature = "network-qualification")] setup: NetworkSetup,
+    #[cfg(all(
+        feature = "device-storage-qualification",
+        any(windows, target_os = "android")
+    ))]
+    vault: Option<VaultSetup>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "network-qualification")]
     mestor_embedded_tor::initialize_crypto_provider()?;
@@ -152,6 +224,27 @@ fn run_probe_inner(
         .install_default()
         .map_err(|_| std::io::Error::other("Rustls provider already installed"))?;
     let window = ProbeWindow::new()?;
+    #[cfg(all(
+        feature = "device-storage-qualification",
+        any(windows, target_os = "android")
+    ))]
+    let vault_control = vault.map(|vault| {
+        vault
+            .control
+            .attach(&window, vault.directory, vault.protector);
+        #[cfg(windows)]
+        {
+            use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+            let control = vault.control.clone();
+            window.window().on_winit_window_event(move |_, event| {
+                if let WindowEvent::Focused(active) = event {
+                    control.foreground(*active);
+                }
+                EventResult::Propagate
+            });
+        }
+        vault.control
+    });
     #[cfg(all(feature = "network-qualification", windows))]
     let _power = network_qa::windows_power::Subscription::register(setup.control.clone())?;
     #[cfg(feature = "network-qualification")]
@@ -224,6 +317,13 @@ fn run_probe_inner(
         let _ = weak.upgrade_in_event_loop(move |window| window.set_status(status.into()));
     });
     let result = window.run();
+    #[cfg(all(
+        feature = "device-storage-qualification",
+        any(windows, target_os = "android")
+    ))]
+    if let Some(control) = vault_control {
+        control.foreground(false);
+    }
     #[cfg(feature = "network-qualification")]
     worker.finish().map_err(std::io::Error::other)?;
     result?;
@@ -278,11 +378,36 @@ fn android_main(app: slint::android::AndroidApp) {
     };
     #[cfg(feature = "network-qualification")]
     let (control, receiver) = network_qa::lifecycle::Control::new(false);
-    #[cfg(feature = "network-qualification")]
+    #[cfg(feature = "device-storage-qualification")]
+    let vault = device_storage_qa::activity_protector(&app)
+        .ok()
+        .map(|protector| VaultSetup {
+            control: vault_lifecycle::Control::default(),
+            directory: data_path.join("device-vault-ui-qualification"),
+            protector,
+        });
+    #[cfg(any(
+        feature = "network-qualification",
+        feature = "device-storage-qualification"
+    ))]
     let initialization = {
+        #[cfg(feature = "network-qualification")]
         let events = control.clone();
+        #[cfg(feature = "device-storage-qualification")]
+        let vault_events = vault.as_ref().map(|vault| vault.control.clone());
         slint::android::init_with_event_listener(app, move |event| {
             use slint::android::android_activity::{MainEvent, PollEvent};
+            #[cfg(feature = "device-storage-qualification")]
+            if let Some(control) = &vault_events {
+                match event {
+                    PollEvent::Main(MainEvent::Resume { .. }) => control.foreground(true),
+                    PollEvent::Main(MainEvent::Pause | MainEvent::Stop | MainEvent::Destroy) => {
+                        control.foreground(false)
+                    }
+                    _ => {}
+                }
+            }
+            #[cfg(feature = "network-qualification")]
             match event {
                 PollEvent::Main(MainEvent::Resume { .. }) => events.resume(),
                 // Surface recreation can happen while the Activity stays resumed;
@@ -293,7 +418,10 @@ fn android_main(app: slint::android::AndroidApp) {
             }
         })
     };
-    #[cfg(not(feature = "network-qualification"))]
+    #[cfg(not(any(
+        feature = "network-qualification",
+        feature = "device-storage-qualification"
+    )))]
     let initialization = slint::android::init(app);
     if let Err(error) = initialization {
         eprintln!("Mestor probe: Android UI initialization failed: {error}");
@@ -307,9 +435,15 @@ fn android_main(app: slint::android::AndroidApp) {
             control,
             receiver,
         },
+        #[cfg(feature = "device-storage-qualification")]
+        vault,
     );
     #[cfg(not(feature = "network-qualification"))]
-    let result = run_probe(data_path.join("probe.sqlite"));
+    let result = run_probe_inner(
+        data_path.join("probe.sqlite"),
+        #[cfg(feature = "device-storage-qualification")]
+        vault,
+    );
     if let Err(error) = result {
         eprintln!("Mestor probe failed: {error}");
     }

@@ -96,6 +96,21 @@ pub trait DeviceProtector: sealed::Sealed {
     ) -> Result<Zeroizing<[u8; 32]>, StoreError>;
 }
 
+impl<P: DeviceProtector> sealed::Sealed for &mut P {}
+impl<P: DeviceProtector> DeviceProtector for &mut P {
+    fn wrap(&mut self, context: &[u8; 32], seed: &[u8; 32]) -> Result<Vec<u8>, StoreError> {
+        (**self).wrap(context, seed)
+    }
+
+    fn unwrap(
+        &mut self,
+        context: &[u8; 32],
+        blob: &[u8],
+    ) -> Result<Zeroizing<[u8; 32]>, StoreError> {
+        (**self).unwrap(context, blob)
+    }
+}
+
 pub struct DeviceVault<P> {
     private_dir: PathBuf,
     protector: P,

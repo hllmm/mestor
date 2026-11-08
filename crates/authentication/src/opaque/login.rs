@@ -124,13 +124,34 @@ impl ClientLoginExchange {
         vault: &mut DeviceVault<P>,
         slot: &DeviceSlot,
     ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
+        self.finish_from_vault(challenge, vault, slot, false)
+    }
+
+    #[cfg(feature = "device-storage")]
+    pub fn finish_recovery_with_device<P: DeviceProtector>(
+        self,
+        challenge: AuthenticationResponse,
+        vault: &mut DeviceVault<P>,
+        slot: &DeviceSlot,
+    ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
+        self.finish_from_vault(challenge, vault, slot, true)
+    }
+
+    #[cfg(feature = "device-storage")]
+    fn finish_from_vault<P: DeviceProtector>(
+        self,
+        challenge: AuthenticationResponse,
+        vault: &mut DeviceVault<P>,
+        slot: &DeviceSlot,
+        retain_export: bool,
+    ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
         let AuthenticationResponse::Challenge { account, .. } = &challenge else {
             return Err(AuthError::Opaque);
         };
         if !slot.matches(self.binding.service_identity(), *account) {
             return Err(AuthError::Identity);
         }
-        self.finish_signing(challenge, || {
+        self.finish_signing(challenge, retain_export, || {
             vault.load(slot).map_err(AuthError::DeviceStorage)
         })
     }
@@ -162,12 +183,22 @@ impl ClientLoginExchange {
         challenge: AuthenticationResponse,
         device_seed: &[u8; 32],
     ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
-        self.finish_signing(challenge, || Ok(device_seed))
+        self.finish_signing(challenge, false, || Ok(device_seed))
+    }
+
+    /// Explicitly retain the export key for one recovery backup decryption.
+    pub fn finish_for_recovery(
+        self,
+        challenge: AuthenticationResponse,
+        device_seed: &[u8; 32],
+    ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
+        self.finish_signing(challenge, true, || Ok(device_seed))
     }
 
     fn finish_signing<S: AsRef<[u8]>>(
         self,
         challenge: AuthenticationResponse,
+        retain_export: bool,
         seed: impl FnOnce() -> Result<S, AuthError>,
     ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
         let AuthenticationResponse::Challenge { account, opaque } = challenge else {
@@ -188,6 +219,11 @@ impl ClientLoginExchange {
                 ),
             )
             .map_err(|_| AuthError::Opaque)?;
+        let export = retain_export.then(|| {
+            let mut key = Zeroizing::new([0; 64]);
+            key.copy_from_slice(&result.export_key);
+            key
+        });
         result.export_key.zeroize();
         result.session_key.zeroize();
         let pin: [u8; 32] = result.server_s_pk.serialize().into();
@@ -220,6 +256,7 @@ impl ClientLoginExchange {
                 service,
                 pin,
                 account,
+                export,
             },
         ))
     }
@@ -229,14 +266,18 @@ pub struct LoginCompletion {
     service: [u8; 64],
     pin: [u8; 32],
     account: FlowId,
+    export: Option<Zeroizing<[u8; 64]>>,
 }
 
 impl LoginCompletion {
     /// Accept the correlated reply from the same verified TLS stream.
-    pub fn accept(self, response: AuthenticationResponse) -> Result<ClientSession, AuthError> {
+    pub fn accept(mut self, response: AuthenticationResponse) -> Result<ClientSession, AuthError> {
         let AuthenticationResponse::Accepted { scope, token } = response else {
             return Err(AuthError::Opaque);
         };
+        if scope != SessionScope::Recovery {
+            self.export = None;
+        }
         Ok(ClientSession {
             issuer: self,
             scope,
@@ -251,7 +292,47 @@ pub struct ClientSession {
     token: SessionToken,
 }
 
+pub struct RecoveredOwnership(Zeroizing<[u8; 32]>);
+
+impl RecoveredOwnership {
+    pub fn public_key(&self) -> Result<[u8; 32], AuthError> {
+        let key = Ed25519KeyPair::from_seed_unchecked(self.0.as_ref())
+            .map_err(|_| AuthError::Identity)?;
+        key.public_key()
+            .as_ref()
+            .try_into()
+            .map_err(|_| AuthError::Identity)
+    }
+}
+
 impl ClientSession {
+    /// Use the correlated backup response from the verified issuer. Consume the
+    /// retained key even if this response fails validation.
+    pub fn open_backup(
+        &mut self,
+        response: AuthenticationResponse,
+    ) -> Result<RecoveredOwnership, AuthError> {
+        let export = self.issuer.export.take().ok_or(AuthError::Backup)?;
+        let AuthenticationResponse::Backup(backup) = response else {
+            return Err(AuthError::Backup);
+        };
+        if self.scope != SessionScope::Recovery || backup.account != self.account() {
+            return Err(AuthError::Backup);
+        }
+        let seed = crate::backup::decrypt(
+            export.as_ref(),
+            &self.issuer.service,
+            backup.account,
+            &backup.ownership_key,
+            &backup.envelope,
+            [backup.backup_revision, backup.credential_revision],
+        )?;
+        let ownership = RecoveredOwnership(seed);
+        if ownership.public_key()? != backup.ownership_key {
+            return Err(AuthError::Backup);
+        }
+        Ok(ownership)
+    }
     pub fn account(&self) -> FlowId {
         self.issuer.account
     }

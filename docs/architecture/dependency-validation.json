@@ -1,8 +1,8 @@
 {
   "schemaVersion": 4,
-  "capturedUtc": "2026-11-08T03:09:45.8304180Z",
+  "capturedUtc": "2026-11-08T03:31:52.5657432Z",
   "toolchain": "1.98.1",
-  "lockSha256": "DB9EB927F72F2E24FF98946BF1CF7E28C46FCB9B320B1ACB58A07E9E26CC11E2",
+  "lockSha256": "ECAAA1CFB50FDA13EEDE40C434DD7E11C1D46C1CA91A9D497D81EEBD74770935",
   "lockUnchanged": true,
   "tools": {
     "deny": "0.20.2",
@@ -21,7 +21,7 @@
         "crypto-bigint v0.7.10"
       ],
       "treePackageCount": 605,
-      "treeSha256": "2F4C9ED7F4B5F92A750C0C6A519C1EB36C48B94BB503A06B0E6B0498DB0A16E9",
+      "treeSha256": "81AA1BA1AE024EBCBE9CE89DA05A54660A30195DA92FFAC8B0E88BB034B1AA25",
       "triple": "x86_64-pc-windows-msvc"
     },
     {
@@ -113,7 +113,7 @@
   "serverLinuxGraph": {
     "scope": "Default normal/build graph audit and native Ubuntu/WSL2 release and tests",
     "target": "x86_64-unknown-linux-gnu",
-    "reportSha256": "490DF3265DACBDBC16A7221460ADDA247D4C5BD2DDB4A1222061A1CABA64D595",
+    "reportSha256": "1075B615FB82260E24F9716BFDB85927561FA6D443F29B4FD2382C8A5C6AA9D7",
     "checks": {
       "advisories": {
         "errors": 0,
@@ -144,9 +144,9 @@
       "report": "docs/protocol/device-storage.md",
       "platform": "Ubuntu 26.04.1 LTS on WSL2, unprivileged user",
       "testsPassed": 63,
-      "capturedUtc": "2026-11-08T03:12:05.814506+00:00",
-      "reportSha256": "733BB64FBE661183C418E75EEA7A50485B03F1413922CAC0C35B0E69062E0E12",
-      "binarySha256": "CB81F059391A7FD6A9972386C26B85FE4B1D10CCF24DB561E216D5F1C0CF7104"
+      "capturedUtc": "2026-11-08T03:32:54.832922+00:00",
+      "reportSha256": "72B031B488E126CE734A1522D44DA541718214B2B54653B07D8BFBB034E23A5D",
+      "binarySha256": "5F6A92E62D396C43DDC0630B1E7965CBEBDDC2580A380A22EE49ED90F5613C9A"
     },
     "qualification": {
       "scope": "Normal/build graph with synthetic enrollment enabled",
