@@ -69,7 +69,8 @@ fn purge_batch(tx: &Transaction<'_>) -> Result<bool, DbError> {
         [account],
         |row| row.get(0),
     )?;
-    if !sessions_left && !other_rows_left {
+    let mailbox_rows_left = crate::mailbox::purge_owner(tx, &account, ROWS_PER_TABLE)?;
+    if !sessions_left && !other_rows_left && !mailbox_rows_left {
         tx.execute("DELETE FROM accounts WHERE account_id = ?1", [account])?;
     }
     Ok(true)

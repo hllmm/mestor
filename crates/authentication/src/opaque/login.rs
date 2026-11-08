@@ -8,6 +8,7 @@ use mestor_protocol::{
         SessionScope, SessionToken, login_proof_message, session_proof_message,
     },
     directory::{DirectoryAction, DirectoryRequest},
+    mailbox::{MailboxRequest, ManageAction},
 };
 use mestor_service_channel::BoundContext;
 use opaque_ke::{
@@ -369,6 +370,43 @@ impl RecoveredOwnership {
 }
 
 impl ClientSession {
+    pub fn mailbox_request(
+        &self,
+        binding: BoundContext,
+        action: ManageAction,
+        device_seed: &[u8; 32],
+    ) -> Result<MailboxRequest, AuthError> {
+        self.verify_issuer(&binding)?;
+        if self.scope != SessionScope::Device {
+            return Err(AuthError::Identity);
+        }
+        let key = password::signing_device(device_seed, &self.issuer.device_key)?;
+        let proof = sign(&key, &action.proof_message(binding.as_bytes(), &self.token))?;
+        Ok(MailboxRequest::Manage {
+            token: self.token.clone(),
+            action,
+            proof,
+        })
+    }
+
+    #[cfg(feature = "device-storage")]
+    pub fn mailbox_request_with_device<P: DeviceProtector>(
+        &self,
+        binding: BoundContext,
+        action: ManageAction,
+        vault: &mut DeviceVault<P>,
+        slot: &DeviceSlot,
+    ) -> Result<MailboxRequest, AuthError> {
+        self.verify_issuer(&binding)?;
+        if self.scope != SessionScope::Device
+            || !slot.matches(binding.service_identity(), self.account())
+        {
+            return Err(AuthError::Identity);
+        }
+        let seed = vault.load(slot).map_err(AuthError::DeviceStorage)?;
+        self.mailbox_request(binding, action, &seed)
+    }
+
     pub fn directory_request(
         &self,
         binding: BoundContext,

@@ -5,6 +5,7 @@ use crate::error::ErrorCode;
 use crate::frame::{
     CURRENT_VERSION, MAX_FRAME_BODY, Request, RequestMessage, Response, ResponseMessage,
 };
+use crate::mailbox::MailboxRequest;
 use crate::registration::RegistrationRequest;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +28,10 @@ pub enum Dispatch {
     Authentication {
         request_id: u64,
         request: AuthenticationRequest,
+    },
+    Mailbox {
+        request_id: u64,
+        request: MailboxRequest,
     },
 }
 
@@ -54,7 +59,8 @@ impl ConnectionSession {
             Dispatch::Reply(response) => response,
             Dispatch::Captcha { request_id, .. }
             | Dispatch::Registration { request_id, .. }
-            | Dispatch::Authentication { request_id, .. } => {
+            | Dispatch::Authentication { request_id, .. }
+            | Dispatch::Mailbox { request_id, .. } => {
                 Response::error(request_id, ErrorCode::OperationUnavailable)
             }
         }
@@ -77,6 +83,12 @@ impl ConnectionSession {
                 }
                 RequestMessage::Authentication(request) if self.state == ConnectionState::Ready => {
                     return Dispatch::Authentication {
+                        request_id: id,
+                        request,
+                    };
+                }
+                RequestMessage::Mailbox(request) if self.state == ConnectionState::Ready => {
+                    return Dispatch::Mailbox {
                         request_id: id,
                         request,
                     };

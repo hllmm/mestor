@@ -5,6 +5,7 @@ pub mod captcha;
 pub mod directory;
 pub mod error;
 pub mod frame;
+pub mod mailbox;
 pub mod password_change;
 pub mod recovery;
 pub mod registration;

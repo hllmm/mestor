@@ -1,0 +1,78 @@
+#[cfg(feature = "registration-qualification")]
+mod ack;
+#[cfg(feature = "registration-qualification")]
+mod capability;
+mod expiry;
+mod quota;
+#[cfg(feature = "registration-qualification")]
+mod store;
+
+pub(crate) use expiry::purge_owner;
+pub use quota::Limits;
+
+#[cfg(feature = "registration-qualification")]
+use crate::{
+    captcha::unix_seconds,
+    db::{Database, DbError},
+};
+#[cfg(feature = "registration-qualification")]
+use mestor_protocol::{
+    error::ErrorCode,
+    mailbox::{MailboxRequest, MailboxResponse},
+};
+#[cfg(feature = "registration-qualification")]
+use mestor_service_channel::BoundContext;
+
+#[cfg(feature = "registration-qualification")]
+pub(crate) async fn handle(
+    database: &Database,
+    limits: Limits,
+    binding: BoundContext,
+    request: MailboxRequest,
+) -> Result<MailboxResponse, ErrorCode> {
+    database
+        .transaction(move |tx| {
+            let now = unix_seconds()?;
+            match request {
+                MailboxRequest::Manage {
+                    token,
+                    action,
+                    proof,
+                } => capability::manage(tx, &binding, &token, action, &proof, now),
+                MailboxRequest::Submit {
+                    capability,
+                    submission,
+                    created_at,
+                    envelope,
+                } => {
+                    let grant = capability::authorize(tx, &capability.digest(), None)?;
+                    store::submit(tx, grant, submission, created_at, envelope, now, limits)
+                }
+                MailboxRequest::Fetch { capability, after } => {
+                    let grant = capability::authorize(tx, &capability.digest(), Some(3))?;
+                    Ok(Ok(store::fetch(tx, &grant.owner, after, now, limits)?))
+                }
+                MailboxRequest::Ack {
+                    capability,
+                    sequence,
+                    digest,
+                } => {
+                    let grant = capability::authorize(tx, &capability.digest(), Some(4))?;
+                    Ok(Ok(ack::acknowledge(tx, &grant.owner, sequence, digest)?))
+                }
+            }
+        })
+        .await
+        .map_err(|error| match error {
+            DbError::AuthorizationRejected => ErrorCode::MailboxUnavailable,
+            DbError::Busy => ErrorCode::Busy,
+            _ => ErrorCode::Internal,
+        })?
+}
+
+#[cfg(feature = "registration-qualification")]
+pub(crate) async fn expire(database: &Database, limits: Limits) -> Result<(), DbError> {
+    database
+        .transaction(move |tx| expiry::expire(tx, unix_seconds()?, limits.cleanup_items))
+        .await
+}

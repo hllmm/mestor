@@ -8,12 +8,14 @@ use crate::{
     db::{Database, DbError},
     directory::{DirectoryBudget, directory_action},
     login::{LoginAttempt, LoginBudget, session_action},
+    mailbox::{self, Limits},
 };
 use mestor_authentication::opaque::{QualificationSetup, credential_record};
 use mestor_protocol::{
     account::FlowId,
     authentication::{AuthenticationRequest, AuthenticationResponse},
     error::ErrorCode,
+    mailbox::{MailboxRequest, MailboxResponse},
     recovery::RecoveryRequest,
     registration::{
         BACKUP_FORMAT, QUALIFICATION_SUITE, ReceiptQuery, RegisterBegin, RegisterFinish,
@@ -54,7 +56,11 @@ impl RegistrationService {
         CaptchaService::new(Arc::clone(&self.database))
     }
 
-    pub(crate) async fn cleanup_until(&self, shutdown: impl std::future::Future<Output = ()>) {
+    pub(crate) async fn cleanup_until(
+        &self,
+        shutdown: impl std::future::Future<Output = ()>,
+        limits: Limits,
+    ) {
         let cleanup = async {
             let mut interval = tokio::time::interval(Duration::from_secs(1));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -63,6 +69,10 @@ impl RegistrationService {
                 match self.database.purge_deleted_batch().await {
                     Ok(_) | Err(DbError::Busy) => {}
                     Err(_) => tracing::warn!("account cleanup batch failed"),
+                }
+                match mailbox::expire(&self.database, limits).await {
+                    Ok(()) | Err(DbError::Busy) => {}
+                    Err(_) => tracing::warn!("mailbox expiry batch failed"),
                 }
             }
         };
@@ -188,6 +198,17 @@ enum State {
 }
 
 impl QualificationSession {
+    pub(crate) async fn mailbox(
+        &mut self,
+        limits: Limits,
+        request: MailboxRequest,
+    ) -> Result<MailboxResponse, ErrorCode> {
+        let State::Fresh(_, binding) = std::mem::replace(&mut self.state, State::Done) else {
+            return Err(ErrorCode::UnexpectedMessage);
+        };
+        mailbox::handle(&self.service.database, limits, binding, request).await
+    }
+
     pub(crate) fn awaiting_finish(&self) -> bool {
         matches!(
             self.state,

@@ -28,6 +28,10 @@ pub enum ErrorCode {
     DirectoryUnavailable = 22,
     RevisionConflict = 23,
     UsernameUnavailable = 24,
+    MailboxUnavailable = 25,
+    MailboxQuota = 26,
+    SubmissionConflict = 27,
+    SubmissionExpired = 28,
 }
 
 impl ErrorCode {
@@ -58,6 +62,10 @@ impl ErrorCode {
             22 => DirectoryUnavailable,
             23 => RevisionConflict,
             24 => UsernameUnavailable,
+            25 => MailboxUnavailable,
+            26 => MailboxQuota,
+            27 => SubmissionConflict,
+            28 => SubmissionExpired,
             _ => return None,
         })
     }

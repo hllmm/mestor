@@ -29,14 +29,14 @@ async fn new_database_migrates_once_and_rejects_foreign_keys() {
     let invalid = database
         .transaction(|transaction| {
             let table_count: i64 = transaction.query_row(
-                "SELECT count(*) FROM sqlite_schema WHERE type = 'table'",
+                "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
                 [],
                 |row| row.get(0),
             )?;
-            assert_eq!(table_count, 12);
+            assert_eq!(table_count, 16);
             for (pragma, expected) in [
                 ("application_id", i32::from_be_bytes(*b"MSTR")),
-                ("user_version", 3),
+                ("user_version", 4),
                 ("foreign_keys", 1),
                 ("synchronous", 2),
                 ("busy_timeout", 250),
@@ -89,7 +89,7 @@ fn unrelated_or_future_databases_are_rejected() {
     Database::open(future.clone(), 1).unwrap().close().unwrap();
     {
         let connection = Connection::open(&future).unwrap();
-        connection.pragma_update(None, "user_version", 4).unwrap();
+        connection.pragma_update(None, "user_version", 5).unwrap();
     }
     assert!(matches!(
         Database::open(future, 1),
@@ -100,7 +100,7 @@ fn unrelated_or_future_databases_are_rejected() {
 #[test]
 fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
     let directory = tempfile::tempdir().unwrap();
-    for version in [1, 2] {
+    for version in [1, 2, 3] {
         let old = directory.path().join(format!("old-{version}.sqlite"));
         let copy = directory.path().join(format!("copy-{version}.sqlite"));
         let connection = Connection::open(&old).unwrap();
@@ -119,7 +119,7 @@ fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
                 [ACCOUNT],
             )
             .unwrap();
-        if version == 2 {
+        if version >= 2 {
             connection
                 .execute_batch(include_str!(
                     "../../../migrations/server/0002_recovery_keys.sql"
@@ -131,6 +131,13 @@ fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
                 [ACCOUNT],
             ).unwrap();
         }
+        if version == 3 {
+            connection
+                .execute_batch(include_str!(
+                    "../../../migrations/server/0003_account_maintenance.sql"
+                ))
+                .unwrap();
+        }
         drop(connection);
         backup(&old, &copy).unwrap();
         Database::open(copy.clone(), 1).unwrap().close().unwrap();
@@ -139,12 +146,12 @@ fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
             "SELECT (SELECT count(*) FROM accounts WHERE account_id = ?1), (SELECT count(*) FROM recovery_keys)",
             [ACCOUNT], |row| Ok((row.get(0)?, row.get(1)?)),
         ).unwrap();
-        assert_eq!(state, (1, version - 1));
+        assert_eq!(state, (1, i64::from(version >= 2)));
         assert_eq!(
             connection
                 .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            3
+            4
         );
     }
 }

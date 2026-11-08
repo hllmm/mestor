@@ -1,9 +1,10 @@
+use crate::mailbox::Limits;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub const USAGE: &str = "mestor-server --service-trust <public-record.json> --tls-cert-der <leaf.der> --tls-key-der <key.der> [--database <absolute-path>] [--bind 127.0.0.1:9847] [--max-connections 64] [--frame-timeout-ms 5000] [--max-requests 256] [--shutdown-grace-ms 1000]\nmestor-server backup <absolute-database-path> <absolute-new-output-path>\nmestor-server grant-registration <absolute-database-path> <operation-id-hex> <scope-commitment-hex>\nTLS 1.3 loopback protocol shell. Account operations are unavailable.";
+pub const USAGE: &str = "mestor-server --service-trust <public-record.json> --tls-cert-der <leaf.der> --tls-key-der <key.der> [--database <absolute-path>] [--bind 127.0.0.1:9847] [--max-connections 64] [--frame-timeout-ms 5000] [--max-requests 256] [--shutdown-grace-ms 1000] [--mailbox-limits envelope,items,mailbox-bytes,global-bytes,page-items,page-bytes,ttl-seconds,batch]\nmestor-server backup <absolute-database-path> <absolute-new-output-path>\nmestor-server grant-registration <absolute-database-path> <operation-id-hex> <scope-commitment-hex>\nTLS 1.3 loopback protocol shell. Account operations are unavailable.";
 
 #[derive(Clone)]
 pub struct TlsFiles {
@@ -35,6 +36,7 @@ pub struct Config {
     pub shutdown_grace: Duration,
     pub tls_files: Option<TlsFiles>,
     pub database: Option<DatabaseFile>,
+    pub mailbox_limits: Limits,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -46,6 +48,7 @@ impl Default for Config {
             shutdown_grace: Duration::from_secs(1),
             tls_files: None,
             database: None,
+            mailbox_limits: Limits::default(),
         }
     }
 }
@@ -75,7 +78,7 @@ impl Config {
         let mut seen = std::collections::HashSet::new();
         while let Some(option) = args.next() {
             count += 1;
-            if count > 9 {
+            if count > 10 {
                 return Err(ConfigError::TooManyArguments);
             }
             if !matches!(
@@ -89,6 +92,7 @@ impl Config {
                     | "--tls-cert-der"
                     | "--tls-key-der"
                     | "--database"
+                    | "--mailbox-limits"
             ) {
                 return Err(ConfigError::UnknownOption);
             }
@@ -119,6 +123,9 @@ impl Config {
                 "--tls-cert-der" => certificate = Some(PathBuf::from(value)),
                 "--tls-key-der" => private_key = Some(PathBuf::from(value)),
                 "--database" => config.database = Some(DatabaseFile(PathBuf::from(value))),
+                "--mailbox-limits" => {
+                    config.mailbox_limits = value.parse().map_err(|_| ConfigError::InvalidValue)?
+                }
                 _ => return Err(ConfigError::UnknownOption),
             }
         }
@@ -143,6 +150,7 @@ impl Config {
             || !(Duration::from_millis(100)..=Duration::from_secs(120))
                 .contains(&self.frame_timeout)
             || !(Duration::from_millis(10)..=Duration::from_secs(10)).contains(&self.shutdown_grace)
+            || !self.mailbox_limits.valid()
         {
             return Err(ConfigError::OutOfRange);
         }

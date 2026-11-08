@@ -64,8 +64,7 @@ pub(crate) async fn response(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -
     timeout(Duration::from_secs(2), async {
         let mut prefix = [0; 4];
         stream.read_exact(&mut prefix).await.unwrap();
-        let length = u32::from_be_bytes(prefix) as usize;
-        validate_body_length(length).unwrap();
+        let length = response_body_length(u32::from_be_bytes(prefix)).unwrap();
         let mut bytes = prefix.to_vec();
         bytes.resize(length + 4, 0);
         stream.read_exact(&mut bytes[4..]).await.unwrap();

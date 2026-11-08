@@ -205,11 +205,13 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 ### M1 — Mailbox capabilities and storage
 
-- [ ] Create `migrations/server/0004_mailboxes.sql`, `crates/server/src/mailbox/{capability,store,quota,expiry,ack}.rs`, and protocol types. Separate invitation submit, accepted-contact submit, owner fetch, and owner ACK permissions. Store opaque message bytes and minimal routing information only.
-- [ ] Bind permissions to the relevant mailbox/contact and authorization generation. Revocation is checked inside the accepting transaction, not merely when a connection opens. Store token hashes; raw secrets stay client-side.
-- [ ] Set configurable defaults: 64-KiB maximum text envelope, 1,000 queued envelopes or 16 MiB per mailbox, 1-GiB global ciphertext ceiling, 50-item/512-KiB fetch pages, seven-day retention, and 100-item cleanup batches. The first reached limit wins. Measure and adjust these bounds rather than treating them as proven capacity.
-- [ ] Use stable scoped submission IDs and ciphertext digests: identical retry returns the existing receipt; changed bytes under the same ID conflict. Retrying never extends the original expiry. Keep bounded dedup/expiry receipts for 14 days and bound sender retry to seven days.
-- [ ] Test unauthorized access, scope confusion, quota exhaustion, duplicate/conflicting upload, loss of upload response, server restart, fetch pagination, lost ACK, wrong-item ACK, expiry, and block/replacement racing with commit.
+- [x] Create `migrations/server/0004_mailboxes.sql`, `crates/server/src/mailbox/{capability,store,quota,expiry,ack}.rs`, and protocol types. Separate invitation submit, accepted-contact submit, owner fetch, and owner ACK permissions. Store opaque message bytes and minimal routing information only.
+- [x] Bind permissions to the relevant mailbox/contact and authorization generation. Revocation is checked inside the accepting transaction, not merely when a connection opens. Store token hashes; raw secrets stay client-side.
+- [x] Set configurable defaults: 64-KiB maximum text envelope, 1,000 queued envelopes or 16 MiB per mailbox, 1-GiB global ciphertext ceiling, 50-item/512-KiB fetch pages, seven-day retention, and 100-item cleanup batches. The first reached limit wins. Measure and adjust these bounds rather than treating them as proven capacity.
+- [x] Use stable scoped submission IDs and ciphertext digests: identical retry returns the existing receipt; changed bytes under the same ID conflict. Retrying never extends the original expiry. Keep bounded dedup/expiry receipts for 14 days and bound sender retry to seven days.
+- [x] Test unauthorized access, scope confusion, quota exhaustion, duplicate/conflicting upload, loss of upload response, server restart, fetch pagination, lost ACK, wrong-item ACK, expiry, and block/replacement racing with commit.
+
+**M1 qualification, 2026-11-08.** The built-in mailbox verifies generation and route authorization in the same transaction as queue access. Synthetic TLS tests cover maximum-sized envelopes, pagination, recovery from lost replies after reopening the server and database, and revocation on already open streams. M1 is 5/5 in private qualification. [Mailbox contract and evidence](../../protocol/mailbox.md).
 
 ### M2 — Invitations and contact trust
 

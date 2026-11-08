@@ -6,6 +6,8 @@ mod account_changes;
 mod capture;
 #[path = "support/directory.rs"]
 mod directory;
+#[path = "support/mailbox.rs"]
+mod mailbox;
 #[path = "support/recovery_key.rs"]
 mod recovery_key;
 #[allow(dead_code)]
@@ -67,19 +69,30 @@ struct Running {
 
 impl Running {
     async fn start() -> Self {
-        let setup = QualificationSetup::generate().unwrap();
+        Self::start_with(
+            QualificationSetup::generate().unwrap(),
+            tempfile::tempdir().unwrap(),
+            Config::default(),
+        )
+        .await
+    }
+
+    async fn start_with(
+        setup: QualificationSetup,
+        directory: tempfile::TempDir,
+        config: Config,
+    ) -> Self {
         let trust = tls_fixture::parse(&tls_fixture::record(&setup.public_key()));
         let server =
             ServerEndpoint::new(trust.clone(), tls_fixture::CERT, tls_fixture::KEY).unwrap();
         let client = ClientEndpoint::new(trust).unwrap();
-        let directory = tempfile::tempdir().unwrap();
         let database = Arc::new(Database::open(directory.path().join("accounts.db"), 32).unwrap());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let service = RegistrationService::new(Arc::clone(&database), setup);
         let (stop, signal) = oneshot::channel();
         let task = tokio::spawn(
-            serve_tls_with_registration(listener, Config::default(), server, service, async {
+            serve_tls_with_registration(listener, config, server, service, async {
                 let _ = signal.await;
             })
             .with_current_subscriber(),
@@ -188,6 +201,10 @@ impl Running {
     }
 
     async fn finish(self) {
+        drop(self.stop().await);
+    }
+
+    async fn stop(self) -> tempfile::TempDir {
         self.stop.send(()).unwrap();
         let report = timeout(Duration::from_secs(2), self.task)
             .await
@@ -200,6 +217,7 @@ impl Running {
             .unwrap()
             .close()
             .unwrap();
+        self.directory
     }
 }
 

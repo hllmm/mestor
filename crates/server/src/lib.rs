@@ -8,6 +8,7 @@ pub mod db;
 mod directory;
 #[cfg(feature = "registration-qualification")]
 mod login;
+pub mod mailbox;
 #[cfg(feature = "registration-qualification")]
 pub mod registration;
 pub mod transport;
@@ -184,7 +185,7 @@ async fn protocol_connection(
                         ))
                     }
                 }
-                Dispatch::Captcha { request_id, .. } => {
+                Dispatch::Captcha { request_id, .. } | Dispatch::Mailbox { request_id, .. } => {
                     registration_done = true;
                     Dispatch::Reply(Response::error(request_id, ErrorCode::UnexpectedMessage))
                 }
@@ -281,6 +282,36 @@ async fn protocol_connection(
                     Response::error(request_id, ErrorCode::OperationUnavailable)
                 }
             }
+            Dispatch::Mailbox {
+                request_id,
+                request,
+            } => {
+                #[cfg(feature = "registration-qualification")]
+                if let Some(qualification) = registration.as_mut() {
+                    let result = tokio::select! {
+                        biased;
+                        _ = stop.changed() => return report,
+                        result = timeout(config.frame_timeout, qualification.mailbox(config.mailbox_limits, request)) =>
+                            result.unwrap_or(Err(ErrorCode::Timeout)),
+                    };
+                    registration_done = true;
+                    match result {
+                        Ok(message) => Response {
+                            request_id,
+                            version: CURRENT_VERSION,
+                            message: ResponseMessage::Mailbox(message),
+                        },
+                        Err(code) => Response::error(request_id, code),
+                    }
+                } else {
+                    Response::error(request_id, ErrorCode::OperationUnavailable)
+                }
+                #[cfg(not(feature = "registration-qualification"))]
+                {
+                    drop(request);
+                    Response::error(request_id, ErrorCode::OperationUnavailable)
+                }
+            }
         };
         // Wire/read errors are produced outside the session and close the stream.
         let close = read_failed
@@ -296,6 +327,10 @@ async fn protocol_connection(
                 | ErrorCode::DirectoryUnavailable
                 | ErrorCode::RevisionConflict
                 | ErrorCode::UsernameUnavailable
+                | ErrorCode::MailboxUnavailable
+                | ErrorCode::MailboxQuota
+                | ErrorCode::SubmissionConflict
+                | ErrorCode::SubmissionExpired
                 | ErrorCode::Busy,
             ) => {}
             ResponseMessage::Error(_) => report.protocol_errors += 1,
@@ -388,6 +423,7 @@ pub async fn serve_tls_with_registration(
         ));
     }
     let registration = Arc::new(registration);
+    let limits = config.mailbox_limits;
     serve_inner(
         listener,
         config,
@@ -396,7 +432,7 @@ pub async fn serve_tls_with_registration(
             captcha: Some(Arc::new(registration.captcha())),
             registration: Some(Arc::clone(&registration)),
         },
-        registration.cleanup_until(shutdown),
+        registration.cleanup_until(shutdown, limits),
     )
     .await
 }

@@ -83,9 +83,10 @@ bounded to one row per account. Once the dependents are gone, the worker
 removes the account row. Failed batches roll back and retry from the
 persistent marker. Retired handles stay reserved during alpha.
 
-Schema version 3 adds the preference table and cleanup index. Existing
-versions 1 and 2 migrate transactionally. The offline backup command
-can snapshot versions 1 through 3. Cleanup removes live rows. Older
+Schema version 3 added the preference table and cleanup index. Version
+4 adds the built-in mailbox. Existing versions 1 through 3 migrate
+transactionally. The offline backup command accepts versions 1 through 4.
+Cleanup removes live rows. Older
 backups and storage pages follow operator retention and platform storage
 behavior. Restoring an older snapshot may restore earlier access and
 account state.

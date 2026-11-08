@@ -243,6 +243,7 @@ pub(crate) struct LiveSession {
     pub key: [u8; 32],
     pub account: FlowId,
     pub credential_revision: i64,
+    pub generation: Option<i64>,
 }
 
 pub(crate) fn live_session(
@@ -250,10 +251,16 @@ pub(crate) fn live_session(
     hash: &[u8; 32],
     now: i64,
 ) -> Result<LiveSession, DbError> {
-    let (label, key, id, credential_revision): (String, [u8; 32], [u8; 16], i64) = tx
+    let (label, key, id, credential_revision, generation): (
+        String,
+        [u8; 32],
+        [u8; 16],
+        i64,
+        Option<i64>,
+    ) = tx
         .query_row(
             "SELECT s.scope, coalesce(s.recovery_device_public_key, d.device_public_key),
-                s.account_id, s.credential_revision
+                s.account_id, s.credential_revision, d.generation
          FROM sessions s JOIN accounts a USING (account_id)
          JOIN opaque_credentials c ON c.account_id = s.account_id
          LEFT JOIN device_authorizations d ON d.account_id = s.account_id
@@ -263,7 +270,15 @@ pub(crate) fn live_session(
            AND s.credential_revision = c.revision AND c.suite = ?3
            AND (s.scope = 'recovery' OR d.generation IS NOT NULL)",
             params![hash, now, QUALIFICATION_SUITE],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .optional()?
         .ok_or(DbError::AuthorizationRejected)?;
@@ -278,6 +293,7 @@ pub(crate) fn live_session(
         key,
         account,
         credential_revision,
+        generation,
     })
 }
 

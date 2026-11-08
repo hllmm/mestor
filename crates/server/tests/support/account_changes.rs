@@ -1,6 +1,6 @@
 use super::*;
 
-async fn recovery_authorization(
+pub(super) async fn recovery_authorization(
     server: &Running,
     seed: &[u8; 32],
     operation: u8,
@@ -18,7 +18,7 @@ async fn recovery_authorization(
     (recovery, change)
 }
 
-async fn replacement(
+pub(super) async fn replacement(
     server: &Running,
     recovery: &ClientSession,
     seed: &[u8; 32],

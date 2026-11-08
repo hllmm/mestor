@@ -12,6 +12,10 @@ use crate::directory::{
     MAILBOX_HOST_BYTES, MAX_DISPLAY_NAME_BYTES, MailboxProvider, OnionMailbox,
 };
 use crate::error::ErrorCode;
+use crate::mailbox::{
+    Capability, Delivery, Envelope, MAX_ENVELOPE_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS,
+    MailboxRequest, MailboxResponse, ManageAction, Page, Receipt, Scope,
+};
 use crate::password_change::{PasswordBasis, PasswordBegin, PasswordCommit};
 use crate::recovery::{RecoveryRecord, RecoveryRequest, RecoveryResponse, ResetChallenge};
 use crate::registration::{
@@ -24,6 +28,11 @@ pub const MAGIC: &[u8; 4] = b"MSTR";
 pub const HEADER_BYTES: usize = 20;
 /// Excludes the four-byte length prefix and includes the fixed header.
 pub const MAX_FRAME_BODY: usize = 65_536;
+const EXTENDED_LENGTH: u32 = 1 << 31;
+const SUBMIT_TAG: u16 = 0x161;
+const PAGE_TAG: u16 = 0x8162;
+const MAX_SUBMIT_BODY: usize = HEADER_BYTES + 32 + 16 + 8 + 4 + MAX_ENVELOPE_BYTES;
+const MAX_PAGE_BODY: usize = HEADER_BYTES + 2 + MAX_PAGE_ITEMS * (8 + 32 + 8 + 4) + MAX_PAGE_BYTES;
 pub const CURRENT_VERSION: Version = Version { major: 1, minor: 0 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +62,7 @@ pub enum RequestMessage {
     Captcha(CaptchaRequest),
     Registration(RegistrationRequest),
     Authentication(AuthenticationRequest),
+    Mailbox(MailboxRequest),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
@@ -84,6 +94,7 @@ pub enum ResponseMessage {
     Captcha(CaptchaResponse),
     Registration(RegistrationResponse),
     Authentication(AuthenticationResponse),
+    Mailbox(MailboxResponse),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Response {
@@ -117,12 +128,46 @@ impl From<ErrorCode> for DecodeError {
 }
 
 pub fn validate_body_length(length: usize) -> Result<(), ErrorCode> {
-    if length > MAX_FRAME_BODY {
+    validate_limit(length, MAX_FRAME_BODY)
+}
+
+fn validate_limit(length: usize, limit: usize) -> Result<(), ErrorCode> {
+    if length > limit {
         Err(ErrorCode::FrameTooLarge)
     } else if length < HEADER_BYTES {
         Err(ErrorCode::InvalidLength)
     } else {
         Ok(())
+    }
+}
+
+pub fn request_body_length(prefix: u32) -> Result<usize, ErrorCode> {
+    body_length(prefix, MAX_SUBMIT_BODY)
+}
+
+pub fn response_body_length(prefix: u32) -> Result<usize, ErrorCode> {
+    body_length(prefix, MAX_PAGE_BODY)
+}
+
+fn body_length(prefix: u32, extended_limit: usize) -> Result<usize, ErrorCode> {
+    if prefix & EXTENDED_LENGTH == 0 {
+        let length = prefix as usize;
+        validate_body_length(length)?;
+        return Ok(length);
+    }
+    let length = (prefix & !EXTENDED_LENGTH) as usize;
+    if length <= MAX_FRAME_BODY {
+        return Err(ErrorCode::InvalidLength);
+    }
+    validate_limit(length, extended_limit)?;
+    Ok(length)
+}
+
+fn tag_limit(kind: u16) -> usize {
+    match kind {
+        SUBMIT_TAG => MAX_SUBMIT_BODY,
+        PAGE_TAG => MAX_PAGE_BODY,
+        _ => MAX_FRAME_BODY,
     }
 }
 
@@ -168,6 +213,44 @@ impl<'a> Cursor<'a> {
             return Err(ErrorCode::MalformedPayload);
         }
         Ok(value)
+    }
+    fn mailbox_action(&mut self) -> Result<ManageAction, ErrorCode> {
+        match self.u8()? {
+            1 => {
+                let scope = match self.u8()? {
+                    1 => Scope::Invitation(self.flow()?),
+                    2 => Scope::Contact(self.flow()?),
+                    3 => Scope::Fetch,
+                    4 => Scope::Ack,
+                    _ => return Err(ErrorCode::MalformedPayload),
+                };
+                Ok(ManageAction::Install {
+                    scope,
+                    digest: self.fixed()?,
+                })
+            }
+            2 => Ok(ManageAction::Revoke {
+                digest: self.fixed()?,
+            }),
+            3 => Ok(ManageAction::Block {
+                contact: self.flow()?,
+            }),
+            _ => Err(ErrorCode::MalformedPayload),
+        }
+    }
+    fn envelope(&mut self, remaining: usize) -> Result<Envelope, ErrorCode> {
+        let length = self.u32()? as usize;
+        if length > MAX_ENVELOPE_BYTES || length > remaining {
+            return Err(ErrorCode::FieldTooLarge);
+        }
+        Envelope::new(self.take(length)?.to_vec())
+    }
+    fn mailbox_receipt(&mut self) -> Result<Receipt, ErrorCode> {
+        Ok(Receipt {
+            sequence: self.positive_u64()?,
+            digest: self.fixed()?,
+            expires_at: self.positive_u64()?,
+        })
     }
     fn password_basis(&mut self) -> Result<PasswordBasis, ErrorCode> {
         Ok(PasswordBasis {
@@ -290,8 +373,8 @@ fn version_check(version: Version) -> Result<(), ErrorCode> {
     Ok(())
 }
 
-fn header(body: &[u8]) -> Result<(Version, u64, u16, Cursor<'_>), DecodeError> {
-    validate_body_length(body.len())?;
+fn header(body: &[u8], extended_tag: u16) -> Result<(Version, u64, u16, Cursor<'_>), DecodeError> {
+    validate_limit(body.len(), tag_limit(extended_tag))?;
     let mut reader = Cursor::new(body);
     if reader.take(4)? != MAGIC {
         return Err(ErrorCode::InvalidMagic.into());
@@ -302,6 +385,12 @@ fn header(body: &[u8]) -> Result<(Version, u64, u16, Cursor<'_>), DecodeError> {
     };
     let id = reader.u64()?;
     let kind = reader.u16()?;
+    if kind != extended_tag {
+        validate_body_length(body.len()).map_err(|code| DecodeError {
+            code,
+            request_id: id,
+        })?;
+    }
     if reader.u16()? != 0 {
         return Err(DecodeError {
             code: ErrorCode::InvalidFlags,
@@ -315,10 +404,14 @@ fn header(body: &[u8]) -> Result<(Version, u64, u16, Cursor<'_>), DecodeError> {
     Ok((version, id, kind, reader))
 }
 
-fn body_from_frame(frame: &[u8]) -> Result<&[u8], DecodeError> {
+fn body_from_frame(
+    frame: &[u8],
+    length_of: fn(u32) -> Result<usize, ErrorCode>,
+) -> Result<&[u8], DecodeError> {
     let prefix = frame.get(..4).ok_or(ErrorCode::TruncatedFrame)?;
-    let length = u32::from_be_bytes([prefix[0], prefix[1], prefix[2], prefix[3]]) as usize;
-    validate_body_length(length)?;
+    let length = length_of(u32::from_be_bytes([
+        prefix[0], prefix[1], prefix[2], prefix[3],
+    ]))?;
     if frame.len() < length + 4 {
         return Err(ErrorCode::TruncatedFrame.into());
     }
@@ -329,10 +422,10 @@ fn body_from_frame(frame: &[u8]) -> Result<&[u8], DecodeError> {
 }
 
 pub fn decode_request(frame: &[u8]) -> Result<Request, DecodeError> {
-    decode_request_body(body_from_frame(frame)?)
+    decode_request_body(body_from_frame(frame, request_body_length)?)
 }
 pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
-    let (version, id, kind, mut reader) = header(body)?;
+    let (version, id, kind, mut reader) = header(body, SUBMIT_TAG)?;
     let parsed = (|| -> Result<Request, ErrorCode> {
         let id = RequestId::new(id)?;
         let message = match kind {
@@ -502,6 +595,26 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                     proof: reader.fixed()?,
                 }))
             }
+            0x160 => RequestMessage::Mailbox(MailboxRequest::Manage {
+                token: SessionToken::new(reader.fixed()?)?,
+                action: reader.mailbox_action()?,
+                proof: reader.fixed()?,
+            }),
+            SUBMIT_TAG => RequestMessage::Mailbox(MailboxRequest::Submit {
+                capability: Capability::new(reader.fixed()?)?,
+                submission: reader.flow()?,
+                created_at: reader.positive_u64()?,
+                envelope: reader.envelope(MAX_ENVELOPE_BYTES)?,
+            }),
+            0x162 => RequestMessage::Mailbox(MailboxRequest::Fetch {
+                capability: Capability::new(reader.fixed()?)?,
+                after: reader.u64()?,
+            }),
+            0x163 => RequestMessage::Mailbox(MailboxRequest::Ack {
+                capability: Capability::new(reader.fixed()?)?,
+                sequence: reader.positive_u64()?,
+                digest: reader.fixed()?,
+            }),
             _ => return Err(ErrorCode::UnknownMessage),
         };
         reader.end()?;
@@ -518,7 +631,8 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
 }
 
 pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
-    let (version, request_id, kind, mut reader) = header(body_from_frame(frame)?)?;
+    let (version, request_id, kind, mut reader) =
+        header(body_from_frame(frame, response_body_length)?, PAGE_TAG)?;
     let parsed = (|| -> Result<Response, ErrorCode> {
         let message = match kind {
             0x8001 => {
@@ -639,6 +753,27 @@ pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
             0x80ff => ResponseMessage::Error(
                 ErrorCode::from_wire(reader.u16()?).ok_or(ErrorCode::MalformedPayload)?,
             ),
+            0x8160 => ResponseMessage::Mailbox(MailboxResponse::Managed),
+            0x8161 => {
+                ResponseMessage::Mailbox(MailboxResponse::Submitted(reader.mailbox_receipt()?))
+            }
+            PAGE_TAG => {
+                let count = reader.u8()? as usize;
+                if count > MAX_PAGE_ITEMS {
+                    return Err(ErrorCode::FieldTooLarge);
+                }
+                let more = reader.boolean()?;
+                let mut remaining = MAX_PAGE_BYTES;
+                let mut items = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let receipt = reader.mailbox_receipt()?;
+                    let envelope = reader.envelope(remaining)?;
+                    remaining -= envelope.as_bytes().len();
+                    items.push(Delivery { receipt, envelope });
+                }
+                ResponseMessage::Mailbox(MailboxResponse::Page(Page::new(items, more)?))
+            }
+            0x8163 => ResponseMessage::Mailbox(MailboxResponse::Acked),
             _ => return Err(ErrorCode::UnknownMessage),
         };
         if request_id == 0 && !matches!(message, ResponseMessage::Error(_)) {
@@ -666,10 +801,14 @@ fn encode_header(version: Version, id: u64, kind: u16) -> Result<Vec<u8>, ErrorC
     frame.extend_from_slice(&0u16.to_be_bytes());
     Ok(frame)
 }
-fn finish(mut frame: Vec<u8>) -> Result<Vec<u8>, ErrorCode> {
+fn finish(mut frame: Vec<u8>, kind: u16) -> Result<Vec<u8>, ErrorCode> {
     let length = frame.len() - 4;
-    validate_body_length(length)?;
-    frame[..4].copy_from_slice(&(length as u32).to_be_bytes());
+    validate_limit(length, tag_limit(kind))?;
+    let mut prefix = length as u32;
+    if length > MAX_FRAME_BODY {
+        prefix |= EXTENDED_LENGTH;
+    }
+    frame[..4].copy_from_slice(&prefix.to_be_bytes());
     Ok(frame)
 }
 fn put_username(out: &mut Vec<u8>, username: &Username) {
@@ -712,6 +851,16 @@ fn put_scope(out: &mut Vec<u8>, scope: &RegistrationScope) {
     out.extend_from_slice(scope.operation().as_bytes());
     out.extend_from_slice(scope.nonce());
 }
+fn put_envelope(out: &mut Vec<u8>, envelope: &Envelope) {
+    out.extend_from_slice(&(envelope.as_bytes().len() as u32).to_be_bytes());
+    out.extend_from_slice(envelope.as_bytes());
+}
+
+fn put_receipt(out: &mut Vec<u8>, receipt: &Receipt) -> Result<(), ErrorCode> {
+    put_positive_u64(out, receipt.sequence)?;
+    out.extend_from_slice(&receipt.digest);
+    put_positive_u64(out, receipt.expires_at)
+}
 pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
     let kind = match &request.message {
         RequestMessage::Hello { .. } => 1,
@@ -721,6 +870,12 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
         RequestMessage::Registration(RegistrationRequest::Begin(_)) => 0x120,
         RequestMessage::Registration(RegistrationRequest::Finish(_)) => 0x121,
         RequestMessage::Registration(RegistrationRequest::Receipt(_)) => 0x122,
+        RequestMessage::Mailbox(request) => match request {
+            MailboxRequest::Manage { .. } => 0x160,
+            MailboxRequest::Submit { .. } => SUBMIT_TAG,
+            MailboxRequest::Fetch { .. } => 0x162,
+            MailboxRequest::Ack { .. } => 0x163,
+        },
         RequestMessage::Authentication(request) => match request {
             AuthenticationRequest::Directory(_) => 0x150,
             AuthenticationRequest::Recovery(request) => match request {
@@ -953,6 +1108,41 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
                 out.extend_from_slice(proof);
             }
         },
+        RequestMessage::Mailbox(request) => match request {
+            MailboxRequest::Manage {
+                token,
+                action,
+                proof,
+            } => {
+                out.extend_from_slice(token.as_bytes());
+                action.encode(&mut out);
+                out.extend_from_slice(proof);
+            }
+            MailboxRequest::Submit {
+                capability,
+                submission,
+                created_at,
+                envelope,
+            } => {
+                out.extend_from_slice(capability.as_bytes());
+                out.extend_from_slice(submission.as_bytes());
+                put_positive_u64(&mut out, *created_at)?;
+                put_envelope(&mut out, envelope);
+            }
+            MailboxRequest::Fetch { capability, after } => {
+                out.extend_from_slice(capability.as_bytes());
+                out.extend_from_slice(&after.to_be_bytes());
+            }
+            MailboxRequest::Ack {
+                capability,
+                sequence,
+                digest,
+            } => {
+                out.extend_from_slice(capability.as_bytes());
+                put_positive_u64(&mut out, *sequence)?;
+                out.extend_from_slice(digest);
+            }
+        },
         RequestMessage::Account(account) => match account {
             AccountRequest::RegisterStart {
                 operation,
@@ -974,7 +1164,7 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
             }
         },
     }
-    finish(out)
+    finish(out, kind)
 }
 pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
     let kind = match &response.message {
@@ -985,6 +1175,12 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
         ResponseMessage::Captcha(CaptchaResponse::Granted(_)) => 0x8111,
         ResponseMessage::Registration(RegistrationResponse::Prepared(_)) => 0x8120,
         ResponseMessage::Registration(RegistrationResponse::Committed(_)) => 0x8121,
+        ResponseMessage::Mailbox(response) => match response {
+            MailboxResponse::Managed => 0x8160,
+            MailboxResponse::Submitted(_) => 0x8161,
+            MailboxResponse::Page(_) => PAGE_TAG,
+            MailboxResponse::Acked => 0x8163,
+        },
         ResponseMessage::Authentication(response) => match response {
             AuthenticationResponse::Directory(DirectoryResponse::Found(_)) => 0x8150,
             AuthenticationResponse::Directory(DirectoryResponse::Own { .. }) => 0x8151,
@@ -1028,6 +1224,17 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
         }
         ResponseMessage::Pong { nonce } => out.extend_from_slice(&nonce.to_be_bytes()),
         ResponseMessage::Error(code) => out.extend_from_slice(&(*code as u16).to_be_bytes()),
+        ResponseMessage::Mailbox(response) => match response {
+            MailboxResponse::Managed | MailboxResponse::Acked => {}
+            MailboxResponse::Submitted(receipt) => put_receipt(&mut out, receipt)?,
+            MailboxResponse::Page(page) => {
+                out.extend_from_slice(&[page.items().len() as u8, u8::from(page.more())]);
+                for item in page.items() {
+                    put_receipt(&mut out, &item.receipt)?;
+                    put_envelope(&mut out, &item.envelope);
+                }
+            }
+        },
         ResponseMessage::Captcha(CaptchaResponse::Challenge(images)) => {
             out.extend_from_slice(images.id.as_bytes());
             out.extend_from_slice(images.reference.as_ref());
@@ -1118,7 +1325,7 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
             }
         },
     }
-    finish(out)
+    finish(out, kind)
 }
 
 fn put_password_basis(out: &mut Vec<u8>, basis: &PasswordBasis) -> Result<(), ErrorCode> {

@@ -1,6 +1,10 @@
 #[allow(dead_code)]
 mod support;
 use mestor_protocol::frame::*;
+use mestor_protocol::{
+    error::ErrorCode,
+    mailbox::{Capability, MailboxRequest},
+};
 use mestor_server::{ServerReport, config::Config, serve_tls};
 use mestor_service_channel::{ClientEndpoint, ServerEndpoint, ServiceTrust};
 use std::{net::SocketAddr, time::Duration};
@@ -113,6 +117,44 @@ async fn tls_dispatch_flushes_hello_and_ping_and_rejects_plaintext() {
     let report = server.finish().await;
     assert_eq!(report.tls_errors, 1);
     assert_eq!(report.protocol_errors, 0);
+}
+
+#[tokio::test]
+async fn tls_shell_does_not_enable_mailbox_operations() {
+    let server = RunningTls::start(2).await;
+    let tcp = TcpStream::connect(server.address).await.unwrap();
+    let mut client = ClientEndpoint::new(trust())
+        .unwrap()
+        .connect(tcp)
+        .await
+        .unwrap();
+    support::hello(&mut client).await;
+    support::send(
+        &mut client,
+        &support::request(
+            2,
+            RequestMessage::Mailbox(MailboxRequest::Fetch {
+                capability: Capability::new([42; 32]).unwrap(),
+                after: 0,
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(
+        support::response(&mut client).await,
+        Response::error(2, ErrorCode::OperationUnavailable)
+    );
+    support::send(
+        &mut client,
+        &support::request(3, RequestMessage::Ping { nonce: 17 }),
+    )
+    .await;
+    assert_eq!(
+        support::response(&mut client).await.message,
+        ResponseMessage::Pong { nonce: 17 }
+    );
+    client.close().await.unwrap();
+    server.finish().await;
 }
 
 #[tokio::test]

@@ -40,6 +40,31 @@ fn numeric_resource_limits_and_missing_values_are_rejected() {
 }
 
 #[test]
+fn mailbox_limits_are_configurable_within_protocol_ceilings() {
+    let limits = parse(&[
+        "--mailbox-limits",
+        "32768,100,4194304,8388608,10,65536,60,7",
+    ])
+    .unwrap()
+    .mailbox_limits;
+    assert_eq!(limits.queue_items, 100);
+    assert_eq!(limits.retention_seconds, 60);
+    assert_eq!(limits.cleanup_items, 7);
+    for value in [
+        "65537,100,4194304,8388608,10,65536,60,7",
+        "32768,100,4194304,8388608,51,65536,60,7",
+        "32768,100,4194304,8388608,10,65535,60,7",
+        "32768,100,4194304,8388608,10,65536,60,7,8",
+        "32768,100,4194304,8388608,10,65536,60",
+    ] {
+        assert_eq!(
+            parse(&["--mailbox-limits", value]).unwrap_err(),
+            ConfigError::InvalidValue
+        );
+    }
+}
+
+#[test]
 fn tls_options_are_complete_unique_and_redacted() {
     assert!(parse(&["--tls-cert-der", "certificate"]).is_err());
     assert!(parse(&["--max-requests", "1", "--max-requests", "2"]).is_err());

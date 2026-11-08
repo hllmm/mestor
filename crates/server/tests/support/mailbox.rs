@@ -1,0 +1,648 @@
+use super::*;
+use mestor_protocol::{
+    directory::DirectoryAction,
+    mailbox::{
+        Capability, Envelope, MAX_ENVELOPE_BYTES, MailboxRequest, MailboxResponse, ManageAction,
+        RETRY_SECONDS, Receipt, Scope,
+    },
+};
+use mestor_server::mailbox::Limits;
+
+const DENIED: ResponseMessage = ResponseMessage::Error(ErrorCode::MailboxUnavailable);
+const FULL: ResponseMessage = ResponseMessage::Error(ErrorCode::MailboxQuota);
+const MANAGED: ResponseMessage = ResponseMessage::Mailbox(MailboxResponse::Managed);
+const ACKED: ResponseMessage = ResponseMessage::Mailbox(MailboxResponse::Acked);
+
+fn id(value: u8) -> FlowId {
+    FlowId::new([value; 16]).unwrap()
+}
+
+fn capability(value: u8) -> Capability {
+    Capability::new([value; 32]).unwrap()
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn submit(capability: &Capability, n: u8, created_at: u64, bytes: Vec<u8>) -> MailboxRequest {
+    MailboxRequest::Submit {
+        capability: capability.clone(),
+        submission: id(n),
+        created_at,
+        envelope: Envelope::new(bytes).unwrap(),
+    }
+}
+
+fn fetch(capability: &Capability, after: u64) -> MailboxRequest {
+    MailboxRequest::Fetch {
+        capability: capability.clone(),
+        after,
+    }
+}
+
+fn ack(capability: &Capability, receipt: &Receipt) -> MailboxRequest {
+    MailboxRequest::Ack {
+        capability: capability.clone(),
+        sequence: receipt.sequence,
+        digest: receipt.digest,
+    }
+}
+
+async fn call(channel: &mut Channel, operation: MailboxRequest) -> ResponseMessage {
+    send(channel, &request(2, RequestMessage::Mailbox(operation))).await;
+    let reply = response(channel).await;
+    assert_eq!(reply.request_id, 2);
+    reply.message
+}
+
+async fn run(server: &Running, operation: MailboxRequest) -> ResponseMessage {
+    call(&mut server.connect().await, operation).await
+}
+
+async fn manage(
+    server: &Running,
+    session: &ClientSession,
+    seed: &[u8; 32],
+    action: ManageAction,
+) -> ResponseMessage {
+    let mut channel = server.connect().await;
+    let operation = session
+        .mailbox_request(channel.take_context().unwrap(), action, seed)
+        .unwrap();
+    call(&mut channel, operation).await
+}
+
+async fn install(
+    server: &Running,
+    session: &ClientSession,
+    seed: &[u8; 32],
+    scope: Scope,
+    capability: &Capability,
+) {
+    assert_eq!(
+        manage(
+            server,
+            session,
+            seed,
+            ManageAction::Install {
+                scope,
+                digest: capability.digest()
+            }
+        )
+        .await,
+        MANAGED
+    );
+}
+
+fn receipt(reply: ResponseMessage) -> Receipt {
+    let ResponseMessage::Mailbox(MailboxResponse::Submitted(receipt)) = reply else {
+        panic!("expected submission receipt, received {reply:?}")
+    };
+    receipt
+}
+
+fn page(reply: ResponseMessage) -> mestor_protocol::mailbox::Page {
+    let ResponseMessage::Mailbox(MailboxResponse::Page(page)) = reply else {
+        panic!("expected mailbox page, received {reply:?}")
+    };
+    page
+}
+
+#[tokio::test]
+async fn scopes_are_disjoint_and_ack_is_scoped_to_owner_sequence_and_digest() {
+    let server = Running::start().await;
+    let a = enroll(&server).await;
+    let b = enroll_as(&server, 9, "bob").await;
+    let (_, a_seed) = a.private_seeds();
+    let (_, b_seed) = b.private_seeds();
+    let alice = login(&server, a_seed, SessionScope::Device).await;
+    let bob = login_as(&server, "bob", b_seed, SessionScope::Device).await;
+    let invitation = capability(1);
+    let contact = capability(2);
+    let reader = capability(3);
+    let acker = capability(4);
+    let b_acker = capability(5);
+    let unknown = capability(6);
+    install(
+        &server,
+        &alice,
+        a_seed,
+        Scope::Invitation(id(1)),
+        &invitation,
+    )
+    .await;
+    install(&server, &alice, a_seed, Scope::Contact(id(1)), &contact).await;
+    install(&server, &alice, a_seed, Scope::Fetch, &reader).await;
+    install(&server, &alice, a_seed, Scope::Ack, &acker).await;
+    install(&server, &bob, b_seed, Scope::Ack, &b_acker).await;
+
+    let time = now();
+    let invite = receipt(run(&server, submit(&invitation, 8, time, vec![1])).await);
+    let message = receipt(run(&server, submit(&contact, 8, time, vec![2])).await);
+    assert_ne!(invite.sequence, message.sequence);
+    for denied in [
+        submit(&unknown, 8, time, vec![1]),
+        submit(&reader, 8, time, vec![1]),
+        submit(&acker, 8, time, vec![1]),
+        fetch(&contact, 0),
+        fetch(&invitation, 0),
+        fetch(&acker, 0),
+        ack(&reader, &message),
+        ack(&b_acker, &message),
+        ack(&invitation, &invite),
+    ] {
+        assert_eq!(run(&server, denied).await, DENIED);
+    }
+    let mut wrong = message.clone();
+    wrong.digest = invite.digest;
+    assert_eq!(run(&server, ack(&acker, &wrong)).await, DENIED);
+    assert_eq!(page(run(&server, fetch(&reader, 0)).await).items().len(), 2);
+    assert_eq!(run(&server, ack(&acker, &message)).await, ACKED);
+    assert_eq!(run(&server, ack(&acker, &message)).await, ACKED);
+    assert_eq!(
+        page(run(&server, fetch(&reader, 0)).await).items()[0].receipt,
+        invite
+    );
+
+    let scope = ManageAction::Install {
+        scope: Scope::Ack,
+        digest: unknown.digest(),
+    };
+    assert_eq!(
+        manage(
+            &server,
+            &alice,
+            a_seed,
+            ManageAction::Install {
+                scope: Scope::Contact(id(1)),
+                digest: invitation.digest(),
+            }
+        )
+        .await,
+        DENIED,
+    );
+    let mut one = server.connect().await;
+    let signed = alice
+        .mailbox_request(one.take_context().unwrap(), scope, a_seed)
+        .unwrap();
+    assert_eq!(run(&server, signed).await, DENIED);
+
+    assert_eq!(
+        manage(
+            &server,
+            &alice,
+            a_seed,
+            ManageAction::Revoke {
+                digest: contact.digest()
+            }
+        )
+        .await,
+        MANAGED
+    );
+    assert_eq!(
+        run(&server, submit(&contact, 9, time, vec![1])).await,
+        DENIED
+    );
+    assert_eq!(
+        manage(
+            &server,
+            &alice,
+            a_seed,
+            ManageAction::Install {
+                scope: Scope::Contact(id(1)),
+                digest: contact.digest()
+            }
+        )
+        .await,
+        DENIED
+    );
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn dropped_upload_and_ack_replies_survive_server_restarts() {
+    let (_, setup) = QualificationSetup::generate_record().unwrap();
+    let server = Running::start_with(
+        QualificationSetup::read_record(setup.as_slice()).unwrap(),
+        tempfile::tempdir().unwrap(),
+        Config::default(),
+    )
+    .await;
+    let enrolled = enroll(&server).await;
+    let (_, seed) = enrolled.private_seeds();
+    let owner = login(&server, seed, SessionScope::Device).await;
+    let writer = capability(11);
+    let reader = capability(12);
+    let acker = capability(13);
+    install(&server, &owner, seed, Scope::Contact(id(1)), &writer).await;
+    install(&server, &owner, seed, Scope::Fetch, &reader).await;
+    install(&server, &owner, seed, Scope::Ack, &acker).await;
+    let time = now();
+    let upload = submit(&writer, 1, time, vec![7; 4096]);
+    let mut channel = server.connect().await;
+    send(
+        &mut channel,
+        &request(2, RequestMessage::Mailbox(upload.clone())),
+    )
+    .await;
+    channel.close().await.unwrap();
+    let original = timeout(Duration::from_secs(2), async {
+        loop {
+            let page = page(run(&server, fetch(&reader, 0)).await);
+            if let Some(item) = page.items().first() {
+                break item.receipt.clone();
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let directory = server.stop().await;
+    let server = Running::start_with(
+        QualificationSetup::read_record(setup.as_slice()).unwrap(),
+        directory,
+        Config::default(),
+    )
+    .await;
+    assert_eq!(receipt(run(&server, upload.clone()).await), original);
+    assert_eq!(
+        run(&server, submit(&writer, 1, time, vec![8])).await,
+        ResponseMessage::Error(ErrorCode::SubmissionConflict)
+    );
+    let mut channel = server.connect().await;
+    send(
+        &mut channel,
+        &request(2, RequestMessage::Mailbox(ack(&acker, &original))),
+    )
+    .await;
+    channel.close().await.unwrap();
+    timeout(Duration::from_secs(2), async {
+        while !page(run(&server, fetch(&reader, 0)).await)
+            .items()
+            .is_empty()
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let directory = server.stop().await;
+    let server = Running::start_with(
+        QualificationSetup::read_record(setup.as_slice()).unwrap(),
+        directory,
+        Config::default(),
+    )
+    .await;
+    assert_eq!(run(&server, ack(&acker, &original)).await, ACKED);
+    assert_eq!(receipt(run(&server, upload).await), original);
+    assert!(
+        page(run(&server, fetch(&reader, 0)).await)
+            .items()
+            .is_empty()
+    );
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn quotas_apply_atomically_and_ack_releases_both_byte_budgets() {
+    let config = Config {
+        mailbox_limits: Limits {
+            envelope_bytes: 6,
+            queue_items: 2,
+            mailbox_bytes: 9,
+            global_bytes: 12,
+            fetch_items: 1,
+            ..Limits::default()
+        },
+        ..Config::default()
+    };
+    let server = Running::start_with(
+        QualificationSetup::generate().unwrap(),
+        tempfile::tempdir().unwrap(),
+        config,
+    )
+    .await;
+    let a = enroll(&server).await;
+    let b = enroll_as(&server, 9, "bob").await;
+    let (_, a_seed) = a.private_seeds();
+    let (_, b_seed) = b.private_seeds();
+    let alice = login(&server, a_seed, SessionScope::Device).await;
+    let bob = login_as(&server, "bob", b_seed, SessionScope::Device).await;
+    let a_send = capability(21);
+    let b_send = capability(22);
+    let a_read = capability(23);
+    let a_ack = capability(24);
+    install(&server, &alice, a_seed, Scope::Contact(id(1)), &a_send).await;
+    install(&server, &bob, b_seed, Scope::Contact(id(2)), &b_send).await;
+    install(&server, &alice, a_seed, Scope::Fetch, &a_read).await;
+    install(&server, &alice, a_seed, Scope::Ack, &a_ack).await;
+
+    let t = now();
+    assert_eq!(run(&server, submit(&a_send, 1, t, vec![7; 7])).await, FULL);
+    let first = submit(&a_send, 1, t, vec![1; 6]);
+    let first_receipt = receipt(run(&server, first.clone()).await);
+    assert_eq!(run(&server, submit(&a_send, 2, t, vec![2; 4])).await, FULL);
+    receipt(run(&server, submit(&a_send, 2, t, vec![2; 3])).await);
+    assert_eq!(run(&server, submit(&a_send, 3, t, vec![3])).await, FULL);
+    let page_one = page(run(&server, fetch(&a_read, 0)).await);
+    assert_eq!(page_one.items()[0].receipt, first_receipt);
+    assert!(page_one.more());
+    let page_two = page(run(&server, fetch(&a_read, first_receipt.sequence)).await);
+    assert_eq!(page_two.items().len(), 1);
+    assert!(!page_two.more());
+    receipt(run(&server, submit(&b_send, 1, t, vec![4; 3])).await);
+    assert_eq!(run(&server, submit(&b_send, 2, t, vec![5])).await, FULL);
+    assert_eq!(receipt(run(&server, first).await), first_receipt);
+    assert_eq!(run(&server, ack(&a_ack, &first_receipt)).await, ACKED);
+    let (a_result, b_result) = tokio::join!(
+        run(&server, submit(&a_send, 3, t, vec![6; 6])),
+        run(&server, submit(&b_send, 2, t, vec![5; 6])),
+    );
+    assert_eq!(
+        [&a_result, &b_result]
+            .into_iter()
+            .filter(|r| **r == FULL)
+            .count(),
+        1
+    );
+    assert!(
+        matches!(
+            a_result,
+            ResponseMessage::Mailbox(MailboxResponse::Submitted(_))
+        ) || matches!(
+            b_result,
+            ResponseMessage::Mailbox(MailboxResponse::Submitted(_))
+        )
+    );
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn extended_tls_page_stops_at_ciphertext_budget_and_paginates() {
+    let server = Running::start().await;
+    let enrolled = enroll(&server).await;
+    let (_, seed) = enrolled.private_seeds();
+    let owner = login(&server, seed, SessionScope::Device).await;
+    let writer = capability(31);
+    let reader = capability(32);
+    install(&server, &owner, seed, Scope::Contact(id(1)), &writer).await;
+    install(&server, &owner, seed, Scope::Fetch, &reader).await;
+    let t = now();
+    let mut receipts = Vec::new();
+    for n in 1..=9 {
+        receipts.push(receipt(
+            run(&server, submit(&writer, n, t, vec![n; MAX_ENVELOPE_BYTES])).await,
+        ));
+    }
+    let first = page(run(&server, fetch(&reader, 0)).await);
+    assert_eq!(first.items().len(), 8);
+    assert!(first.more());
+    assert_eq!(first.items()[7].receipt, receipts[7]);
+    assert_eq!(
+        first.items()[7].envelope.as_bytes(),
+        vec![8; MAX_ENVELOPE_BYTES]
+    );
+    let second = page(run(&server, fetch(&reader, receipts[7].sequence)).await);
+    assert_eq!(second.items().len(), 1);
+    assert_eq!(second.items()[0].receipt, receipts[8]);
+    assert!(!second.more());
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn block_and_replacement_fence_already_open_streams_and_racing_submits() {
+    let server = Running::start().await;
+    let enrolled = enroll(&server).await;
+    let (_, seed) = enrolled.private_seeds();
+    let owner = login(&server, seed, SessionScope::Device).await;
+    let blocked = capability(41);
+    let previous = capability(42);
+    let reader = capability(43);
+    install(&server, &owner, seed, Scope::Contact(id(1)), &blocked).await;
+    install(&server, &owner, seed, Scope::Contact(id(2)), &previous).await;
+    install(&server, &owner, seed, Scope::Fetch, &reader).await;
+    let t = now();
+    let mut open_before_block = server.connect().await;
+    let (attempt, block) = tokio::join!(
+        run(&server, submit(&blocked, 1, t, vec![1])),
+        manage(
+            &server,
+            &owner,
+            seed,
+            ManageAction::Block { contact: id(1) }
+        ),
+    );
+    assert_eq!(block, MANAGED);
+    let first_accepted = match attempt {
+        DENIED => 0,
+        ResponseMessage::Mailbox(MailboxResponse::Submitted(_)) => 1,
+        other => panic!("unexpected race result: {other:?}"),
+    };
+    assert_eq!(
+        call(&mut open_before_block, submit(&blocked, 2, t, vec![2])).await,
+        DENIED
+    );
+    assert_eq!(
+        manage(
+            &server,
+            &owner,
+            seed,
+            ManageAction::Install {
+                scope: Scope::Invitation(id(1)),
+                digest: capability(44).digest()
+            }
+        )
+        .await,
+        DENIED
+    );
+    assert_eq!(
+        page(run(&server, fetch(&reader, 0)).await).items().len(),
+        first_accepted
+    );
+
+    let next = &[75; 32];
+    let stable = receipt(run(&server, submit(&previous, 5, t, vec![5])).await);
+    let (recovery, change) = account_changes::recovery_authorization(&server, next, 90).await;
+    let mut open_before_replacement = server.connect().await;
+    let (attempt, replaced) = tokio::join!(
+        run(&server, submit(&previous, 3, t, vec![3])),
+        account_changes::replacement(&server, &recovery, next, change),
+    );
+    assert_eq!(
+        replaced,
+        ResponseMessage::Authentication(AuthenticationResponse::DeviceReplaced(2))
+    );
+    let second_accepted = match attempt {
+        DENIED => 0,
+        ResponseMessage::Mailbox(MailboxResponse::Submitted(_)) => 1,
+        other => panic!("unexpected race result: {other:?}"),
+    };
+    assert_eq!(
+        call(
+            &mut open_before_replacement,
+            submit(&previous, 4, t, vec![4])
+        )
+        .await,
+        DENIED
+    );
+    assert_eq!(run(&server, fetch(&reader, 0)).await, DENIED);
+    let active = login(&server, next, SessionScope::Device).await;
+    let fresh = capability(45);
+    install(&server, &active, next, Scope::Fetch, &fresh).await;
+    let fresh_sender = capability(46);
+    install(&server, &active, next, Scope::Contact(id(2)), &fresh_sender).await;
+    assert_eq!(
+        receipt(run(&server, submit(&fresh_sender, 5, t, vec![5])).await),
+        stable
+    );
+    assert_eq!(
+        manage(
+            &server,
+            &active,
+            next,
+            ManageAction::Install {
+                scope: Scope::Contact(id(1)),
+                digest: capability(47).digest(),
+            }
+        )
+        .await,
+        DENIED,
+    );
+    assert_eq!(
+        page(run(&server, fetch(&fresh, 0)).await).items().len(),
+        first_accepted + second_accepted + 1
+    );
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn expiry_hides_payloads_keeps_receipts_and_reclaims_them_in_bounded_batches() {
+    let config = Config {
+        mailbox_limits: Limits {
+            cleanup_items: 1,
+            ..Limits::default()
+        },
+        ..Config::default()
+    };
+    let server = Running::start_with(
+        QualificationSetup::generate().unwrap(),
+        tempfile::tempdir().unwrap(),
+        config,
+    )
+    .await;
+    let enrolled = enroll(&server).await;
+    let (_, seed) = enrolled.private_seeds();
+    let owner = login(&server, seed, SessionScope::Device).await;
+    let writer = capability(51);
+    let reader = capability(52);
+    install(&server, &owner, seed, Scope::Contact(id(1)), &writer).await;
+    install(&server, &owner, seed, Scope::Fetch, &reader).await;
+    let t = now();
+    assert_eq!(
+        run(&server, submit(&writer, 1, t - RETRY_SECONDS, vec![1])).await,
+        ResponseMessage::Error(ErrorCode::SubmissionExpired)
+    );
+    assert_eq!(
+        run(&server, submit(&writer, 1, t + 360, vec![1])).await,
+        ResponseMessage::Error(ErrorCode::SubmissionExpired)
+    );
+    let a = submit(&writer, 1, t, vec![1]);
+    let b = submit(&writer, 2, t, vec![2]);
+    let first = receipt(run(&server, a.clone()).await);
+    receipt(run(&server, b).await);
+    server
+        .sql(format!(
+            "CREATE TRIGGER block_expiry BEFORE UPDATE OF ciphertext ON mailbox_entries
+            WHEN NEW.ciphertext IS NULL BEGIN SELECT RAISE(ABORT, 'fixture'); END;
+         UPDATE mailbox_entries SET accepted_at = {}, expires_at = {}",
+            t - 10,
+            t - 1,
+        ))
+        .await;
+    assert!(
+        page(run(&server, fetch(&reader, 0)).await)
+            .items()
+            .is_empty()
+    );
+    assert_eq!(
+        receipt(run(&server, a.clone()).await).sequence,
+        first.sequence
+    );
+    assert_eq!(totals(&server).await, (2, 2));
+    server.sql("DROP TRIGGER block_expiry".into()).await;
+    timeout(Duration::from_secs(4), async {
+        while totals(&server).await != (0, 2) {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    server
+        .sql(format!("UPDATE mailbox_entries SET purge_at = {}", t - 1))
+        .await;
+    timeout(Duration::from_secs(4), async {
+        while totals(&server).await != (0, 0) {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    server.finish().await;
+}
+
+async fn totals(server: &Running) -> (i64, i64) {
+    server
+        .database
+        .transaction(|tx| {
+            tx.query_row(
+                "SELECT queued_bytes, receipts FROM mailbox_totals WHERE id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn account_deletion_revokes_mailbox_and_drains_its_bytes() {
+    let server = Running::start().await;
+    let enrolled = enroll(&server).await;
+    let (_, seed) = enrolled.private_seeds();
+    let owner = login(&server, seed, SessionScope::Device).await;
+    let writer = capability(61);
+    let reader = capability(62);
+    install(&server, &owner, seed, Scope::Contact(id(1)), &writer).await;
+    install(&server, &owner, seed, Scope::Fetch, &reader).await;
+    receipt(run(&server, submit(&writer, 1, now(), vec![1; 50])).await);
+    let mut channel = server.connect().await;
+    let action = owner
+        .directory_request(
+            channel.take_context().unwrap(),
+            DirectoryAction::Delete {
+                expected_revision: 1,
+            },
+            seed,
+        )
+        .unwrap();
+    assert_eq!(
+        auth(&mut channel, 2, action).await.message,
+        ResponseMessage::Authentication(AuthenticationResponse::Directory(
+            mestor_protocol::directory::DirectoryResponse::Deleted
+        ))
+    );
+    assert_eq!(run(&server, fetch(&reader, 0)).await, DENIED);
+    timeout(Duration::from_secs(3), async {
+        while totals(&server).await != (0, 0) {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    server.finish().await;
+}

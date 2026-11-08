@@ -1,6 +1,6 @@
 use mestor_protocol::error::ErrorCode;
 use mestor_protocol::frame::{
-    Request, Response, decode_request_body, encode_response, validate_body_length,
+    Request, Response, decode_request_body, encode_response, request_body_length,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -36,11 +36,11 @@ pub async fn read_request(
         .read_exact(&mut prefix[1..])
         .await
         .map_err(read_error)?;
-    let length = u32::from_be_bytes(prefix) as usize;
-    validate_body_length(length).map_err(|code| ReadFailure::Wire {
-        code,
-        request_id: 0,
-    })?;
+    let length =
+        request_body_length(u32::from_be_bytes(prefix)).map_err(|code| ReadFailure::Wire {
+            code,
+            request_id: 0,
+        })?;
     // No peer-sized allocation occurs before the fixed limit check above.
     let mut body = vec![0; length];
     reader.read_exact(&mut body).await.map_err(read_error)?;
