@@ -173,6 +173,16 @@ impl<P: DeviceProtector> DeviceVault<P> {
         self.load(slot).map(|_| ())
     }
 
+    /// Remove this local slot after the application confirms retirement.
+    pub fn remove_retired(&mut self, slot: &DeviceSlot) -> Result<(), StoreError> {
+        self.check_unlocked()?;
+        match std::fs::remove_file(self.path(slot)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(StoreError::Io),
+        }
+    }
+
     pub(crate) fn load(&mut self, slot: &DeviceSlot) -> Result<Zeroizing<[u8; 32]>, StoreError> {
         self.check_unlocked()?;
         self.read_seed(slot, &self.path(slot))

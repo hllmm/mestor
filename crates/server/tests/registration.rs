@@ -4,6 +4,8 @@
 mod account_changes;
 #[path = "support/capture.rs"]
 mod capture;
+#[path = "support/recovery_key.rs"]
+mod recovery_key;
 #[allow(dead_code)]
 mod support;
 #[path = "../../service-channel/tests/support/mod.rs"]

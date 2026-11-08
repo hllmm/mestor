@@ -56,3 +56,23 @@ fn dpapi_reopens_and_rejects_context_swaps_and_tampering() {
     assert_eq!(reopened.persist(&first, &SEED), Err(StoreError::Invalid));
     assert_eq!(std::fs::read(&path).unwrap(), tampered);
 }
+
+#[cfg(windows)]
+#[test]
+fn cleanup_removes_only_the_retired_slot_and_can_be_retried() {
+    let root = tempfile::tempdir().unwrap();
+    let mut vault = DeviceVault::new(root.path().into(), DpapiProtector).unwrap();
+    let retired = slot(1);
+    let next_seed = [0x92; 32];
+    let next = DeviceSlot::for_seed([7; 64], FlowId::new([1; 16]).unwrap(), &next_seed).unwrap();
+    vault.unlock();
+    vault.persist(&retired, &SEED).unwrap();
+    vault.persist(&next, &next_seed).unwrap();
+    vault.lock();
+    assert_eq!(vault.remove_retired(&retired), Err(StoreError::Locked));
+    vault.unlock();
+    vault.remove_retired(&retired).unwrap();
+    vault.remove_retired(&retired).unwrap();
+    assert_eq!(vault.verify(&retired), Err(StoreError::Missing));
+    assert_eq!(*vault.load(&next).unwrap(), next_seed);
+}

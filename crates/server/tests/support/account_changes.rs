@@ -197,6 +197,7 @@ async fn password_rotation_rolls_back_then_updates_the_password_and_same_identit
     let server = Running::start().await;
     let enrolled = enroll(&server).await;
     let (_, device) = enrolled.private_seeds();
+    let (recovery_key, _) = super::recovery_key::installed_key(&server, device).await;
     let mut candidate = recovery_login(&server, &[44; 32]).await;
     assert_eq!(
         session(
@@ -275,6 +276,11 @@ async fn password_rotation_rolls_back_then_updates_the_password_and_same_identit
         session(&server, SessionAction::Resume, &candidate, &[44; 32]).await,
         AUTH_REJECTED
     );
+    let mut channel = server.connect().await;
+    let (_, open) = recovery_key
+        .open_reset(channel.take_context().unwrap(), &[44; 32])
+        .unwrap();
+    assert_eq!(auth(&mut channel, 2, open).await.message, AUTH_REJECTED);
     let mut channel = server.connect().await;
     let (old_exchange, old_challenge) = login_begin(&mut channel, "alice", PASSWORD).await;
     let ResponseMessage::Authentication(old_challenge) = old_challenge.message else {

@@ -169,12 +169,14 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 - [x] Implement the qualification ownership backup envelope and authenticated retrieval. Wrap a random data key with a domain-separated OPAQUE export key. Validate account, service, ownership key, format and suite, and backup and credential revisions during recovery.
 - [x] Implement current-password change as a revision-checked, retryable transaction updating the OPAQUE credential and ownership backup. Specify the lost-password proof and verifier storage separately.
 - [x] Implement replacement preparation, protected local key use, and a generation-checked commit. Revoke old sessions at commit and resolve lost replies with the same signed change and a fresh channel proof.
-- [ ] Add `tests/system/src/recovery.rs`: same identity after restore/password change, corrupt/wrong-account/obsolete backup, interrupted password change, concurrent replacement, lost response, old tokens/open streams, forgotten-password recovery with/without recovery key, and local credential cleanup.
+- [x] Qualify recovery and reset through the server TLS integration suite. Cover stable ownership, stale or damaged backups, interrupted writes, competing commits, lost responses, old sessions, missing and valid recovery codes, and local retired-slot cleanup.
 - [x] Document backup rollback limits and the identity and metadata returned by the account backup.
 
 **A7 recovery increment, 2026-11-08.** A proof-bound recovery session retrieves and decrypts the ownership backup. The prior device remains active after retrieval. A7 is 1/5 task groups complete. Device replacement, credential rotation, and lost-password recovery remain open. [Recovery contract and evidence](../../protocol/recovery.md).
 
 **A7 mutation increment, 2026-11-08.** Private qualification now supports device replacement and current-password rotation with atomic revocation and receipt retries. A7 is 4/5 task groups complete. Lost-password recovery key provisioning and the reset endpoint, end-to-end cleanup tests, and production approval remain open. [Recovery and account changes](../../protocol/recovery.md).
+
+**A7 reset increment, 2026-11-08.** The recovery code provisions a public verifier and a wrapped ownership seed. A signed TLS challenge authorizes a single-use reset. The reset updates the password, backup, and device together. Version 1 databases can be backed up and migrated without dropping accounts. A7 is 5/5 in qualification. Production approval, physical ARM64 runtime, and native account-screen integration remain separate gates. [Recovery contract and evidence](../../protocol/recovery.md).
 
 ### A8 — Directory, privacy settings, and account maintenance
 
@@ -197,7 +199,7 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 ### M1 — Mailbox capabilities and storage
 
-- [ ] Create `migrations/server/0002_mailboxes.sql`, `crates/server/src/mailbox/{capability,store,quota,expiry,ack}.rs`, and protocol types. Separate invitation submit, accepted-contact submit, owner fetch, and owner ACK permissions. Store opaque message bytes and minimal routing information only.
+- [ ] Create `migrations/server/0003_mailboxes.sql`, `crates/server/src/mailbox/{capability,store,quota,expiry,ack}.rs`, and protocol types. Separate invitation submit, accepted-contact submit, owner fetch, and owner ACK permissions. Store opaque message bytes and minimal routing information only.
 - [ ] Bind permissions to the relevant mailbox/contact and authorization generation. Revocation is checked inside the accepting transaction, not merely when a connection opens. Store token hashes; raw secrets stay client-side.
 - [ ] Set configurable defaults: 64-KiB maximum text envelope, 1,000 queued envelopes or 16 MiB per mailbox, 1-GiB global ciphertext ceiling, 50-item/512-KiB fetch pages, seven-day retention, and 100-item cleanup batches. The first reached limit wins. Measure and adjust these bounds rather than treating them as proven capacity.
 - [ ] Use stable scoped submission IDs and ciphertext digests: identical retry returns the existing receipt; changed bytes under the same ID conflict. Retrying never extends the original expiry. Keep bounded dedup/expiry receipts for 14 days and bound sender retry to seven days.
@@ -262,7 +264,7 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 **Entry:** core text release gate passes. **Output:** bounded, resumable encrypted binary transfer through Tor.
 
-- [ ] Add `crates/attachments/src/{manifest,encrypt,upload,download,resume}.rs`, `migrations/server/0003_attachments.sql`, and file-transfer UI state.
+- [ ] Add `crates/attachments/src/{manifest,encrypt,upload,download,resume}.rs`, `migrations/server/0004_attachments.sql`, and file-transfer UI state.
 - [ ] Select an established authenticated chunk/stream encryption construction; authenticate file identity, chunk index/order, total size, and final completeness. Deliver keys and authenticated manifest inside an E2EE message.
 - [ ] Persist exact encrypted chunks and upload state before transmission. Resume saved ciphertext; never reuse a nonce with different plaintext. Keep original names, MIME metadata, and thumbnails inside encrypted data where practical.
 - [ ] Start with a configurable 10-MiB file cap, bounded 256-KiB transfer chunks, two concurrent transfers/client, mailbox/global attachment quotas, abandoned-upload cleanup, and seven-day expiry. These are proposed limits requiring measurements on target devices.

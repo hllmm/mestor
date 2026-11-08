@@ -33,10 +33,10 @@ async fn new_database_migrates_once_and_rejects_foreign_keys() {
                 [],
                 |row| row.get(0),
             )?;
-            assert_eq!(table_count, 10);
+            assert_eq!(table_count, 11);
             for (pragma, expected) in [
                 ("application_id", i32::from_be_bytes(*b"MSTR")),
-                ("user_version", 1),
+                ("user_version", 2),
                 ("foreign_keys", 1),
                 ("synchronous", 2),
                 ("busy_timeout", 250),
@@ -89,12 +89,49 @@ fn unrelated_or_future_databases_are_rejected() {
     Database::open(future.clone(), 1).unwrap().close().unwrap();
     {
         let connection = Connection::open(&future).unwrap();
-        connection.pragma_update(None, "user_version", 2).unwrap();
+        connection.pragma_update(None, "user_version", 3).unwrap();
     }
     assert!(matches!(
         Database::open(future, 1),
         Err(DbError::WrongSchema)
     ));
+}
+
+#[test]
+fn version_one_backup_and_upgrade_preserve_accounts() {
+    let directory = tempfile::tempdir().unwrap();
+    let old = directory.path().join("old.sqlite");
+    let copy = directory.path().join("copy.sqlite");
+    {
+        let connection = Connection::open(&old).unwrap();
+        connection
+            .execute_batch(include_str!("../../../migrations/server/0001_accounts.sql"))
+            .unwrap();
+        connection
+            .pragma_update(None, "application_id", i32::from_be_bytes(*b"MSTR"))
+            .unwrap();
+        connection.pragma_update(None, "user_version", 1).unwrap();
+        connection
+            .execute(
+                "INSERT INTO accounts(account_id, created_at) VALUES (?1, 10)",
+                [ACCOUNT],
+            )
+            .unwrap();
+    }
+    backup(&old, &copy).unwrap();
+    Database::open(copy.clone(), 1).unwrap().close().unwrap();
+    let connection = Connection::open(copy).unwrap();
+    let state: (i64, i64) = connection.query_row(
+        "SELECT (SELECT count(*) FROM accounts WHERE account_id = ?1), (SELECT count(*) FROM recovery_keys)",
+        [ACCOUNT], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).unwrap();
+    assert_eq!(state, (1, 0));
+    assert_eq!(
+        connection
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
 }
 
 #[tokio::test]

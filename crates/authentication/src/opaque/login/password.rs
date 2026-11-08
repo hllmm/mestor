@@ -7,6 +7,7 @@ use mestor_protocol::{
     account::{FlowId, OpaqueMessage},
     authentication::{AuthenticationRequest, AuthenticationResponse},
     password_change::{PasswordBasis, PasswordBegin, PasswordCommit},
+    recovery::reset_owner_message,
 };
 use mestor_service_channel::BoundContext;
 use opaque_ke::{ClientRegistration, ClientRegistrationFinishParameters, RegistrationResponse};
@@ -14,7 +15,7 @@ use ring::signature::{Ed25519KeyPair, KeyPair};
 use zeroize::Zeroizing;
 
 pub struct PasswordChange {
-    binding: BoundContext,
+    pub(super) binding: BoundContext,
     owner: RecoveredOwnership,
     password: Zeroizing<Vec<u8>>,
     state: ClientRegistration<Suite>,
@@ -38,14 +39,40 @@ impl PasswordChange {
         {
             return Err(AuthError::Identity);
         }
-        let password = new_password_bytes(new_password)?;
         let device = signing_device(device_seed, &session.issuer.device_key)?;
+        let (state, begin) = Self::prepare(
+            binding,
+            owner,
+            operation,
+            session.issuer.device_key,
+            new_password,
+        )?;
+        let proof = sign(
+            &device,
+            &begin.device_message(state.binding.as_bytes(), &session.token),
+        )?;
+        let request = AuthenticationRequest::BeginPassword {
+            token: session.token.clone(),
+            begin,
+            proof,
+        };
+        Ok((state, request))
+    }
+
+    pub(super) fn prepare(
+        binding: BoundContext,
+        owner: RecoveredOwnership,
+        operation: FlowId,
+        device_key: [u8; 32],
+        new_password: &str,
+    ) -> Result<(Self, PasswordBegin), AuthError> {
+        let password = new_password_bytes(new_password)?;
         let start = ClientRegistration::<Suite>::start(&mut rng()?, &password)
             .map_err(|_| AuthError::Opaque)?;
         let basis = PasswordBasis {
             operation,
             account: owner.account,
-            device_key: session.issuer.device_key,
+            device_key,
             generation: owner.generation,
             backup_revision: owner.backup_revision,
             credential_revision: owner.credential_revision,
@@ -59,15 +86,6 @@ impl PasswordChange {
         let owner_key = Ed25519KeyPair::from_seed_unchecked(owner.seed.as_ref())
             .map_err(|_| AuthError::Identity)?;
         begin.ownership_proof = sign(&owner_key, &begin.ownership_message(&owner.service))?;
-        let proof = sign(
-            &device,
-            &begin.device_message(binding.as_bytes(), &session.token),
-        )?;
-        let request = AuthenticationRequest::BeginPassword {
-            token: session.token.clone(),
-            begin,
-            proof,
-        };
         Ok((
             Self {
                 binding,
@@ -76,7 +94,7 @@ impl PasswordChange {
                 state: start.state,
                 basis,
             },
-            request,
+            begin,
         ))
     }
 
@@ -129,6 +147,16 @@ impl PasswordChange {
         reply: AuthenticationResponse,
         seed: impl FnOnce() -> Result<S, AuthError>,
     ) -> Result<(PasswordCommit, AuthenticationRequest), AuthError> {
+        let (binding, change) = self.seal(reply, false)?;
+        let request = session.password_commit(binding, change.clone(), seed()?.as_ref())?;
+        Ok((change, request))
+    }
+
+    pub(super) fn seal(
+        self,
+        reply: AuthenticationResponse,
+        reset: bool,
+    ) -> Result<(BoundContext, PasswordCommit), AuthError> {
         let AuthenticationResponse::PasswordPrepared(opaque) = reply else {
             return Err(AuthError::Opaque);
         };
@@ -177,9 +205,13 @@ impl PasswordChange {
         };
         let owner = Ed25519KeyPair::from_seed_unchecked(self.owner.seed.as_ref())
             .map_err(|_| AuthError::Identity)?;
-        change.ownership_proof = sign(&owner, &change.ownership_message(&self.owner.service))?;
-        let request = session.password_commit(self.binding, change.clone(), seed()?.as_ref())?;
-        Ok((change, request))
+        let message = if reset {
+            reset_owner_message(&change, &self.owner.service)
+        } else {
+            change.ownership_message(&self.owner.service)
+        };
+        change.ownership_proof = sign(&owner, &message)?;
+        Ok((self.binding, change))
     }
 }
 
@@ -235,7 +267,10 @@ impl ClientSession {
     }
 }
 
-fn signing_device(seed: &[u8], expected: &[u8; 32]) -> Result<Ed25519KeyPair, AuthError> {
+pub(super) fn signing_device(
+    seed: &[u8],
+    expected: &[u8; 32],
+) -> Result<Ed25519KeyPair, AuthError> {
     let key = Ed25519KeyPair::from_seed_unchecked(seed).map_err(|_| AuthError::Identity)?;
     if key.public_key().as_ref() != expected {
         return Err(AuthError::Identity);

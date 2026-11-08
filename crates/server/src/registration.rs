@@ -1,6 +1,9 @@
 //! Synthetic account enrollment exercised by the private TLS test harness.
 use crate::{
-    account_changes::{PendingPassword, password_receipt, replace_device},
+    account_changes::{
+        OpenReset, PendingPassword, PendingReset, install_recovery, password_receipt,
+        replace_device, reset_receipt,
+    },
     captcha::{CaptchaService, check_grant, consume_grant, unix_seconds},
     db::{Database, DbError},
     login::{LoginAttempt, LoginBudget, session_action},
@@ -10,6 +13,7 @@ use mestor_protocol::{
     account::FlowId,
     authentication::{AuthenticationRequest, AuthenticationResponse},
     error::ErrorCode,
+    recovery::RecoveryRequest,
     registration::{
         BACKUP_FORMAT, QUALIFICATION_SUITE, ReceiptQuery, RegisterBegin, RegisterFinish,
         RegistrationRequest, RegistrationResponse, channel_confirmation, request_digest,
@@ -162,6 +166,8 @@ enum State {
     },
     Authenticating(Box<LoginAttempt>, Instant),
     ChangingPassword(Box<PendingPassword>, Instant),
+    RecoveryChallenge(Box<OpenReset>, Instant),
+    ResettingPassword(Box<PendingReset>, Instant),
     Done,
 }
 
@@ -169,7 +175,11 @@ impl QualificationSession {
     pub(crate) fn awaiting_finish(&self) -> bool {
         matches!(
             self.state,
-            State::Prepared { .. } | State::Authenticating(..) | State::ChangingPassword(..)
+            State::Prepared { .. }
+                | State::Authenticating(..)
+                | State::ChangingPassword(..)
+                | State::RecoveryChallenge(..)
+                | State::ResettingPassword(..)
         )
     }
 
@@ -179,6 +189,69 @@ impl QualificationSession {
     ) -> Result<AuthenticationResponse, ErrorCode> {
         let state = std::mem::replace(&mut self.state, State::Done);
         match (state, request) {
+            (
+                State::Fresh(_, binding),
+                AuthenticationRequest::Recovery(RecoveryRequest::Install {
+                    token,
+                    record,
+                    proof,
+                }),
+            ) => install_recovery(&self.service.database, binding, token, record, proof).await,
+            (
+                State::Fresh(_, binding),
+                AuthenticationRequest::Recovery(RecoveryRequest::Open {
+                    account,
+                    locator,
+                    candidate,
+                }),
+            ) => {
+                let (reply, pending) =
+                    OpenReset::start(&self.service.database, binding, account, locator, candidate)
+                        .await?;
+                self.state =
+                    State::RecoveryChallenge(Box::new(pending), Instant::now() + FINISH_DEADLINE);
+                Ok(reply)
+            }
+            (
+                State::RecoveryChallenge(pending, deadline),
+                AuthenticationRequest::Recovery(RecoveryRequest::Begin {
+                    begin,
+                    device_proof,
+                    recovery_proof,
+                }),
+            ) if Instant::now() < deadline => {
+                let (reply, pending) = pending
+                    .prepare(
+                        &self.service.database,
+                        &self.service.setup,
+                        begin,
+                        device_proof,
+                        recovery_proof,
+                    )
+                    .await?;
+                self.state = State::ResettingPassword(Box::new(pending), deadline);
+                Ok(reply)
+            }
+            (
+                State::ResettingPassword(pending, deadline),
+                AuthenticationRequest::Recovery(RecoveryRequest::Commit {
+                    token,
+                    change,
+                    proof,
+                }),
+            ) if Instant::now() < deadline => {
+                pending
+                    .finish(&self.service.database, token, change, proof)
+                    .await
+            }
+            (
+                State::Fresh(_, binding),
+                AuthenticationRequest::Recovery(RecoveryRequest::Commit {
+                    token,
+                    change,
+                    proof,
+                }),
+            ) => reset_receipt(&self.service.database, binding, token, change, proof).await,
             (State::Fresh(_, binding), AuthenticationRequest::Begin { username, opaque }) => {
                 let (response, pending) = LoginAttempt::start(
                     &self.service.database,

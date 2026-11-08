@@ -28,6 +28,7 @@ pub use login::{
     ClientLoginExchange, ClientSession, LoginCompletion, PendingLogin, RecoveredOwnership,
     verify_device,
 };
+pub use login::{RecoveryKey, ResetPassword, ResetReceipt, ResetStart};
 
 struct Suite;
 impl CipherSuite for Suite {

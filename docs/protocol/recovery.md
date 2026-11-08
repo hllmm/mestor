@@ -99,17 +99,69 @@ passed 64 default and 85 qualification tests and linked the default release
 server. Clippy passed on both hosts. The authentication adapter with device
 storage also passed Clippy on Android ARM64 and x86-64.
 
-## Lost-password recovery proof
+## Lost-password reset
 
-The remaining recovery-key path will use a client-generated 32-byte random
-secret. HKDF-SHA256 will derive independent wrapping and Ed25519 signing
-keys with distinct purpose labels and the stable service and account IDs.
-The server will store a public verification key and a versioned wrapped
-backup. A fresh verified TLS challenge will bind the account, current
-revisions, candidate device, and a one-use server nonce. The client will
-prove possession of the recovery signing key before OPRF evaluation and
-prove ownership of the decrypted backup at commit. Commit will rotate
-the OPAQUE record, backup, and device together, then invalidate the used
-recovery verifier and old sessions. This route still needs implementation
-and failure tests. CAPTCHA and operator registration grants confer
-enrollment eligibility only.
+The active device opens the ownership backup after an explicit OPAQUE
+login for account changes. The client generates a random 32-byte recovery
+code and derives independent wrapping and Ed25519 signing keys. HKDF-SHA256
+uses salt `Mestor/recovery-key/v1\0` and info consisting of the purpose
+`wrap\0` or `sign\0`, the stable service identity, and the account ID.
+The user retains the code, account ID, and intended service record.
+
+The client uses ChaCha20-Poly1305 to wrap the ownership seed. Format 1
+contains the version (1 byte), random nonce (12), encrypted seed (32), and
+tag (16). Associated data is `Mestor/recovery-envelope/v1\0`, the stable
+service identity, account ID, credential revision (u64), and ownership
+public key. The device and ownership keys both sign the install request.
+SQLite stores the public verifier, its domain-separated SHA-256 locator,
+and the envelope. One key is active per account. Repeating the exact
+install succeeds. A different install conflicts while that key is active.
+
+| Tag | Message | Payload in wire order |
+| --- | --- | --- |
+| `0140` | Install | device token (32), account ID (16), credential revision (u64), verifier (32), recovery envelope (61), ownership and device signatures (64 each) |
+| `8140` | Installed | empty |
+| `0141` | Open | account ID (16), locator (32), candidate public key (32) |
+| `8141` | Challenge | random nonce (32), ownership key (32), generation, backup revision, credential revision (u64 each), recovery envelope (61) |
+| `0142` | Begin | password basis, OPAQUE registration request, ownership, candidate, and recovery signatures (64 each) |
+| `8137` | PasswordPrepared | OPAQUE registration response |
+| `0143` | Commit | same wire fields as CommitPassword, with the challenge nonce in place of the session token |
+| `8143` | Reset | committed generation (u64) |
+
+Open requires the locator derived from the installed verifier. A missing,
+incorrect, or consumed code receives the same generic rejection. The
+challenge is retained on the same verified TLS connection for up to
+30 seconds, subject to the normal frame timeout. The candidate and
+recovery signatures bind the nonce, TLS context, account, expected
+revisions, candidate key, and OPAQUE request. Ownership proof demonstrates
+that the client decrypted the recovery envelope. The server validates
+all three signatures and checks that the key is current before evaluating
+the OPRF request. The client verifies the OPAQUE pin before sending the
+upload.
+
+Commit uses distinct reset signatures over the replacement OPAQUE upload
+and new password-wrapped backup. In one transaction the server checks the
+expected revisions, replaces the device generation, writes the new OPAQUE
+record and password backup, removes the recovery verifier, revokes sessions,
+and writes the result receipt. A current-password change also invalidates
+the recovery verifier. A device change alone preserves it. Lost replies
+use the same commit and a fresh candidate signature over the new TLS
+context. A verified matching receipt can return the committed generation
+after the verifier has been removed. CAPTCHA and operator grants only
+authorize new enrollment.
+
+Database schema version 2 adds the recovery table. Opening a version 1
+database upgrades it in a single transaction. The offline backup command
+can snapshot either version. The client vault can remove a confirmed
+retired device slot and retry that removal safely. The new slot remains
+available. Removing a file leaves existing storage and backup copies
+subject to their platform retention behavior.
+
+The reset tests cover missing and wrong codes, a tampered proof, a proof
+replayed on another TLS connection, competing commits, a failed receipt
+write, and recovery of a lost final reply. The valid reset retains the same
+ownership public key and rejects the old password, sessions, and code.
+Windows also verified retired-slot removal with DPAPI. Windows passed 92
+default and 122 qualification tests. Ubuntu on WSL2 passed 65 default and
+89 qualification tests and linked the default release server. Clippy passed
+on both hosts and the Android authentication adapter for ARM64 and x86-64.

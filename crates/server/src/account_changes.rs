@@ -15,6 +15,9 @@ use mestor_protocol::{
 use mestor_service_channel::BoundContext;
 use rusqlite::{OptionalExtension, Transaction, params};
 
+mod recovery;
+pub(crate) use recovery::{OpenReset, PendingReset, install_recovery, reset_receipt};
+
 const DEVICE_REPLACEMENT: i64 = 2;
 const PASSWORD_ROTATION: i64 = 3;
 const MAX_RECEIPTS_PER_KIND: i64 = 256;
@@ -143,16 +146,7 @@ pub(crate) async fn replace_device(
         verify_device(&owner, &owner_message, &change.ownership_proof).map_err(|_| DbError::AuthorizationRejected)?;
         let generation = current_generation.checked_add(1).ok_or(DbError::Storage)?;
         let revision = revision.checked_add(1).ok_or(DbError::Storage)?;
-        tx.execute(
-            "UPDATE device_authorizations SET revoked_at = max(?1, authorized_at)
-             WHERE account_id = ?2 AND revoked_at IS NULL",
-            params![now, change.account.as_bytes()],
-        )?;
-        tx.execute(
-            "INSERT INTO device_authorizations (account_id, generation, device_public_key, authorized_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![change.account.as_bytes(), generation, change.device_key, now],
-        )?;
+        replace_authorization(tx, change.account, change.device_key, now, generation)?;
         tx.execute("UPDATE accounts SET revision = ?1 WHERE account_id = ?2", params![revision, change.account.as_bytes()])?;
         revoke_account_sessions(tx, change.account, now)?;
         key.store(tx, now, revision, generation)?;
@@ -254,35 +248,26 @@ async fn commit_password(
         account: change.basis.account,
         digest: change.digest(),
     };
-    let revision = database.transaction(move |tx| {
-        let now = unix_seconds()?;
-        if key.lookup(tx, now)?.is_some() {
-            return change.basis.credential_revision.checked_add(1).ok_or(DbError::Sqlite);
-        }
-        if !prepared || change.backup[0] != BACKUP_FORMAT {
-            return Err(DbError::AuthorizationRejected);
-        }
-        let state = password_state(tx, &key.token_hash, &change.basis, now)?;
-        verify_device(&state.owner, &owner_message, &change.ownership_proof)
-            .map_err(|_| DbError::AuthorizationRejected)?;
-        let credential = registration_record(&change.upload).map_err(|_| DbError::AuthorizationRejected)?;
-        let new_credential = state.credential_revision.checked_add(1).ok_or(DbError::Storage)?;
-        let new_backup = state.backup_revision.checked_add(1).ok_or(DbError::Storage)?;
-        let new_account = state.account_revision.checked_add(1).ok_or(DbError::Storage)?;
-        tx.execute(
-            "UPDATE opaque_credentials SET revision = ?1, record = ?2 WHERE account_id = ?3",
-            params![new_credential, credential, key.account.as_bytes()],
-        )?;
-        tx.execute(
-            "UPDATE identity_backups SET revision = ?1, credential_revision = ?2, encrypted_envelope = ?3
-             WHERE account_id = ?4",
-            params![new_backup, new_credential, change.backup.as_slice(), key.account.as_bytes()],
-        )?;
-        tx.execute("UPDATE accounts SET revision = ?1 WHERE account_id = ?2", params![new_account, key.account.as_bytes()])?;
-        revoke_account_sessions(tx, key.account, now)?;
-        key.store(tx, now, new_account, state.generation)?;
-        u64::try_from(new_credential).map_err(|_| DbError::Sqlite)
-    }).await.map_err(wire_error)?;
+    let revision = database
+        .transaction(move |tx| {
+            let now = unix_seconds()?;
+            if key.lookup(tx, now)?.is_some() {
+                return change
+                    .basis
+                    .credential_revision
+                    .checked_add(1)
+                    .ok_or(DbError::Sqlite);
+            }
+            if !prepared || change.backup[0] != BACKUP_FORMAT {
+                return Err(DbError::AuthorizationRejected);
+            }
+            let state = password_state(tx, &key.token_hash, &change.basis, now)?;
+            verify_device(&state.owner, &owner_message, &change.ownership_proof)
+                .map_err(|_| DbError::AuthorizationRejected)?;
+            write_password(tx, &key, &change, &state, now, state.generation)
+        })
+        .await
+        .map_err(wire_error)?;
     Ok(AuthenticationResponse::PasswordChanged(revision))
 }
 
@@ -292,6 +277,70 @@ struct PasswordState {
     generation: i64,
     backup_revision: i64,
     credential_revision: i64,
+}
+
+fn replace_authorization(
+    tx: &Transaction<'_>,
+    account: FlowId,
+    key: [u8; 32],
+    now: i64,
+    generation: i64,
+) -> Result<(), DbError> {
+    tx.execute(
+        "UPDATE device_authorizations SET revoked_at = max(?1, authorized_at)
+         WHERE account_id = ?2 AND revoked_at IS NULL",
+        params![now, account.as_bytes()],
+    )?;
+    tx.execute(
+        "INSERT INTO device_authorizations (account_id, generation, device_public_key, authorized_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![account.as_bytes(), generation, key, now],
+    )?;
+    Ok(())
+}
+
+fn write_password(
+    tx: &Transaction<'_>,
+    key: &ReceiptKey,
+    change: &PasswordCommit,
+    state: &PasswordState,
+    now: i64,
+    generation: i64,
+) -> Result<u64, DbError> {
+    let credential =
+        registration_record(&change.upload).map_err(|_| DbError::AuthorizationRejected)?;
+    let new_credential = state
+        .credential_revision
+        .checked_add(1)
+        .ok_or(DbError::Storage)?;
+    let new_backup = state
+        .backup_revision
+        .checked_add(1)
+        .ok_or(DbError::Storage)?;
+    let new_account = state
+        .account_revision
+        .checked_add(1)
+        .ok_or(DbError::Storage)?;
+    tx.execute(
+        "UPDATE opaque_credentials SET revision = ?1, record = ?2 WHERE account_id = ?3",
+        params![new_credential, credential, key.account.as_bytes()],
+    )?;
+    tx.execute(
+        "UPDATE identity_backups SET revision = ?1, credential_revision = ?2, encrypted_envelope = ?3
+         WHERE account_id = ?4",
+        params![new_backup, new_credential, change.backup.as_slice(), key.account.as_bytes()],
+    )?;
+    tx.execute(
+        "UPDATE accounts SET revision = ?1 WHERE account_id = ?2",
+        params![new_account, key.account.as_bytes()],
+    )?;
+    tx.execute(
+        "DELETE FROM recovery_keys WHERE account_id = ?1",
+        [key.account.as_bytes()],
+    )?;
+    revoke_account_sessions(tx, key.account, now)?;
+    key.store(tx, now, new_account, generation)?;
+    u64::try_from(new_credential).map_err(|_| DbError::Sqlite)
 }
 
 fn password_state(

@@ -1,6 +1,7 @@
 use crate::account::{FlowId, OpaqueMessage, Username};
 use crate::error::ErrorCode;
 use crate::password_change::{PasswordBegin, PasswordCommit};
+use crate::recovery::{RecoveryRequest, RecoveryResponse};
 use crate::registration::BACKUP_BYTES;
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -67,6 +68,7 @@ pub struct DeviceReplacement {
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum AuthenticationRequest {
+    Recovery(RecoveryRequest),
     Begin {
         username: Username,
         opaque: OpaqueMessage,
@@ -100,6 +102,7 @@ pub enum AuthenticationRequest {
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum AuthenticationResponse {
+    Recovery(RecoveryResponse),
     Challenge {
         account: FlowId,
         opaque: OpaqueMessage,

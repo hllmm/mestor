@@ -19,7 +19,9 @@ use ring::{
 };
 use zeroize::{Zeroize, Zeroizing};
 mod password;
+mod recovery;
 pub use password::PasswordChange;
+pub use recovery::{RecoveryKey, ResetPassword, ResetReceipt, ResetStart};
 
 pub struct PendingLogin {
     state: ServerLogin<Suite>,

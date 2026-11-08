@@ -38,7 +38,7 @@ pub fn backup(source: &Path, output: &Path) -> Result<(), DbError> {
     // Keep one read snapshot across the size check and all backup steps, even
     // when the server commits concurrently in its separate WAL connection.
     let snapshot = source.transaction()?;
-    schema::require_current(&snapshot)?;
+    schema::require_supported(&snapshot)?;
     let pages: u32 = snapshot.pragma_query_value(None, "page_count", |row| row.get(0))?;
     let page_size: u32 = snapshot.pragma_query_value(None, "page_size", |row| row.get(0))?;
     if u64::from(pages) * u64::from(page_size) > MAX_BACKUP_BYTES {

@@ -3,8 +3,9 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use std::path::Path;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"MSTR");
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 const ACCOUNTS: &str = include_str!("../../../../migrations/server/0001_accounts.sql");
+const RECOVERY_KEYS: &str = include_str!("../../../../migrations/server/0002_recovery_keys.sql");
 
 pub(super) fn validate_path(path: &Path) -> Result<(), DbError> {
     if !path.is_absolute() || path.file_name().is_none() {
@@ -20,8 +21,11 @@ fn schema_tag(connection: &Connection) -> Result<(i32, i32), DbError> {
     ))
 }
 
-pub(super) fn require_current(connection: &Connection) -> Result<(), DbError> {
-    if schema_tag(connection)? != (APPLICATION_ID, SCHEMA_VERSION) {
+pub(super) fn require_supported(connection: &Connection) -> Result<(), DbError> {
+    if !matches!(
+        schema_tag(connection)?,
+        (APPLICATION_ID, 1..=SCHEMA_VERSION)
+    ) {
         return Err(DbError::WrongSchema);
     }
     Ok(())
@@ -43,6 +47,10 @@ pub(super) fn open_writer(path: &Path) -> Result<Connection, DbError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     match schema_tag(&transaction)? {
         (APPLICATION_ID, SCHEMA_VERSION) => {}
+        (APPLICATION_ID, 1) => {
+            transaction.execute_batch(RECOVERY_KEYS)?;
+            transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
         (0, 0) => {
             let empty = transaction.query_row(
                 "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)",
@@ -53,6 +61,7 @@ pub(super) fn open_writer(path: &Path) -> Result<Connection, DbError> {
                 return Err(DbError::WrongSchema);
             }
             transaction.execute_batch(ACCOUNTS)?;
+            transaction.execute_batch(RECOVERY_KEYS)?;
             transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
             transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
