@@ -7,6 +7,90 @@ mod tls_fixture;
 
 const PASSWORD: &str = "Test only a\u{0308} passphrase \0 2026";
 
+#[cfg(all(windows, feature = "device-storage"))]
+#[tokio::test]
+async fn protected_enrollment_login_and_resume_use_the_vault() {
+    use crate::device_storage::{DeviceVault, DpapiProtector, StoreError};
+    use mestor_protocol::authentication::{
+        AuthenticationRequest, AuthenticationResponse, SessionAction, SessionScope, SessionToken,
+        session_proof_message,
+    };
+
+    let setup = QualificationSetup::generate().unwrap();
+    let (client, server) = contexts(&setup).await;
+    let enrollment = start(client, PASSWORD).unwrap();
+    let reply = setup.prepare(&server, enrollment.request()).unwrap();
+    let prepared = enrollment.finish(reply).unwrap();
+    let finish = prepared.finish_request();
+    let record = credential_record(finish).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mut vault = DeviceVault::new(root.path().into(), DpapiProtector).unwrap();
+    assert!(matches!(
+        prepared.persist_device(&mut vault),
+        Err(AuthError::DeviceStorage(StoreError::Locked))
+    ));
+    vault.unlock();
+    let slot = prepared.persist_device(&mut vault).unwrap();
+    let (client, server) = contexts(&setup).await;
+    let name = Username::new("synthetic_user").unwrap();
+    let (exchange, begin) = ClientLoginExchange::start(client, name.clone(), PASSWORD).unwrap();
+    let AuthenticationRequest::Begin { opaque, .. } = begin else {
+        panic!("expected begin")
+    };
+    let (challenge, pending) = setup
+        .login(server, &name, &opaque, Some((finish.account, &record)))
+        .unwrap();
+    let (request, completion) = exchange
+        .finish_with_device(challenge, &mut vault, &slot)
+        .unwrap();
+    let AuthenticationRequest::Finish {
+        opaque,
+        device_key,
+        proof,
+    } = request
+    else {
+        panic!("expected finish")
+    };
+    assert_eq!(device_key, finish.device_key);
+    assert_eq!(
+        pending.finish(&opaque, &device_key, &proof).unwrap(),
+        finish.account
+    );
+    let token = SessionToken::new([81; 32]).unwrap();
+    let session = completion
+        .accept(AuthenticationResponse::Accepted {
+            scope: SessionScope::Device,
+            token: token.clone(),
+        })
+        .unwrap();
+    vault.lock();
+    let (client, _) = contexts(&setup).await;
+    assert!(matches!(
+        session.request_with_device(client, SessionAction::Resume, &mut vault, &slot),
+        Err(AuthError::DeviceStorage(StoreError::Locked))
+    ));
+    vault.unlock();
+    let (client, server) = contexts(&setup).await;
+    let request = session
+        .request_with_device(client, SessionAction::Resume, &mut vault, &slot)
+        .unwrap();
+    let AuthenticationRequest::Session {
+        action,
+        token: presented,
+        proof,
+    } = request
+    else {
+        panic!("expected resume")
+    };
+    assert_eq!(presented, token);
+    verify_device(
+        &device_key,
+        &session_proof_message(server.as_bytes(), action, &token),
+        &proof,
+    )
+    .unwrap();
+}
+
 async fn contexts(setup: &QualificationSetup) -> (BoundContext, BoundContext) {
     let trust: ServiceTrust = tls_fixture::parse(&tls_fixture::record(&setup.public_key()));
     let (mut client, mut server) = tls_fixture::pair(trust).await;

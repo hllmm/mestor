@@ -14,6 +14,7 @@ name = "mestor-platform-probe-ui"
 path = "src/main.rs"
 
 [features]
+device-storage-qualification = ["dep:mestor-authentication", "dep:mestor-protocol", "dep:jni"]
 network-qualification = ["dep:getrandom", "dep:mestor-embedded-tor", "dep:mestor-service-channel", "dep:mestor-protocol", "dep:serde_json", "dep:windows-sys", "tokio/sync", "tokio/io-util", "tokio/macros"]
 
 [dependencies]
@@ -37,6 +38,8 @@ slint = { version = "=1.18.1", default-features = false, features = ["std", "com
 
 [target.'cfg(target_os = "android")'.dependencies]
 slint = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "accessibility"] }
+mestor-authentication = { path = "../authentication", optional = true, features = ["device-storage"] }
+jni = { version = "=0.21.1", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }

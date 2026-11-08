@@ -1,4 +1,6 @@
 use super::{AuthError, QualificationSetup, Suite, identifiers, ksf, rng};
+#[cfg(feature = "device-storage")]
+use crate::device_storage::{DeviceProtector, DeviceSlot, DeviceVault};
 use mestor_protocol::{
     account::{FlowId, OpaqueMessage, Username},
     authentication::{
@@ -115,6 +117,24 @@ pub struct ClientLoginExchange {
 }
 
 impl ClientLoginExchange {
+    #[cfg(feature = "device-storage")]
+    pub fn finish_with_device<P: DeviceProtector>(
+        self,
+        challenge: AuthenticationResponse,
+        vault: &mut DeviceVault<P>,
+        slot: &DeviceSlot,
+    ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
+        let AuthenticationResponse::Challenge { account, .. } = &challenge else {
+            return Err(AuthError::Opaque);
+        };
+        if !slot.matches(self.binding.service_identity(), *account) {
+            return Err(AuthError::Identity);
+        }
+        self.finish_signing(challenge, || {
+            vault.load(slot).map_err(AuthError::DeviceStorage)
+        })
+    }
+
     pub fn start(
         binding: BoundContext,
         username: Username,
@@ -142,6 +162,14 @@ impl ClientLoginExchange {
         challenge: AuthenticationResponse,
         device_seed: &[u8; 32],
     ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
+        self.finish_signing(challenge, || Ok(device_seed))
+    }
+
+    fn finish_signing<S: AsRef<[u8]>>(
+        self,
+        challenge: AuthenticationResponse,
+        seed: impl FnOnce() -> Result<S, AuthError>,
+    ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
         let AuthenticationResponse::Challenge { account, opaque } = challenge else {
             return Err(AuthError::Opaque);
         };
@@ -168,8 +196,8 @@ impl ClientLoginExchange {
             .map_err(|_| AuthError::Channel)?;
         let opaque = OpaqueMessage::new(result.message.serialize().as_slice())
             .map_err(|_| AuthError::Opaque)?;
-        let key =
-            Ed25519KeyPair::from_seed_unchecked(device_seed).map_err(|_| AuthError::Identity)?;
+        let key = Ed25519KeyPair::from_seed_unchecked(seed()?.as_ref())
+            .map_err(|_| AuthError::Identity)?;
         let device_key = key
             .public_key()
             .as_ref()
@@ -186,13 +214,21 @@ impl ClientLoginExchange {
             .service_identity()
             .try_into()
             .map_err(|_| AuthError::Channel)?;
-        Ok((finish, LoginCompletion { service, pin }))
+        Ok((
+            finish,
+            LoginCompletion {
+                service,
+                pin,
+                account,
+            },
+        ))
     }
 }
 
 pub struct LoginCompletion {
     service: [u8; 64],
     pin: [u8; 32],
+    account: FlowId,
 }
 
 impl LoginCompletion {
@@ -216,6 +252,26 @@ pub struct ClientSession {
 }
 
 impl ClientSession {
+    pub fn account(&self) -> FlowId {
+        self.issuer.account
+    }
+
+    #[cfg(feature = "device-storage")]
+    pub fn request_with_device<P: DeviceProtector>(
+        &self,
+        binding: BoundContext,
+        action: SessionAction,
+        vault: &mut DeviceVault<P>,
+        slot: &DeviceSlot,
+    ) -> Result<AuthenticationRequest, AuthError> {
+        self.verify_issuer(&binding)?;
+        if !slot.matches(binding.service_identity(), self.account()) {
+            return Err(AuthError::Identity);
+        }
+        let seed = vault.load(slot).map_err(AuthError::DeviceStorage)?;
+        self.sign_request(&binding, action, &seed)
+    }
+
     pub fn scope(&self) -> SessionScope {
         self.scope
     }
@@ -230,12 +286,25 @@ impl ClientSession {
         action: SessionAction,
         device_seed: &[u8; 32],
     ) -> Result<AuthenticationRequest, AuthError> {
+        self.verify_issuer(&binding)?;
+        self.sign_request(&binding, action, device_seed)
+    }
+
+    fn verify_issuer(&self, binding: &BoundContext) -> Result<(), AuthError> {
         if binding.service_identity() != self.issuer.service {
             return Err(AuthError::Channel);
         }
         binding
             .verify_server_key(&self.issuer.pin)
-            .map_err(|_| AuthError::Channel)?;
+            .map_err(|_| AuthError::Channel)
+    }
+
+    fn sign_request(
+        &self,
+        binding: &BoundContext,
+        action: SessionAction,
+        device_seed: &[u8; 32],
+    ) -> Result<AuthenticationRequest, AuthError> {
         let key =
             Ed25519KeyPair::from_seed_unchecked(device_seed).map_err(|_| AuthError::Identity)?;
         let proof = sign(

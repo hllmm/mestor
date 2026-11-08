@@ -1,8 +1,8 @@
 {
   "schemaVersion": 4,
-  "capturedUtc": "2026-11-07T20:54:55.9473747Z",
+  "capturedUtc": "2026-11-08T03:09:45.8304180Z",
   "toolchain": "1.98.1",
-  "lockSha256": "7F1C0A7EDEC33CB726E674BC93C55A391E57DF93333DE9928FB821A80C2A6E93",
+  "lockSha256": "DB9EB927F72F2E24FF98946BF1CF7E28C46FCB9B320B1ACB58A07E9E26CC11E2",
   "lockUnchanged": true,
   "tools": {
     "deny": "0.20.2",
@@ -113,7 +113,7 @@
   "serverLinuxGraph": {
     "scope": "Default normal/build graph audit and native Ubuntu/WSL2 release and tests",
     "target": "x86_64-unknown-linux-gnu",
-    "reportSha256": "1075B615FB82260E24F9716BFDB85927561FA6D443F29B4FD2382C8A5C6AA9D7",
+    "reportSha256": "490DF3265DACBDBC16A7221460ADDA247D4C5BD2DDB4A1222061A1CABA64D595",
     "checks": {
       "advisories": {
         "errors": 0,
@@ -141,12 +141,12 @@
     ],
     "excludeDev": true,
     "nativeValidation": {
-      "report": "docs/protocol/registration.md",
+      "report": "docs/protocol/device-storage.md",
       "platform": "Ubuntu 26.04.1 LTS on WSL2, unprivileged user",
       "testsPassed": 63,
-      "capturedUtc": "2026-11-07T21:00:57.966351+00:00",
-      "reportSha256": "91A62B979CBF6C82A79CB3939424FBD62C633CE2314B0817F94C7A4605EC4511",
-      "binarySha256": "1342EB5D38208C3E8ACAE5CA95009DE3B499D20002EE5BB05C0C8B74A8721D53"
+      "capturedUtc": "2026-11-08T03:12:05.814506+00:00",
+      "reportSha256": "733BB64FBE661183C418E75EEA7A50485B03F1413922CAC0C35B0E69062E0E12",
+      "binarySha256": "CB81F059391A7FD6A9972386C26B85FE4B1D10CCF24DB561E216D5F1C0CF7104"
     },
     "qualification": {
       "scope": "Normal/build graph with synthetic enrollment enabled",

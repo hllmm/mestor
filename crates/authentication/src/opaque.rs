@@ -43,6 +43,8 @@ pub enum AuthError {
     Opaque,
     Identity,
     Backup,
+    #[cfg(feature = "device-storage")]
+    DeviceStorage(crate::device_storage::StoreError),
 }
 
 fn rng() -> Result<StdRng, AuthError> {
@@ -257,6 +259,23 @@ pub struct PreparedEnrollment {
 }
 
 impl PreparedEnrollment {
+    /// Persist the device before sending Finish, so loss of protection prevents activation.
+    #[cfg(feature = "device-storage")]
+    pub fn persist_device<P: crate::device_storage::DeviceProtector>(
+        &self,
+        vault: &mut crate::device_storage::DeviceVault<P>,
+    ) -> Result<crate::device_storage::DeviceSlot, AuthError> {
+        let slot = crate::device_storage::DeviceSlot::new(
+            self.service,
+            self.finish.account,
+            self.finish.device_key,
+        );
+        vault
+            .persist(&slot, &self.device_seed)
+            .map_err(AuthError::DeviceStorage)?;
+        Ok(slot)
+    }
+
     pub fn finish_request(&self) -> &RegisterFinish {
         &self.finish
     }

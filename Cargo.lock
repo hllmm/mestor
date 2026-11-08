@@ -4489,6 +4489,7 @@ name = "mestor-authentication"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
+ "jni 0.21.1",
  "mestor-protocol",
  "mestor-service-channel",
  "opaque-ke",
@@ -4496,7 +4497,9 @@ dependencies = [
  "ring",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 
@@ -4531,7 +4534,9 @@ dependencies = [
  "arti-client",
  "async-trait",
  "getrandom 0.4.3",
+ "jni 0.21.1",
  "libsignal-protocol",
+ "mestor-authentication",
  "mestor-embedded-tor",
  "mestor-protocol",
  "mestor-service-channel",

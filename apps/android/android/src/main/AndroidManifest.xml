@@ -4,7 +4,6 @@
     <application
         android:label="Mestor probe"
         android:theme="@style/MestorProbeTheme"
-        android:hasCode="false"
         android:allowBackup="false">
         <activity
             android:name="android.app.NativeActivity"

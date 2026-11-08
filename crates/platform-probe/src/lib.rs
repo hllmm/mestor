@@ -266,6 +266,9 @@ fn captcha_image(pixels: &[u8; mestor_protocol::captcha::IMAGE_BYTES]) -> slint:
     slint::Image::from_rgb8(rgb)
 }
 
+#[cfg(all(target_os = "android", feature = "device-storage-qualification"))]
+mod device_storage_qa;
+
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {

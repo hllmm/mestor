@@ -74,5 +74,6 @@ storage. The client adapter accepts an in-memory synthetic device seed.
 - Ubuntu on WSL2 passed 63 default and 76 qualification tests, with Clippy in both configurations. The default release linked, and the release build rejected the qualification feature.
 - The authentication adapter passed Android NDK compilation checks for ARM64 and x86-64.
 
-Platform-protected Windows and Android key storage, app locking, physical
-Android runtime, and the production privacy and dependency gates remain open.
+Windows DPAPI and Android Keystore support are available behind the client
+storage feature. App lifecycle lock wiring, physical Android runtime, and
+production privacy and dependency gates remain open. [Device-local storage](device-storage.md).

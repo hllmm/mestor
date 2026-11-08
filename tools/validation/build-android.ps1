@@ -1,5 +1,6 @@
 param(
     [switch]$NetworkQualification,
+    [switch]$DeviceStorageQualification,
     [string]$TrustRecord
 )
 
@@ -50,6 +51,9 @@ try {
         if (-not $TrustRecord) { throw 'Network qualification requires an explicitly trusted public TrustRecord.' }
         $env:MESTOR_QA_TRUST_RECORD = (Resolve-Path -LiteralPath $TrustRecord).Path
         $cargoArguments += @('--features', 'network-qualification')
+    }
+    if ($DeviceStorageQualification) {
+        $cargoArguments += @('--features', 'device-storage-qualification')
     }
     & cargo @cargoArguments
     if ($LASTEXITCODE -ne 0) { throw "Android native build failed: $LASTEXITCODE" }
