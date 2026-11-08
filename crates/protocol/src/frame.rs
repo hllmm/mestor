@@ -17,6 +17,7 @@ use crate::mailbox::{
     MailboxRequest, MailboxResponse, ManageAction, Page, Receipt, Scope,
 };
 use crate::password_change::{PasswordBasis, PasswordBegin, PasswordCommit};
+use crate::prekeys::PublicPrekey;
 use crate::recovery::{RecoveryRecord, RecoveryRequest, RecoveryResponse, ResetChallenge};
 use crate::registration::{
     ReceiptQuery, RegisterBegin, RegisterFinish, RegisterPrepared, RegistrationRequest,
@@ -234,6 +235,10 @@ impl<'a> Cursor<'a> {
             }),
             3 => Ok(ManageAction::Block {
                 contact: self.flow()?,
+            }),
+            4 => Ok(ManageAction::PublishPrekey {
+                created_at: self.positive_u64()?,
+                bundle: PublicPrekey::new(self.fixed()?)?,
             }),
             _ => Err(ErrorCode::MalformedPayload),
         }
@@ -615,6 +620,10 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                 sequence: reader.positive_u64()?,
                 digest: reader.fixed()?,
             }),
+            0x165 => RequestMessage::Mailbox(MailboxRequest::ClaimPrekey {
+                capability: Capability::new(reader.fixed()?)?,
+                claim: reader.flow()?,
+            }),
             0x164 => RequestMessage::Mailbox(MailboxRequest::FetchInvitations {
                 capability: Capability::new(reader.fixed()?)?,
                 after: reader.u64()?,
@@ -778,6 +787,9 @@ pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
                 ResponseMessage::Mailbox(MailboxResponse::Page(Page::new(items, more)?))
             }
             0x8163 => ResponseMessage::Mailbox(MailboxResponse::Acked),
+            0x8165 => ResponseMessage::Mailbox(MailboxResponse::ClaimedPrekey(PublicPrekey::new(
+                reader.fixed()?,
+            )?)),
             _ => return Err(ErrorCode::UnknownMessage),
         };
         if request_id == 0 && !matches!(message, ResponseMessage::Error(_)) {
@@ -880,6 +892,7 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
             MailboxRequest::Fetch { .. } => 0x162,
             MailboxRequest::Ack { .. } => 0x163,
             MailboxRequest::FetchInvitations { .. } => 0x164,
+            MailboxRequest::ClaimPrekey { .. } => 0x165,
         },
         RequestMessage::Authentication(request) => match request {
             AuthenticationRequest::Directory(_) => 0x150,
@@ -1139,6 +1152,10 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
                 out.extend_from_slice(capability.as_bytes());
                 out.extend_from_slice(&after.to_be_bytes());
             }
+            MailboxRequest::ClaimPrekey { capability, claim } => {
+                out.extend_from_slice(capability.as_bytes());
+                out.extend_from_slice(claim.as_bytes());
+            }
             MailboxRequest::Ack {
                 capability,
                 sequence,
@@ -1186,6 +1203,7 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
             MailboxResponse::Submitted(_) => 0x8161,
             MailboxResponse::Page(_) => PAGE_TAG,
             MailboxResponse::Acked => 0x8163,
+            MailboxResponse::ClaimedPrekey(_) => 0x8165,
         },
         ResponseMessage::Authentication(response) => match response {
             AuthenticationResponse::Directory(DirectoryResponse::Found(_)) => 0x8150,
@@ -1232,6 +1250,7 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
         ResponseMessage::Error(code) => out.extend_from_slice(&(*code as u16).to_be_bytes()),
         ResponseMessage::Mailbox(response) => match response {
             MailboxResponse::Managed | MailboxResponse::Acked => {}
+            MailboxResponse::ClaimedPrekey(bundle) => out.extend_from_slice(bundle.as_bytes()),
             MailboxResponse::Submitted(receipt) => put_receipt(&mut out, receipt)?,
             MailboxResponse::Page(page) => {
                 out.extend_from_slice(&[page.items().len() as u8, u8::from(page.more())]);

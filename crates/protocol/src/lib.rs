@@ -8,6 +8,7 @@ pub mod error;
 pub mod frame;
 pub mod mailbox;
 pub mod password_change;
+pub mod prekeys;
 pub mod recovery;
 pub mod registration;
 pub mod session;

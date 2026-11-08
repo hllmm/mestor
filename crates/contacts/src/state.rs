@@ -144,6 +144,26 @@ impl Store {
         .transpose()
     }
 
+    /// Check the current pin and contact permission on the caller's transaction.
+    pub fn require_accepted(
+        connection: &Connection,
+        service: &[u8; 64],
+        account: FlowId,
+        peer: &Identity,
+    ) -> Result<(), Error> {
+        peer.check_service(service)?;
+        let matches: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM contacts_context WHERE id = 1 AND service = ?1 AND local_account = ?2)",
+            params![service, account.as_bytes()], |row| row.get(0),
+        )?;
+        if !matches
+            || account == peer.account()
+            || pinned(connection, peer)? != Some(State::Accepted)
+        {
+            return Err(Error::InvalidTransition);
+        }
+        Ok(())
+    }
     pub fn check_pin(&self, peer: &Identity) -> Result<(), Error> {
         peer.check_service(&self.service)?;
         pinned(&self.connection, peer)?.ok_or(Error::IdentityChanged)?;

@@ -1,0 +1,427 @@
+use super::*;
+use libsignal_protocol::IdentityKeyPair;
+use mestor_protocol::contact::messaging_key_proof;
+use ring::signature::{Ed25519KeyPair, KeyPair};
+use rusqlite::functions::FunctionFlags;
+use std::{fs, path::PathBuf, process::Command};
+
+const SERVICE: [u8; 64] = [42; 64];
+const NOW: u64 = 1_700_000_000;
+const TEXT: &str = "M3 synthetic storage canary, with emoji 🦀";
+const CRASH: i32 = 73;
+
+fn id(n: u8) -> FlowId {
+    FlowId::new([n; 16]).unwrap()
+}
+
+struct Fixture {
+    pair: IdentityKeyPair,
+    identity: Identity,
+    number: u8,
+}
+
+impl Fixture {
+    fn new(number: u8) -> Self {
+        let mut rng = StdRng::from_seed([number; 32]);
+        let pair = IdentityKeyPair::generate(&mut rng);
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[number; 32]).unwrap();
+        let messaging = pair.identity_key().serialize();
+        let key = messaging.as_ref().try_into().unwrap();
+        let proof = signer.sign(&messaging_key_proof(&SERVICE, id(number), 1, &key));
+        let identity = Identity::verify(
+            &SERVICE,
+            id(number),
+            signer.public_key().as_ref().try_into().unwrap(),
+            1,
+            key,
+            proof.as_ref().try_into().unwrap(),
+        )
+        .unwrap();
+        Self {
+            pair,
+            identity,
+            number,
+        }
+    }
+
+    fn path(&self, root: &Path) -> PathBuf {
+        root.join(format!("{}.db", self.number))
+    }
+
+    fn provision(&self, root: &Path, peer: &Self) -> Messaging {
+        let path = self.path(root);
+        let contacts =
+            Contacts::open(&path, SERVICE, self.identity.account(), &[self.number; 32]).unwrap();
+        drop(contacts);
+        // Accepted relationships are inputs from the M2 contact workflow.
+        let db = Connection::open(&path).unwrap();
+        let peer_key = peer.identity.messaging_key().serialize();
+        db.execute(
+            "INSERT INTO contacts(peer, ownership_key, messaging_key, generation, authorization, state)
+             VALUES (?1, ?2, ?3, 1, zeroblob(64), 4)",
+            params![peer.identity.account().as_bytes(), peer.identity.owner_key(), peer_key.as_ref()],
+        ).unwrap();
+        Messaging::open(
+            &path,
+            SERVICE,
+            self.identity.clone(),
+            &[self.number; 32],
+            Some(self.pair),
+        )
+        .unwrap()
+    }
+
+    fn reopen(&self, root: &Path) -> Messaging {
+        Messaging::open(
+            &self.path(root),
+            SERVICE,
+            self.identity.clone(),
+            &[self.number; 32],
+            None,
+        )
+        .unwrap()
+    }
+}
+
+fn delivery(sequence: u64, envelope: Envelope) -> Delivery {
+    Delivery {
+        receipt: Receipt {
+            sequence,
+            digest: envelope.digest(),
+            expires_at: NOW + 600,
+        },
+        envelope,
+    }
+}
+
+fn abrupt_exit(store: &Messaging, operation: &str, table: &str) {
+    store
+        .db
+        .create_scalar_function(
+            "mestor_test_exit",
+            0,
+            FunctionFlags::SQLITE_UTF8,
+            |_| -> rusqlite::Result<i64> { std::process::exit(CRASH) },
+        )
+        .unwrap();
+    store
+        .db
+        .execute_batch(&format!(
+            "CREATE TEMP TRIGGER test_crash BEFORE {operation} ON {table}
+         BEGIN SELECT mestor_test_exit(); END;"
+        ))
+        .unwrap();
+}
+
+#[tokio::test]
+async fn crash_child() {
+    let Ok(case) = std::env::var("MESTOR_M3_CRASH_CASE") else {
+        return;
+    };
+    let root = PathBuf::from(std::env::var_os("MESTOR_M3_CRASH_ROOT").unwrap());
+    let a = Fixture::new(1);
+    let b = Fixture::new(2);
+    match case.as_str() {
+        "outbox" | "sent_commit" => {
+            let mut alice = a.reopen(&root);
+            if case == "outbox" {
+                abrupt_exit(&alice, "INSERT", "messaging_outbox");
+            }
+            alice
+                .queue_text(&b.identity, id(31), TEXT, NOW)
+                .await
+                .unwrap();
+        }
+        "history" | "ack_row" | "received_commit" => {
+            let mut bob = b.reopen(&root);
+            match case.as_str() {
+                "history" => abrupt_exit(&bob, "INSERT", "messaging_history"),
+                "ack_row" => abrupt_exit(&bob, "INSERT", "messaging_deliveries"),
+                _ => {}
+            }
+            let envelope = Envelope::new(fs::read(root.join("upload.bin")).unwrap()).unwrap();
+            bob.receive(&a.identity, &delivery(1, envelope))
+                .await
+                .unwrap();
+        }
+        "upload_receipt" | "upload_receipt_commit" => {
+            let alice = a.reopen(&root);
+            if case == "upload_receipt" {
+                abrupt_exit(&alice, "UPDATE", "messaging_outbox");
+            }
+            let envelope = Envelope::new(fs::read(root.join("upload.bin")).unwrap()).unwrap();
+            alice
+                .record_uploaded(id(31), &delivery(1, envelope).receipt)
+                .unwrap();
+        }
+        "ack_receipt" | "ack_receipt_commit" => {
+            let bob = b.reopen(&root);
+            if case == "ack_receipt" {
+                abrupt_exit(&bob, "UPDATE", "messaging_deliveries");
+            }
+            let ack = bob.pending_acks().unwrap().remove(0);
+            bob.confirm_ack(ack).unwrap();
+        }
+        _ => panic!("unknown crash fixture"),
+    }
+    std::process::exit(CRASH);
+}
+
+fn crash(root: &Path, case: &str) {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "store::tests::crash_child"])
+        .env("MESTOR_M3_CRASH_CASE", case)
+        .env("MESTOR_M3_CRASH_ROOT", root)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(CRASH),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+fn saved_session(store: &Messaging) -> Vec<u8> {
+    store
+        .db
+        .query_row(
+            "SELECT record FROM messaging_signal WHERE kind = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[tokio::test]
+async fn process_exit_keeps_ratchet_prekeys_history_and_retry_records_atomic() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (a, b) = (Fixture::new(1), Fixture::new(2));
+    let (mut alice, mut bob) = (a.provision(root, &b), b.provision(root, &a));
+    let bundle = bob.reserve_publication(id(20), NOW).await.unwrap();
+    alice
+        .initiate(
+            &b.identity,
+            &crate::claimed_bundle(&bundle.bundle, &b.identity).unwrap(),
+            NOW,
+        )
+        .await
+        .unwrap();
+    let session = saved_session(&alice);
+    drop(alice);
+    drop(bob);
+
+    crash(root, "outbox");
+    let alice = a.reopen(root);
+    assert_eq!(saved_session(&alice), session);
+    assert!(alice.pending_sends(&b.identity).unwrap().is_empty());
+    assert!(alice.text(id(2), id(31), true).unwrap().is_none());
+    drop(alice);
+
+    crash(root, "sent_commit");
+    let mut alice = a.reopen(root);
+    let sent = alice.pending_sends(&b.identity).unwrap().remove(0);
+    assert_eq!(sent.message, id(31));
+    assert_eq!(sent.created_at, NOW);
+    assert_eq!(
+        alice.queue_text(&b.identity, id(31), TEXT, NOW + 1).await,
+        Ok(SendState::Pending)
+    );
+    assert_eq!(
+        alice
+            .queue_text(&b.identity, id(31), "changed", NOW + 1)
+            .await,
+        Err(Error::Conflict)
+    );
+    assert_eq!(
+        alice.pending_sends(&b.identity).unwrap().as_slice(),
+        std::slice::from_ref(&sent)
+    );
+    assert_ne!(saved_session(&alice), session);
+    fs::write(root.join("upload.bin"), sent.envelope.as_bytes()).unwrap();
+    let packet = delivery(1, sent.envelope);
+    let mut wrong = packet.receipt.clone();
+    wrong.digest[0] ^= 1;
+    assert_eq!(alice.record_uploaded(id(31), &wrong), Err(Error::Conflict));
+    crash(root, "upload_receipt");
+    assert_eq!(
+        alice.pending_sends(&b.identity).unwrap()[0].envelope,
+        packet.envelope
+    );
+    crash(root, "upload_receipt_commit");
+    alice.record_uploaded(id(31), &packet.receipt).unwrap();
+    assert!(alice.pending_sends(&b.identity).unwrap().is_empty());
+    assert_eq!(
+        alice.queue_text(&b.identity, id(31), TEXT, NOW + 2).await,
+        Ok(SendState::Submitted)
+    );
+
+    for stage in ["history", "ack_row"] {
+        crash(root, stage);
+        let mut bob = b.reopen(root);
+        assert!(bob.pending_acks().unwrap().is_empty());
+        assert!(bob.text(id(1), id(31), false).unwrap().is_none());
+        let still_available = bob.reserve_publication(id(20), NOW).await.unwrap();
+        assert_eq!(still_available, bundle);
+    }
+
+    crash(root, "received_commit");
+    let mut bob = b.reopen(root);
+    assert_eq!(
+        bob.text(id(1), id(31), false).unwrap().unwrap().as_str(),
+        TEXT
+    );
+    assert!(matches!(
+        bob.reserve_publication(id(20), NOW).await,
+        Err(Error::PrekeyUsed)
+    ));
+    let before = saved_session(&bob);
+    let replay = bob.receive(&a.identity, &packet).await.unwrap();
+    assert!(!replay.inserted);
+    assert_eq!(bob.pending_acks().unwrap(), [replay.ack]);
+    crash(root, "ack_receipt");
+    assert_eq!(bob.pending_acks().unwrap(), [replay.ack]);
+    crash(root, "ack_receipt_commit");
+    assert!(bob.pending_acks().unwrap().is_empty());
+    drop(bob);
+    let mut bob = b.reopen(root);
+    assert_eq!(bob.receive(&a.identity, &packet).await.unwrap(), replay);
+    assert_eq!(saved_session(&bob), before);
+    assert_eq!(bob.pending_acks().unwrap(), [replay.ack]);
+    let copied = delivery(2, packet.envelope.clone());
+    assert!(!bob.receive(&a.identity, &copied).await.unwrap().inserted);
+    assert_eq!(saved_session(&bob), before);
+
+    for name in [
+        "1.db",
+        "2.db",
+        "1.db-journal",
+        "2.db-journal",
+        "1.db-wal",
+        "2.db-wal",
+    ] {
+        if let Ok(raw) = fs::read(root.join(name)) {
+            assert!(
+                !raw.windows(TEXT.len())
+                    .any(|bytes| bytes == TEXT.as_bytes())
+            );
+            let seed = b.pair.private_key().serialize();
+            assert!(!raw.windows(seed.len()).any(|bytes| bytes == seed));
+        }
+    }
+    assert!(matches!(
+        Messaging::open(&b.path(root), SERVICE, b.identity.clone(), &[99; 32], None),
+        Err(Error::Protection)
+    ));
+}
+
+#[tokio::test]
+async fn offline_crossed_initiations_and_reordered_text_survive_reopen() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (a, b) = (Fixture::new(1), Fixture::new(2));
+    let (mut alice, mut bob) = (a.provision(root, &b), b.provision(root, &a));
+    let to_b = bob.reserve_publication(id(40), NOW).await.unwrap();
+    let to_a = alice.reserve_publication(id(41), NOW).await.unwrap();
+    alice
+        .initiate(
+            &b.identity,
+            &crate::claimed_bundle(&to_b.bundle, &b.identity).unwrap(),
+            NOW,
+        )
+        .await
+        .unwrap();
+    bob.initiate(
+        &a.identity,
+        &crate::claimed_bundle(&to_a.bundle, &a.identity).unwrap(),
+        NOW,
+    )
+    .await
+    .unwrap();
+    alice
+        .queue_text(&b.identity, id(50), "first", NOW)
+        .await
+        .unwrap();
+    alice
+        .queue_text(&b.identity, id(51), "second", NOW)
+        .await
+        .unwrap();
+    bob.queue_text(&a.identity, id(52), "crossed", NOW)
+        .await
+        .unwrap();
+    let to_b = alice.pending_sends(&b.identity).unwrap();
+    let to_a = bob.pending_sends(&a.identity).unwrap().remove(0);
+    drop(alice);
+    drop(bob);
+    let mut bob = b.reopen(root);
+    let mut tampered = to_b[1].envelope.as_bytes().to_vec();
+    *tampered.last_mut().unwrap() ^= 1;
+    let invalid = delivery(7, Envelope::new(tampered).unwrap());
+    assert!(bob.receive(&a.identity, &invalid).await.is_err());
+    assert!(bob.pending_acks().unwrap().is_empty());
+    let late = delivery(8, to_b[1].envelope.clone());
+    assert!(bob.receive(&a.identity, &late).await.unwrap().inserted);
+    drop(bob);
+    let (mut alice, mut bob) = (a.reopen(root), b.reopen(root));
+    assert!(
+        bob.receive(&a.identity, &delivery(9, to_b[0].envelope.clone()))
+            .await
+            .unwrap()
+            .inserted
+    );
+    assert!(
+        alice
+            .receive(&b.identity, &delivery(10, to_a.envelope))
+            .await
+            .unwrap()
+            .inserted
+    );
+    assert_eq!(
+        bob.text(id(1), id(50), false).unwrap().unwrap().as_str(),
+        "first"
+    );
+    assert_eq!(
+        bob.text(id(1), id(51), false).unwrap().unwrap().as_str(),
+        "second"
+    );
+
+    let contacts = Contacts::open(&a.path(root), SERVICE, id(1), &[1; 32]).unwrap();
+    drop(contacts);
+    alice
+        .db
+        .execute("UPDATE contacts SET state = 7", [])
+        .unwrap();
+    assert_eq!(
+        alice.queue_text(&b.identity, id(53), "blocked", NOW).await,
+        Err(Error::Identity)
+    );
+    assert_eq!(alice.pending_sends(&b.identity), Err(Error::Identity));
+}
+
+#[tokio::test]
+async fn prekey_pool_limits_issuance_and_retries_existing_bundle() {
+    let temp = tempfile::tempdir().unwrap();
+    let (a, b) = (Fixture::new(1), Fixture::new(2));
+    let mut bob = b.provision(temp.path(), &a);
+    let first = bob.reserve_publication(id(1), NOW).await.unwrap();
+    for n in 2..=128 {
+        let next = bob.reserve_publication(id(n), NOW).await.unwrap();
+        assert_ne!(first.bundle.id(), next.bundle.id());
+    }
+    assert!(matches!(
+        bob.reserve_publication(id(129), NOW).await,
+        Err(Error::Capacity)
+    ));
+    drop(bob);
+    let mut bob = b.reopen(temp.path());
+    let retry = bob.reserve_publication(id(1), NOW + 1).await.unwrap();
+    assert_eq!(retry, first);
+    let later = NOW + 3 * mestor_protocol::mailbox::RETRY_SECONDS + 300;
+    let next = bob.reserve_publication(id(129), later).await.unwrap();
+    assert!(next.bundle.id() > first.bundle.id());
+    assert!(matches!(
+        bob.reserve_publication(id(1), later).await,
+        Err(Error::PrekeyUsed)
+    ));
+}

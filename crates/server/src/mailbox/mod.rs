@@ -3,6 +3,8 @@ mod ack;
 #[cfg(feature = "registration-qualification")]
 mod capability;
 mod expiry;
+#[cfg(feature = "registration-qualification")]
+mod prekeys;
 mod quota;
 #[cfg(feature = "registration-qualification")]
 mod store;
@@ -56,6 +58,11 @@ pub(crate) async fn handle(
                     let grant = capability::authorize(tx, &capability.digest(), Some(3))?;
                     Ok(Ok(store::fetch(tx, &grant.owner, 1, after, now, limits)?))
                 }
+                MailboxRequest::ClaimPrekey { capability, claim } => {
+                    let digest = capability.digest();
+                    let grant = capability::authorize(tx, &digest, None)?;
+                    prekeys::claim(tx, grant, &digest, claim, now)
+                }
                 MailboxRequest::Ack {
                     capability,
                     sequence,
@@ -77,6 +84,10 @@ pub(crate) async fn handle(
 #[cfg(feature = "registration-qualification")]
 pub(crate) async fn expire(database: &Database, limits: Limits) -> Result<(), DbError> {
     database
-        .transaction(move |tx| expiry::expire(tx, unix_seconds()?, limits.cleanup_items))
+        .transaction(move |tx| {
+            let now = unix_seconds()?;
+            expiry::expire(tx, now, limits.cleanup_items)?;
+            prekeys::expire(tx, now, limits.cleanup_items)
+        })
         .await
 }

@@ -88,7 +88,7 @@ impl Identity {
         ProtocolAddress::new(name, DeviceId::new(1).expect("fixed Signal device ID"))
     }
 
-    pub(crate) fn check_service(&self, service: &[u8; 64]) -> Result<(), Error> {
+    pub fn check_service(&self, service: &[u8; 64]) -> Result<(), Error> {
         let key = self.messaging.serialize();
         let key = key.as_ref().try_into().map_err(|_| Error::Malformed)?;
         verify(

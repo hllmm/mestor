@@ -65,7 +65,7 @@ pub struct SignalStores<'a> {
 }
 
 impl SignalStores<'_> {
-    pub(crate) async fn initiate(
+    pub async fn initiate(
         &mut self,
         service: &[u8; 64],
         local: &Identity,
@@ -97,6 +97,88 @@ impl SignalStores<'_> {
         .await
         .map_err(|_| Error::Encryption)
     }
+
+    pub async fn encrypt(
+        &mut self,
+        service: &[u8; 64],
+        local: &Identity,
+        peer: &Identity,
+        now: u64,
+        plaintext: &[u8],
+    ) -> Result<Envelope, Error> {
+        let mut pin = Pin::new(service, local, peer, self.identity)?;
+        pin.get_identity_key_pair()
+            .await
+            .map_err(|_| Error::IdentityChanged)?;
+        let mut rng = StdRng::try_from_rng(&mut OsRng).map_err(|_| Error::Encryption)?;
+        let time = UNIX_EPOCH
+            .checked_add(Duration::from_secs(now))
+            .ok_or(Error::Malformed)?;
+        let address = pin.address.clone();
+        let message = message_encrypt(
+            plaintext,
+            &address,
+            &local.address(),
+            self.sessions,
+            &mut pin,
+            time,
+            &mut rng,
+        )
+        .await
+        .map_err(|_| Error::Encryption)?;
+        let selector = match &message {
+            CiphertextMessage::SignalMessage(_) => 1,
+            CiphertextMessage::PreKeySignalMessage(_) => 2,
+            _ => return Err(Error::Encryption),
+        };
+        let mut wire = vec![selector];
+        wire.extend_from_slice(message.serialize());
+        Envelope::new(wire).map_err(|_| Error::Malformed)
+    }
+
+    pub async fn decrypt(
+        &mut self,
+        envelope: &Envelope,
+        service: &[u8; 64],
+        local: &Identity,
+        peer: &Identity,
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
+        let wire = envelope.as_bytes();
+        if wire.len() < 2 {
+            return Err(Error::Malformed);
+        }
+        let message = match wire[0] {
+            1 => CiphertextMessage::SignalMessage(
+                SignalMessage::try_from(&wire[1..]).map_err(|_| Error::Malformed)?,
+            ),
+            2 => CiphertextMessage::PreKeySignalMessage(
+                PreKeySignalMessage::try_from(&wire[1..]).map_err(|_| Error::Malformed)?,
+            ),
+            _ => return Err(Error::Malformed),
+        };
+        let mut pin = Pin::new(service, local, peer, self.identity)?;
+        pin.get_identity_key_pair()
+            .await
+            .map_err(|_| Error::IdentityChanged)?;
+        let mut rng = StdRng::try_from_rng(&mut OsRng).map_err(|_| Error::Encryption)?;
+        let address = pin.address.clone();
+        let plaintext = Zeroizing::new(
+            message_decrypt(
+                &message,
+                &address,
+                &local.address(),
+                self.sessions,
+                &mut pin,
+                self.prekeys,
+                self.signed_prekeys,
+                self.kyber_prekeys,
+                &mut rng,
+            )
+            .await
+            .map_err(|_| Error::Encryption)?,
+        );
+        Ok(plaintext)
+    }
 }
 
 pub struct OpenedInvitation(pub(crate) Invitation, pub(crate) Identity);
@@ -116,37 +198,13 @@ impl Invitation {
         stores: &mut SignalStores<'_>,
     ) -> Result<Envelope, Error> {
         self.check(local.account(), peer.account(), now)?;
-        let mut pin = Pin::new(service, local, peer, stores.identity)?;
-        pin.get_identity_key_pair()
-            .await
-            .map_err(|_| Error::IdentityChanged)?;
-        let mut rng = StdRng::try_from_rng(&mut OsRng).map_err(|_| Error::Encryption)?;
-        let time = UNIX_EPOCH
-            .checked_add(Duration::from_secs(now))
-            .ok_or(Error::Malformed)?;
-        let address = pin.address.clone();
-        let message = message_encrypt(
-            &self.encode(),
-            &address,
-            &local.address(),
-            stores.sessions,
-            &mut pin,
-            time,
-            &mut rng,
-        )
-        .await
-        .map_err(|_| Error::Encryption)?;
-        let selector = match &message {
-            CiphertextMessage::SignalMessage(_) => 1,
-            CiphertextMessage::PreKeySignalMessage(_) => 2,
-            _ => return Err(Error::Encryption),
-        };
-        let mut wire = vec![selector];
-        wire.extend_from_slice(message.serialize());
-        if wire.len() > MAX_CIPHERTEXT {
+        let envelope = stores
+            .encrypt(service, local, peer, now, &self.encode())
+            .await?;
+        if envelope.as_bytes().len() > MAX_CIPHERTEXT {
             return Err(Error::Malformed);
         }
-        Envelope::new(wire).map_err(|_| Error::Malformed)
+        Ok(envelope)
     }
 
     pub(crate) async fn open(
@@ -157,45 +215,14 @@ impl Invitation {
         now: u64,
         stores: &mut SignalStores<'_>,
     ) -> Result<Self, Error> {
-        let wire = envelope.as_bytes();
-        if wire.len() < 2 || wire.len() > MAX_CIPHERTEXT {
+        if envelope.as_bytes().len() > MAX_CIPHERTEXT {
             return Err(Error::Malformed);
         }
-        let message = match wire[0] {
-            1 => CiphertextMessage::SignalMessage(
-                SignalMessage::try_from(&wire[1..]).map_err(|_| Error::Malformed)?,
-            ),
-            2 => CiphertextMessage::PreKeySignalMessage(
-                PreKeySignalMessage::try_from(&wire[1..]).map_err(|_| Error::Malformed)?,
-            ),
-            _ => return Err(Error::Malformed),
-        };
-        let mut pin = Pin::new(service, local, peer, stores.identity)?;
-        pin.get_identity_key_pair()
-            .await
-            .map_err(|_| Error::IdentityChanged)?;
-        let mut rng = StdRng::try_from_rng(&mut OsRng).map_err(|_| Error::Encryption)?;
-        let address = pin.address.clone();
-        let plaintext = Zeroizing::new(
-            message_decrypt(
-                &message,
-                &address,
-                &local.address(),
-                stores.sessions,
-                &mut pin,
-                stores.prekeys,
-                stores.signed_prekeys,
-                stores.kyber_prekeys,
-                &mut rng,
-            )
-            .await
-            .map_err(|_| Error::Encryption)?,
-        );
+        let plaintext = stores.decrypt(envelope, service, local, peer).await?;
         let invitation = Self::decode(&plaintext)?;
         invitation.check(peer.account(), local.account(), now)?;
         Ok(invitation)
     }
-
     pub(crate) fn check(&self, sender: FlowId, recipient: FlowId, now: u64) -> Result<(), Error> {
         if self.sender != sender || self.recipient != recipient || sender == recipient {
             return Err(Error::IdentityChanged);

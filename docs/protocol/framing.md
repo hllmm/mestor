@@ -31,7 +31,7 @@ Unknown major/minor formats, tags, flags, zero request IDs, malformed fields, an
 | `0135`–`0139` | Client | Qualification device replacement and password rotation requests |
 | `0140`–`0143` | Client | Qualification recovery key install and lost-password reset |
 | `0150` | Client | Qualification exact directory lookup or profile action |
-| `0160`–`0164` | Client | Qualification mailbox manage, submit, ordinary fetch, ACK, and invitation fetch |
+| `0160`–`0165` | Client | Qualification mailbox manage, submit, ordinary fetch, ACK, invitation fetch, and prekey claim |
 | `8001` | Server | Hello: selected minor u16, frame-body limit u32, OPAQUE limit u16 |
 | `8002` | Server | Pong: nonce u64 |
 | `8110` / `8111` | Server | Fixed rotation rasters or a registration grant |
@@ -42,6 +42,7 @@ Unknown major/minor formats, tags, flags, zero request IDs, malformed fields, an
 | `8140`, `8141`, `8143` | Server | Qualification recovery key installed, reset challenge, and reset result |
 | `8150`–`8153` | Server | Qualification directory entry, own profile, mailbox preference, or deletion result |
 | `8160`–`8163` | Server | Qualification mailbox managed, submitted, page, and ACKed |
+| `8165` | Server | Claimed public prekey |
 | `80ff` | Server | Error: stable error code u16; no peer text |
 
 Username is a u8 length followed by 3–32 ASCII lowercase letters, digits, or underscores. OPAQUE bytes are a u16 length followed by 1–1,024 uninterpreted bytes. Field limits are checked before copying or reading their claimed content. Flow and operation IDs are nonzero 16-byte correlation identifiers. The qualification service applies name reservations and transactional uniqueness. [Registration rules](registration.md).

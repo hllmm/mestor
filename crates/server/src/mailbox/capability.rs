@@ -13,6 +13,7 @@ use super::quota::{MAX_GLOBAL_GRANTS, MAX_OWNER_GRANTS};
 pub(super) struct Grant {
     pub owner: [u8; 16],
     pub scope: i64,
+    pub generation: i64,
     pub contact: [u8; 16],
 }
 
@@ -22,7 +23,7 @@ pub(super) fn authorize(
     scope: Option<i64>,
 ) -> Result<Grant, DbError> {
     tx.query_row(
-        "SELECT m.owner, m.scope, m.contact
+        "SELECT m.owner, m.scope, m.contact, m.generation
          FROM mailbox_capabilities m JOIN accounts a ON a.account_id = m.owner
          JOIN device_authorizations d ON d.account_id = m.owner AND d.generation = m.generation
          WHERE m.digest = ?1 AND m.revoked = 0 AND a.deleted_at IS NULL AND d.revoked_at IS NULL
@@ -35,6 +36,7 @@ pub(super) fn authorize(
                 owner: row.get(0)?,
                 scope: row.get(1)?,
                 contact: row.get(2)?,
+                generation: row.get(3)?,
             })
         },
     )
@@ -99,6 +101,9 @@ pub(super) fn manage(
                 "UPDATE mailbox_capabilities SET revoked = 1 WHERE digest = ?1 AND owner = ?2",
                 params![digest, owner],
             )?;
+        }
+        ManageAction::PublishPrekey { created_at, bundle } => {
+            return super::prekeys::publish(tx, owner, generation, created_at, now, &bundle);
         }
         ManageAction::Block { contact } => {
             if !reserve_contact(tx, owner, contact.as_bytes(), true)? {

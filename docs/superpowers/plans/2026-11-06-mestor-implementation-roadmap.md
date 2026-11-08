@@ -224,12 +224,14 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 ### M3 — E2EE adapter and atomic client stores
 
-- [ ] Add `crates/messaging/src/crypto_adapter.rs` with the smallest wrapper around the chosen established implementation. It exposes session establishment, authenticated encryption/decryption, and transactional store effects; it does not implement new cryptographic primitives.
-- [ ] Add private/signed/one-time prekey persistence and atomic one-time-prekey allocation/publication. Bound skipped-message keys and malformed-input work. Test persisted-session round-trip, asynchronous first messages, simultaneous initiation, out-of-order messages, replay, exhausted prekeys, and tampering.
-- [ ] Outgoing local transaction: advance session, save exact ciphertext, stable message ID, protected history entry, and durable outbox row together; commit before sending. Retries resend saved bytes.
-- [ ] Incoming local transaction: advance session, save protected history, dedup marker, and pending ACK together; commit before ACK. Library callbacks must participate in this transaction; independently auto-committing stores are insufficient.
-- [ ] Protect session/identity/prekey records and local message bodies with client-held keys and per-record authenticated context; keep secrets out of plaintext SQLite sidecars, temporary files, and logs. Document residual metadata and endpoint limits.
-- [ ] Terminate the client at every send/receive/commit boundary. Assert no duplicated display, no lost committed outbox item, no transmitted ciphertext with uncommitted ratchet state, and safe replay ACK.
+- [x] Add `crates/messaging/src/crypto_adapter.rs` with the smallest wrapper around the chosen established implementation. It exposes session establishment, authenticated encryption/decryption, and transactional store effects; it does not implement new cryptographic primitives.
+- [x] Add private/signed/one-time prekey persistence and atomic one-time-prekey allocation/publication. Bound skipped-message keys and malformed-input work. Test persisted-session round-trip, asynchronous first messages, simultaneous initiation, out-of-order messages, replay, exhausted prekeys, and tampering.
+- [x] Outgoing local transaction: advance session, save exact ciphertext, stable message ID, protected history entry, and durable outbox row together; commit before sending. Retries resend saved bytes.
+- [x] Incoming local transaction: advance session, save protected history, dedup marker, and pending ACK together; commit before ACK. Library callbacks must participate in this transaction; independently auto-committing stores are insufficient.
+- [x] Protect session/identity/prekey records and local message bodies with client-held keys and per-record authenticated context; keep secrets out of plaintext SQLite sidecars, temporary files, and logs. Document residual metadata and endpoint limits.
+- [x] Terminate the client at every send/receive/commit boundary. Assert no duplicated display, no lost committed outbox item, no transmitted ciphertext with uncommitted ratchet state, and safe replay ACK.
+
+**M3 qualification, 2026-11-08.** The client stores encrypted libsignal state and commits ratchet changes with the outbox or with history and ACK intent. A private TLS service publishes and atomically claims device prekeys. Windows and Linux subprocess fixtures exit around send, receive and receipt commits and then reopen SQLite. Network synchronization, application integration and Android lifecycle tests belong to M4. [Messaging contract and evidence](../../protocol/messaging.md).
 
 ### M4 — Synchronization, receipt semantics, and chat UI
 
@@ -274,7 +276,7 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 **Entry:** core text release gate passes. **Output:** bounded, resumable encrypted binary transfer through Tor.
 
-- [ ] Add `crates/attachments/src/{manifest,encrypt,upload,download,resume}.rs`, `migrations/server/0006_attachments.sql`, and file-transfer UI state.
+- [ ] Add `crates/attachments/src/{manifest,encrypt,upload,download,resume}.rs`, `migrations/server/0007_attachments.sql`, and file-transfer UI state.
 - [ ] Select an established authenticated chunk/stream encryption construction; authenticate file identity, chunk index/order, total size, and final completeness. Deliver keys and authenticated manifest inside an E2EE message.
 - [ ] Persist exact encrypted chunks and upload state before transmission. Resume saved ciphertext; never reuse a nonce with different plaintext. Keep original names, MIME metadata, and thumbnails inside encrypted data where practical.
 - [ ] Start with a configurable 10-MiB file cap, bounded 256-KiB transfer chunks, two concurrent transfers/client, mailbox/global attachment quotas, abandoned-upload cleanup, and seven-day expiry. These are proposed limits requiring measurements on target devices.

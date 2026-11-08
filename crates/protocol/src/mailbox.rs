@@ -1,4 +1,6 @@
-use crate::{account::FlowId, authentication::SessionToken, error::ErrorCode};
+use crate::{
+    account::FlowId, authentication::SessionToken, error::ErrorCode, prekeys::PublicPrekey,
+};
 use sha2::{Digest, Sha256};
 use std::fmt;
 
@@ -64,9 +66,20 @@ impl Scope {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManageAction {
-    Install { scope: Scope, digest: [u8; 32] },
-    Revoke { digest: [u8; 32] },
-    Block { contact: FlowId },
+    Install {
+        scope: Scope,
+        digest: [u8; 32],
+    },
+    Revoke {
+        digest: [u8; 32],
+    },
+    Block {
+        contact: FlowId,
+    },
+    PublishPrekey {
+        created_at: u64,
+        bundle: PublicPrekey,
+    },
 }
 
 impl ManageAction {
@@ -86,6 +99,11 @@ impl ManageAction {
             Self::Block { contact } => {
                 bytes.push(3);
                 bytes.extend_from_slice(contact.as_bytes());
+            }
+            Self::PublishPrekey { created_at, bundle } => {
+                bytes.push(4);
+                bytes.extend_from_slice(&created_at.to_be_bytes());
+                bytes.extend_from_slice(bundle.as_bytes());
             }
         }
     }
@@ -151,6 +169,10 @@ pub enum MailboxRequest {
     FetchInvitations {
         capability: Capability,
         after: u64,
+    },
+    ClaimPrekey {
+        capability: Capability,
+        claim: FlowId,
     },
     Ack {
         capability: Capability,
@@ -222,4 +244,5 @@ pub enum MailboxResponse {
     Submitted(Receipt),
     Page(Page),
     Acked,
+    ClaimedPrekey(PublicPrekey),
 }

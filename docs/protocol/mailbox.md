@@ -17,10 +17,12 @@ distribution and encryption. [Contacts](contacts.md).
 | `0162` | Fetch ordinary envelopes | capability (32), exclusive sequence cursor (u64) |
 | `0163` | ACK | capability (32), sequence (u64), ciphertext digest (32) |
 | `0164` | Fetch invitation envelopes | capability (32), exclusive sequence cursor (u64) |
+| `0165` | Claim public prekey | submit capability (32), claim ID (16) |
 | `8160` | Managed | empty |
 | `8161` | Submitted | receipt |
 | `8162` | Page | count (u8), more (u8, 0 or 1), then receipt and envelope for each item |
 | `8163` | ACKed | empty |
+| `8165` | ClaimedPrekey | public prekey bundle (1,771) |
 
 Times are Unix seconds. A receipt contains a positive sequence (u64),
 SHA-256 of the ciphertext (32), and positive expiry time (u64). An
@@ -50,6 +52,9 @@ device session is current and binds new capabilities to its generation.
 | 1 Install | scope selector, route ID (16) for scope 1 or 2, capability digest (32) |
 | 2 Revoke | capability digest (32) |
 | 3 Block | route ID (16) |
+| 4 Publish prekey | client creation time (u64), public prekey bundle (1,771) |
+
+[Prekey publication and claim](messaging.md#prekey-publication-and-claim).
 
 Scope 1 allows invitation submission, scope 2 allows accepted-contact
 submission, scope 3 allows owner fetch, and scope 4 allows owner ACK.
@@ -136,7 +141,7 @@ the remaining item. Block and replacement races check the committed
 queue and reject stale capabilities on streams opened before the fence.
 Expiry tests verify that fetch hides expired payloads before physical
 cleanup and that retained receipts do not requeue them. Migration tests
-upgrade backups from schema versions 1 through 4, including a v4
+upgrade backups from schema versions 1 through 5, including a v4
 mailbox with invitations and ordinary ciphertext. The invitation
 queue tests cover its separate fetch operation, saturation and retrieval
 after server restart.

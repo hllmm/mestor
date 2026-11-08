@@ -33,10 +33,10 @@ async fn new_database_migrates_once_and_rejects_foreign_keys() {
                 [],
                 |row| row.get(0),
             )?;
-            assert_eq!(table_count, 16);
+            assert_eq!(table_count, 18);
             for (pragma, expected) in [
                 ("application_id", i32::from_be_bytes(*b"MSTR")),
-                ("user_version", 5),
+                ("user_version", 6),
                 ("foreign_keys", 1),
                 ("synchronous", 2),
                 ("busy_timeout", 250),
@@ -89,7 +89,7 @@ fn unrelated_or_future_databases_are_rejected() {
     Database::open(future.clone(), 1).unwrap().close().unwrap();
     {
         let connection = Connection::open(&future).unwrap();
-        connection.pragma_update(None, "user_version", 6).unwrap();
+        connection.pragma_update(None, "user_version", 7).unwrap();
     }
     assert!(matches!(
         Database::open(future, 1),
@@ -100,7 +100,7 @@ fn unrelated_or_future_databases_are_rejected() {
 #[test]
 fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
     let directory = tempfile::tempdir().unwrap();
-    for version in [1, 2, 3, 4] {
+    for version in [1, 2, 3, 4, 5] {
         let old = directory.path().join(format!("old-{version}.sqlite"));
         let copy = directory.path().join(format!("copy-{version}.sqlite"));
         let connection = Connection::open(&old).unwrap();
@@ -151,6 +151,13 @@ fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
               (owner, scope, contact, submission, digest, accepted_at, expires_at, purge_at, ciphertext)
               SELECT account_id, 2, account_id, zeroblob(16), zeroblob(32), 10, 11, 12, x'01020304' FROM accounts;").unwrap();
         }
+        if version >= 5 {
+            connection
+                .execute_batch(include_str!(
+                    "../../../migrations/server/0005_invitation_queue.sql"
+                ))
+                .unwrap();
+        }
         drop(connection);
         backup(&old, &copy).unwrap();
         Database::open(copy.clone(), 1).unwrap().close().unwrap();
@@ -169,7 +176,7 @@ fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
             connection
                 .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            5
+            6
         );
     }
 }

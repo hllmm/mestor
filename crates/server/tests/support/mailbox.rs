@@ -731,3 +731,127 @@ async fn invitation_queue_is_bounded_without_using_the_contact_queue_budget() {
     receipt(run(&server, submit(&invite, 21, time, vec![7])).await);
     server.finish().await;
 }
+
+#[tokio::test]
+async fn published_prekeys_are_claimed_once_and_retried_across_restart() {
+    use mestor_protocol::prekeys::{PREKEY_BUNDLE_BYTES, PublicPrekey};
+
+    fn bundle(key: u32, value: u8) -> PublicPrekey {
+        let mut bytes = [value; PREKEY_BUNDLE_BYTES];
+        bytes[..4].copy_from_slice(&key.to_be_bytes());
+        bytes[4..8].copy_from_slice(&5_u32.to_be_bytes());
+        PublicPrekey::new(bytes).unwrap()
+    }
+    fn claim(cap: &Capability, attempt: u8) -> MailboxRequest {
+        MailboxRequest::ClaimPrekey {
+            capability: cap.clone(),
+            claim: id(attempt),
+        }
+    }
+
+    let (_, setup) = QualificationSetup::generate_record().unwrap();
+    let server = Running::start_with(
+        QualificationSetup::read_record(setup.as_slice()).unwrap(),
+        tempfile::tempdir().unwrap(),
+        Config::default(),
+    )
+    .await;
+    let enrolled = enroll(&server).await;
+    let (_, seed) = enrolled.private_seeds();
+    let owner = login(&server, seed, SessionScope::Device).await;
+    let (writer, reader) = (capability(73), capability(74));
+    install(&server, &owner, seed, Scope::Invitation(id(1)), &writer).await;
+    install(&server, &owner, seed, Scope::Fetch, &reader).await;
+
+    let time = now();
+    let first = bundle(1, 11);
+    let publish = ManageAction::PublishPrekey {
+        created_at: time,
+        bundle: first.clone(),
+    };
+    assert_eq!(
+        manage(&server, &owner, seed, publish.clone()).await,
+        MANAGED
+    );
+    assert_eq!(run(&server, claim(&reader, 10)).await, DENIED);
+    let (a, b) = tokio::join!(
+        run(&server, claim(&writer, 11)),
+        run(&server, claim(&writer, 12))
+    );
+    let won = ResponseMessage::Mailbox(MailboxResponse::ClaimedPrekey(first.clone()));
+    let winner = if a == won {
+        assert_eq!(b, DENIED);
+        11
+    } else {
+        assert_eq!(a, DENIED);
+        assert_eq!(b, won);
+        12
+    };
+    let directory = server.stop().await;
+    let server = Running::start_with(
+        QualificationSetup::read_record(setup.as_slice()).unwrap(),
+        directory,
+        Config::default(),
+    )
+    .await;
+    assert_eq!(run(&server, claim(&writer, winner)).await, won);
+    assert_eq!(run(&server, claim(&writer, 13)).await, DENIED);
+    assert_eq!(manage(&server, &owner, seed, publish).await, MANAGED);
+    assert_eq!(run(&server, claim(&writer, 13)).await, DENIED);
+    assert_eq!(
+        manage(
+            &server,
+            &owner,
+            seed,
+            ManageAction::PublishPrekey {
+                created_at: time,
+                bundle: bundle(1, 12),
+            }
+        )
+        .await,
+        ResponseMessage::Error(ErrorCode::SubmissionConflict)
+    );
+
+    assert_eq!(
+        manage(
+            &server,
+            &owner,
+            seed,
+            ManageAction::PublishPrekey {
+                created_at: time,
+                bundle: bundle(2, 12),
+            }
+        )
+        .await,
+        MANAGED
+    );
+    assert_eq!(
+        manage(
+            &server,
+            &owner,
+            seed,
+            ManageAction::Revoke {
+                digest: writer.digest()
+            }
+        )
+        .await,
+        MANAGED
+    );
+    server.sql("DELETE FROM prekey_bundles".to_owned()).await;
+    assert_eq!(
+        manage(
+            &server,
+            &owner,
+            seed,
+            ManageAction::PublishPrekey {
+                created_at: time,
+                bundle: bundle(2, 12),
+            }
+        )
+        .await,
+        ResponseMessage::Error(ErrorCode::SubmissionExpired)
+    );
+    assert_eq!(run(&server, claim(&writer, 14)).await, DENIED);
+    assert_eq!(run(&server, claim(&writer, winner)).await, DENIED);
+    server.finish().await;
+}
