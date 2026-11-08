@@ -4,8 +4,8 @@ use crate::device_storage::{DeviceProtector, DeviceSlot, DeviceVault};
 use mestor_protocol::{
     account::{FlowId, OpaqueMessage, Username},
     authentication::{
-        AuthenticationRequest, AuthenticationResponse, SessionAction, SessionScope, SessionToken,
-        login_proof_message, session_proof_message,
+        AuthenticationRequest, AuthenticationResponse, DeviceReplacement, SessionAction,
+        SessionScope, SessionToken, login_proof_message, session_proof_message,
     },
 };
 use mestor_service_channel::BoundContext;
@@ -18,6 +18,8 @@ use ring::{
     signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey},
 };
 use zeroize::{Zeroize, Zeroizing};
+mod password;
+pub use password::PasswordChange;
 
 pub struct PendingLogin {
     state: ServerLogin<Suite>,
@@ -124,7 +126,7 @@ impl ClientLoginExchange {
         vault: &mut DeviceVault<P>,
         slot: &DeviceSlot,
     ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
-        self.finish_from_vault(challenge, vault, slot, false)
+        self.finish_from_vault(challenge, vault, slot, None)
     }
 
     #[cfg(feature = "device-storage")]
@@ -134,7 +136,17 @@ impl ClientLoginExchange {
         vault: &mut DeviceVault<P>,
         slot: &DeviceSlot,
     ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
-        self.finish_from_vault(challenge, vault, slot, true)
+        self.finish_from_vault(challenge, vault, slot, Some(SessionScope::Recovery))
+    }
+
+    #[cfg(feature = "device-storage")]
+    pub fn finish_password_change_with_device<P: DeviceProtector>(
+        self,
+        challenge: AuthenticationResponse,
+        vault: &mut DeviceVault<P>,
+        slot: &DeviceSlot,
+    ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
+        self.finish_from_vault(challenge, vault, slot, Some(SessionScope::Device))
     }
 
     #[cfg(feature = "device-storage")]
@@ -143,7 +155,7 @@ impl ClientLoginExchange {
         challenge: AuthenticationResponse,
         vault: &mut DeviceVault<P>,
         slot: &DeviceSlot,
-        retain_export: bool,
+        retain_export: Option<SessionScope>,
     ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
         let AuthenticationResponse::Challenge { account, .. } = &challenge else {
             return Err(AuthError::Opaque);
@@ -183,7 +195,7 @@ impl ClientLoginExchange {
         challenge: AuthenticationResponse,
         device_seed: &[u8; 32],
     ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
-        self.finish_signing(challenge, false, || Ok(device_seed))
+        self.finish_signing(challenge, None, || Ok(device_seed))
     }
 
     /// Explicitly retain the export key for one recovery backup decryption.
@@ -192,13 +204,21 @@ impl ClientLoginExchange {
         challenge: AuthenticationResponse,
         device_seed: &[u8; 32],
     ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
-        self.finish_signing(challenge, true, || Ok(device_seed))
+        self.finish_signing(challenge, Some(SessionScope::Recovery), || Ok(device_seed))
+    }
+
+    pub fn finish_for_password_change(
+        self,
+        challenge: AuthenticationResponse,
+        device_seed: &[u8; 32],
+    ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
+        self.finish_signing(challenge, Some(SessionScope::Device), || Ok(device_seed))
     }
 
     fn finish_signing<S: AsRef<[u8]>>(
         self,
         challenge: AuthenticationResponse,
-        retain_export: bool,
+        retain_export: Option<SessionScope>,
         seed: impl FnOnce() -> Result<S, AuthError>,
     ) -> Result<(AuthenticationRequest, LoginCompletion), AuthError> {
         let AuthenticationResponse::Challenge { account, opaque } = challenge else {
@@ -219,10 +239,10 @@ impl ClientLoginExchange {
                 ),
             )
             .map_err(|_| AuthError::Opaque)?;
-        let export = retain_export.then(|| {
+        let export = retain_export.map(|scope| {
             let mut key = Zeroizing::new([0; 64]);
             key.copy_from_slice(&result.export_key);
-            key
+            (scope, key)
         });
         result.export_key.zeroize();
         result.session_key.zeroize();
@@ -256,6 +276,7 @@ impl ClientLoginExchange {
                 service,
                 pin,
                 account,
+                device_key,
                 export,
             },
         ))
@@ -266,7 +287,8 @@ pub struct LoginCompletion {
     service: [u8; 64],
     pin: [u8; 32],
     account: FlowId,
-    export: Option<Zeroizing<[u8; 64]>>,
+    device_key: [u8; 32],
+    export: Option<(SessionScope, Zeroizing<[u8; 64]>)>,
 }
 
 impl LoginCompletion {
@@ -275,7 +297,11 @@ impl LoginCompletion {
         let AuthenticationResponse::Accepted { scope, token } = response else {
             return Err(AuthError::Opaque);
         };
-        if scope != SessionScope::Recovery {
+        if self
+            .export
+            .as_ref()
+            .is_some_and(|(wanted, _)| *wanted != scope)
+        {
             self.export = None;
         }
         Ok(ClientSession {
@@ -292,16 +318,50 @@ pub struct ClientSession {
     token: SessionToken,
 }
 
-pub struct RecoveredOwnership(Zeroizing<[u8; 32]>);
+pub struct RecoveredOwnership {
+    seed: Zeroizing<[u8; 32]>,
+    service: [u8; 64],
+    account: FlowId,
+    generation: u64,
+    backup_revision: u64,
+    credential_revision: u64,
+}
 
 impl RecoveredOwnership {
     pub fn public_key(&self) -> Result<[u8; 32], AuthError> {
-        let key = Ed25519KeyPair::from_seed_unchecked(self.0.as_ref())
+        let key = Ed25519KeyPair::from_seed_unchecked(self.seed.as_ref())
             .map_err(|_| AuthError::Identity)?;
         key.public_key()
             .as_ref()
             .try_into()
             .map_err(|_| AuthError::Identity)
+    }
+
+    pub fn authorize_replacement(
+        &self,
+        session: &ClientSession,
+        operation: FlowId,
+    ) -> Result<DeviceReplacement, AuthError> {
+        if session.scope != SessionScope::Recovery
+            || self.generation == 0
+            || self.account != session.account()
+            || self.service != session.issuer.service
+        {
+            return Err(AuthError::Identity);
+        }
+        let mut change = DeviceReplacement {
+            operation,
+            account: self.account,
+            expected_generation: self.generation,
+            backup_revision: self.backup_revision,
+            credential_revision: self.credential_revision,
+            device_key: session.issuer.device_key,
+            ownership_proof: [0; 64],
+        };
+        let owner = Ed25519KeyPair::from_seed_unchecked(self.seed.as_ref())
+            .map_err(|_| AuthError::Identity)?;
+        change.ownership_proof = sign(&owner, &change.ownership_message(&self.service))?;
+        Ok(change)
     }
 }
 
@@ -312,11 +372,13 @@ impl ClientSession {
         &mut self,
         response: AuthenticationResponse,
     ) -> Result<RecoveredOwnership, AuthError> {
-        let export = self.issuer.export.take().ok_or(AuthError::Backup)?;
-        let AuthenticationResponse::Backup(backup) = response else {
-            return Err(AuthError::Backup);
+        let (scope, export) = self.issuer.export.take().ok_or(AuthError::Backup)?;
+        let backup = match response {
+            AuthenticationResponse::Backup(backup)
+            | AuthenticationResponse::BackupForMutation(backup) => backup,
+            _ => return Err(AuthError::Backup),
         };
-        if self.scope != SessionScope::Recovery || backup.account != self.account() {
+        if self.scope != scope || backup.account != self.account() {
             return Err(AuthError::Backup);
         }
         let seed = crate::backup::decrypt(
@@ -327,7 +389,14 @@ impl ClientSession {
             &backup.envelope,
             [backup.backup_revision, backup.credential_revision],
         )?;
-        let ownership = RecoveredOwnership(seed);
+        let ownership = RecoveredOwnership {
+            seed,
+            service: self.issuer.service,
+            account: backup.account,
+            generation: backup.device_generation,
+            backup_revision: backup.backup_revision,
+            credential_revision: backup.credential_revision,
+        };
         if ownership.public_key()? != backup.ownership_key {
             return Err(AuthError::Backup);
         }
@@ -335,6 +404,60 @@ impl ClientSession {
     }
     pub fn account(&self) -> FlowId {
         self.issuer.account
+    }
+
+    pub fn replacement_request(
+        &self,
+        binding: BoundContext,
+        change: DeviceReplacement,
+        device_seed: &[u8; 32],
+    ) -> Result<AuthenticationRequest, AuthError> {
+        self.verify_issuer(&binding)?;
+        self.sign_replacement(&binding, change, device_seed)
+    }
+
+    #[cfg(feature = "device-storage")]
+    pub fn replacement_request_with_device<P: DeviceProtector>(
+        &self,
+        binding: BoundContext,
+        change: DeviceReplacement,
+        vault: &mut DeviceVault<P>,
+        slot: &DeviceSlot,
+    ) -> Result<AuthenticationRequest, AuthError> {
+        self.verify_issuer(&binding)?;
+        if !slot.matches(binding.service_identity(), self.account()) {
+            return Err(AuthError::Identity);
+        }
+        let seed = vault.load(slot).map_err(AuthError::DeviceStorage)?;
+        self.sign_replacement(&binding, change, &seed)
+    }
+
+    fn sign_replacement(
+        &self,
+        binding: &BoundContext,
+        change: DeviceReplacement,
+        device_seed: &[u8; 32],
+    ) -> Result<AuthenticationRequest, AuthError> {
+        if self.scope != SessionScope::Recovery
+            || self.account() != change.account
+            || self.issuer.device_key != change.device_key
+        {
+            return Err(AuthError::Identity);
+        }
+        let key =
+            Ed25519KeyPair::from_seed_unchecked(device_seed).map_err(|_| AuthError::Identity)?;
+        if key.public_key().as_ref() != change.device_key {
+            return Err(AuthError::Identity);
+        }
+        let proof = sign(
+            &key,
+            &change.device_message(binding.as_bytes(), &self.token),
+        )?;
+        Ok(AuthenticationRequest::ReplaceDevice {
+            token: self.token.clone(),
+            change,
+            proof,
+        })
     }
 
     #[cfg(feature = "device-storage")]

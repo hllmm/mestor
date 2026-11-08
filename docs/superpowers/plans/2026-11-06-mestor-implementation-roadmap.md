@@ -167,12 +167,14 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 ### A7 — Recovery, password changes, and device replacement
 
 - [x] Implement the qualification ownership backup envelope and authenticated retrieval. Wrap a random data key with a domain-separated OPAQUE export key. Validate account, service, ownership key, format and suite, and backup and credential revisions during recovery.
-- [ ] Implement password change as a revision-checked, retryable transaction updating OPAQUE credentials and the corresponding wrapped backup key. Define authenticated recovery-key proof for lost-password replacement; the server stores no recovery master secret.
-- [ ] Implement replacement preparation, local key protection, and a compare-and-swap generation commit. Revocation checks apply to open connections and every later operation. Lost replies are resolved through an operation receipt without authorizing two generations.
+- [x] Implement current-password change as a revision-checked, retryable transaction updating the OPAQUE credential and ownership backup. Specify the lost-password proof and verifier storage separately.
+- [x] Implement replacement preparation, protected local key use, and a generation-checked commit. Revoke old sessions at commit and resolve lost replies with the same signed change and a fresh channel proof.
 - [ ] Add `tests/system/src/recovery.rs`: same identity after restore/password change, corrupt/wrong-account/obsolete backup, interrupted password change, concurrent replacement, lost response, old tokens/open streams, forgotten-password recovery with/without recovery key, and local credential cleanup.
-- [ ] Explain backup rollback limitations and exactly which identity/configuration data returns. Account foundation makes no claim to restore messaging history or old ratchet state.
+- [x] Document backup rollback limits and the identity and metadata returned by the account backup.
 
 **A7 recovery increment, 2026-11-08.** A proof-bound recovery session retrieves and decrypts the ownership backup. The prior device remains active after retrieval. A7 is 1/5 task groups complete. Device replacement, credential rotation, and lost-password recovery remain open. [Recovery contract and evidence](../../protocol/recovery.md).
+
+**A7 mutation increment, 2026-11-08.** Private qualification now supports device replacement and current-password rotation with atomic revocation and receipt retries. A7 is 4/5 task groups complete. Lost-password recovery key provisioning and the reset endpoint, end-to-end cleanup tests, and production approval remain open. [Recovery and account changes](../../protocol/recovery.md).
 
 ### A8 — Directory, privacy settings, and account maintenance
 

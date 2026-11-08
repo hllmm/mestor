@@ -1,4 +1,6 @@
 //! Bounded loopback dispatcher for the TLS shell and registration challenges.
+#[cfg(feature = "registration-qualification")]
+mod account_changes;
 pub mod captcha;
 pub mod config;
 pub mod db;

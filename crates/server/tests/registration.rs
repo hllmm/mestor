@@ -1,5 +1,7 @@
 #![cfg(feature = "registration-qualification")]
 
+#[path = "support/account_changes.rs"]
+mod account_changes;
 #[path = "support/capture.rs"]
 mod capture;
 #[allow(dead_code)]
@@ -9,15 +11,19 @@ mod tls_fixture;
 
 use capture::Capture;
 use mestor_authentication::opaque::{
-    AuthError, ClientEnrollment, ClientLoginExchange, ClientSession, PreparedEnrollment,
-    QualificationSetup,
+    AuthError, ClientEnrollment, ClientLoginExchange, ClientSession, PasswordChange,
+    PreparedEnrollment, QualificationSetup,
 };
 use mestor_protocol::{
     account::{FlowId, OpaqueMessage, Username},
-    authentication::{AuthenticationRequest, AuthenticationResponse, SessionAction, SessionScope},
+    authentication::{
+        AuthenticationRequest, AuthenticationResponse, DeviceReplacement, SessionAction,
+        SessionScope,
+    },
     captcha::{CaptchaRequest, CaptchaResponse, GrantToken, RegistrationScope, Turn},
     error::ErrorCode,
     frame::*,
+    password_change::PasswordCommit,
     registration::{RegistrationRequest, RegistrationResponse, request_digest},
 };
 use mestor_server::{
@@ -632,8 +638,16 @@ async fn login(server: &Running, seed: &[u8; 32], expected: SessionScope) -> Cli
 }
 
 async fn recovery_login(server: &Running, seed: &[u8; 32]) -> ClientSession {
+    recovery_login_with_password(server, seed, PASSWORD).await
+}
+
+async fn recovery_login_with_password(
+    server: &Running,
+    seed: &[u8; 32],
+    password: &str,
+) -> ClientSession {
     let mut channel = server.connect().await;
-    let (exchange, challenge) = login_begin(&mut channel, "alice", PASSWORD).await;
+    let (exchange, challenge) = login_begin(&mut channel, "alice", password).await;
     let ResponseMessage::Authentication(challenge) = challenge.message else {
         panic!("expected OPAQUE challenge");
     };

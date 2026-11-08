@@ -13,7 +13,7 @@ use mestor_protocol::{
     registration::{BACKUP_FORMAT, QUALIFICATION_SUITE},
 };
 use mestor_service_channel::BoundContext;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use std::{collections::HashMap, sync::Mutex};
 use tokio::time::{Duration, Instant};
 
@@ -193,33 +193,10 @@ pub(crate) async fn session_action(
     database
         .transaction(move |tx| {
             let now = unix_seconds()?;
-            let (scope, key, account, revision): (String, [u8; 32], [u8; 16], i64) = tx
-                .query_row(
-                    "SELECT s.scope, coalesce(s.recovery_device_public_key, d.device_public_key),
-                            s.account_id, s.credential_revision
-             FROM sessions s JOIN accounts a USING (account_id)
-             JOIN opaque_credentials c ON c.account_id = s.account_id
-             LEFT JOIN device_authorizations d ON d.account_id = s.account_id
-                  AND d.generation = s.device_generation AND d.revoked_at IS NULL
-             WHERE s.token_hash = ?1 AND s.revoked_at IS NULL
-               AND s.created_at <= ?2 AND s.expires_at > ?2 AND a.deleted_at IS NULL
-               AND s.credential_revision = c.revision AND c.suite = ?3
-               AND (s.scope = 'recovery' OR d.generation IS NOT NULL)",
-                    params![hash, now, QUALIFICATION_SUITE],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?
-                .ok_or(DbError::AuthorizationRejected)?;
-            verify_device(&key, &message, &proof).map_err(|_| DbError::AuthorizationRejected)?;
+            let live = live_session(tx, &hash, now)?;
+            verify_device(&live.key, &message, &proof).map_err(|_| DbError::AuthorizationRejected)?;
             match action {
-                SessionAction::Resume => {
-                    let scope = if scope == "device" {
-                        SessionScope::Device
-                    } else {
-                        SessionScope::Recovery
-                    };
-                    Ok(AuthenticationResponse::Resumed(scope))
-                }
+                SessionAction::Resume => Ok(AuthenticationResponse::Resumed(live.scope)),
                 SessionAction::Logout => {
                     tx.execute(
                         "UPDATE sessions SET revoked_at = ?1 WHERE token_hash = ?2",
@@ -227,30 +204,96 @@ pub(crate) async fn session_action(
                     )?;
                     Ok(AuthenticationResponse::LoggedOut)
                 }
-                SessionAction::FetchBackup if scope == "recovery" => {
-                    let account = FlowId::new(account).map_err(|_| DbError::Sqlite)?;
-                    let (ownership_key, backup_revision, credential_revision, envelope) = tx.query_row(
-                        "SELECT i.ownership_public_key, b.revision, b.credential_revision, b.encrypted_envelope
+                SessionAction::FetchBackup | SessionAction::ReplacementBackup | SessionAction::PasswordBackup
+                    if (action != SessionAction::PasswordBackup && live.scope == SessionScope::Recovery)
+                        || (action == SessionAction::PasswordBackup && live.scope == SessionScope::Device) => {
+                    let (ownership_key, backup_revision, device_generation, envelope) = tx.query_row(
+                        "SELECT i.ownership_public_key, b.revision,
+                                (SELECT max(generation) FROM device_authorizations WHERE account_id = b.account_id),
+                                b.encrypted_envelope
                          FROM identity_backups b JOIN public_identities i USING (account_id)
                          WHERE b.account_id = ?1 AND b.credential_revision = ?2 AND b.format = ?3 AND i.format = 1",
-                        params![account.as_bytes(), revision, BACKUP_FORMAT],
+                        params![live.account.as_bytes(), live.credential_revision, BACKUP_FORMAT],
                         |row| Ok((row.get(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get(3)?)),
                     ).optional()?.ok_or(DbError::AuthorizationRejected)?;
-                    Ok(AuthenticationResponse::Backup(OwnershipBackup {
-                        account, ownership_key,
+                    let mut backup = OwnershipBackup {
+                        account: live.account, ownership_key,
                         backup_revision: backup_revision.try_into().map_err(|_| DbError::Sqlite)?,
-                        credential_revision: credential_revision.try_into().map_err(|_| DbError::Sqlite)?,
+                        credential_revision: live.credential_revision.try_into().map_err(|_| DbError::Sqlite)?,
+                        device_generation: device_generation.try_into().map_err(|_| DbError::Sqlite)?,
                         envelope: Box::new(envelope),
-                    }))
+                    };
+                    if action == SessionAction::FetchBackup {
+                        backup.device_generation = 0;
+                        Ok(AuthenticationResponse::Backup(backup))
+                    } else {
+                        Ok(AuthenticationResponse::BackupForMutation(backup))
+                    }
                 }
-                SessionAction::FetchBackup => Err(DbError::AuthorizationRejected),
+                SessionAction::FetchBackup | SessionAction::ReplacementBackup | SessionAction::PasswordBackup =>
+                    Err(DbError::AuthorizationRejected),
             }
         })
         .await
         .map_err(wire_error)
 }
 
-fn wire_error(error: DbError) -> ErrorCode {
+pub(crate) struct LiveSession {
+    pub scope: SessionScope,
+    pub key: [u8; 32],
+    pub account: FlowId,
+    pub credential_revision: i64,
+}
+
+pub(crate) fn live_session(
+    tx: &Transaction<'_>,
+    hash: &[u8; 32],
+    now: i64,
+) -> Result<LiveSession, DbError> {
+    let (label, key, id, credential_revision): (String, [u8; 32], [u8; 16], i64) = tx
+        .query_row(
+            "SELECT s.scope, coalesce(s.recovery_device_public_key, d.device_public_key),
+                s.account_id, s.credential_revision
+         FROM sessions s JOIN accounts a USING (account_id)
+         JOIN opaque_credentials c ON c.account_id = s.account_id
+         LEFT JOIN device_authorizations d ON d.account_id = s.account_id
+              AND d.generation = s.device_generation AND d.revoked_at IS NULL
+         WHERE s.token_hash = ?1 AND s.revoked_at IS NULL
+           AND s.created_at <= ?2 AND s.expires_at > ?2 AND a.deleted_at IS NULL
+           AND s.credential_revision = c.revision AND c.suite = ?3
+           AND (s.scope = 'recovery' OR d.generation IS NOT NULL)",
+            params![hash, now, QUALIFICATION_SUITE],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?
+        .ok_or(DbError::AuthorizationRejected)?;
+    let scope = match label.as_str() {
+        "recovery" => SessionScope::Recovery,
+        "device" => SessionScope::Device,
+        _ => return Err(DbError::Sqlite),
+    };
+    let account = FlowId::new(id).map_err(|_| DbError::Sqlite)?;
+    Ok(LiveSession {
+        scope,
+        key,
+        account,
+        credential_revision,
+    })
+}
+
+pub(crate) fn revoke_account_sessions(
+    tx: &Transaction<'_>,
+    account: FlowId,
+    now: i64,
+) -> Result<(), DbError> {
+    tx.execute(
+        "UPDATE sessions SET revoked_at = max(?1, created_at) WHERE account_id = ?2 AND revoked_at IS NULL",
+        params![now, account.as_bytes()],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn wire_error(error: DbError) -> ErrorCode {
     match error {
         DbError::AuthorizationRejected => ErrorCode::AuthenticationRejected,
         DbError::Busy => ErrorCode::Busy,

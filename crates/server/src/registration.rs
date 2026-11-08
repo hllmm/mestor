@@ -1,5 +1,6 @@
 //! Synthetic account enrollment exercised by the private TLS test harness.
 use crate::{
+    account_changes::{PendingPassword, password_receipt, replace_device},
     captcha::{CaptchaService, check_grant, consume_grant, unix_seconds},
     db::{Database, DbError},
     login::{LoginAttempt, LoginBudget, session_action},
@@ -160,6 +161,7 @@ enum State {
         deadline: Instant,
     },
     Authenticating(Box<LoginAttempt>, Instant),
+    ChangingPassword(Box<PendingPassword>, Instant),
     Done,
 }
 
@@ -167,7 +169,7 @@ impl QualificationSession {
     pub(crate) fn awaiting_finish(&self) -> bool {
         matches!(
             self.state,
-            State::Prepared { .. } | State::Authenticating(..)
+            State::Prepared { .. } | State::Authenticating(..) | State::ChangingPassword(..)
         )
     }
 
@@ -211,6 +213,55 @@ impl QualificationSession {
                     proof,
                 },
             ) => session_action(&self.service.database, binding, action, token, proof).await,
+            (
+                State::Fresh(_, binding),
+                AuthenticationRequest::ReplaceDevice {
+                    token,
+                    change,
+                    proof,
+                },
+            ) => replace_device(&self.service.database, binding, token, change, proof).await,
+            (
+                State::Fresh(_, binding),
+                AuthenticationRequest::BeginPassword {
+                    token,
+                    begin,
+                    proof,
+                },
+            ) => {
+                let (reply, pending) = PendingPassword::start(
+                    &self.service.database,
+                    &self.service.setup,
+                    binding,
+                    token,
+                    begin,
+                    proof,
+                )
+                .await?;
+                self.state =
+                    State::ChangingPassword(Box::new(pending), Instant::now() + FINISH_DEADLINE);
+                Ok(reply)
+            }
+            (
+                State::ChangingPassword(pending, deadline),
+                AuthenticationRequest::CommitPassword {
+                    token,
+                    change,
+                    proof,
+                },
+            ) if Instant::now() < deadline => {
+                pending
+                    .finish(&self.service.database, token, change, proof)
+                    .await
+            }
+            (
+                State::Fresh(_, binding),
+                AuthenticationRequest::CommitPassword {
+                    token,
+                    change,
+                    proof,
+                },
+            ) => password_receipt(&self.service.database, binding, token, change, proof).await,
             _ => Err(ErrorCode::AuthenticationRejected),
         }
     }

@@ -56,8 +56,9 @@ pub(super) fn encrypt(
     account: FlowId,
     owner: &[u8; 32],
     seed: &[u8; 32],
+    revisions: [u64; 2],
 ) -> Result<Box<[u8; BACKUP_BYTES]>, AuthError> {
-    let aad = context(service, account, owner, [1, 1]);
+    let aad = context(service, account, owner, revisions);
     let mut data_key = Zeroizing::new([0; 32]);
     getrandom::fill(data_key.as_mut()).map_err(|_| AuthError::Entropy)?;
     let payload_key = aead::LessSafeKey::new(

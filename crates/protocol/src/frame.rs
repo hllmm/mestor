@@ -1,13 +1,14 @@
 use crate::account::{AccountRequest, FlowId, MAX_OPAQUE_BYTES, OpaqueMessage, Username};
 use crate::authentication::{
-    AuthenticationRequest, AuthenticationResponse, OwnershipBackup, SessionAction, SessionScope,
-    SessionToken,
+    AuthenticationRequest, AuthenticationResponse, DeviceReplacement, OwnershipBackup,
+    SessionAction, SessionScope, SessionToken,
 };
 use crate::captcha::{
     CaptchaRequest, CaptchaResponse, ChallengeImages, GrantToken, IMAGE_BYTES, RegistrationScope,
     Turn,
 };
 use crate::error::ErrorCode;
+use crate::password_change::{PasswordBasis, PasswordBegin, PasswordCommit};
 use crate::registration::{
     ReceiptQuery, RegisterBegin, RegisterFinish, RegisterPrepared, RegistrationRequest,
     RegistrationResponse,
@@ -155,6 +156,23 @@ impl<'a> Cursor<'a> {
         let mut bytes = [0; 8];
         bytes.copy_from_slice(self.take(8)?);
         Ok(u64::from_be_bytes(bytes))
+    }
+    fn positive_u64(&mut self) -> Result<u64, ErrorCode> {
+        let value = self.u64()?;
+        if value == 0 {
+            return Err(ErrorCode::MalformedPayload);
+        }
+        Ok(value)
+    }
+    fn password_basis(&mut self) -> Result<PasswordBasis, ErrorCode> {
+        Ok(PasswordBasis {
+            operation: self.flow()?,
+            account: self.flow()?,
+            device_key: self.fixed()?,
+            generation: self.positive_u64()?,
+            backup_revision: self.positive_u64()?,
+            credential_revision: self.positive_u64()?,
+        })
     }
     fn flow(&mut self) -> Result<FlowId, ErrorCode> {
         FlowId::new(self.fixed()?)
@@ -326,13 +344,49 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                 device_key: reader.fixed()?,
                 proof: reader.fixed()?,
             }),
-            0x132..=0x134 => RequestMessage::Authentication(AuthenticationRequest::Session {
-                action: match kind {
-                    0x132 => SessionAction::Resume,
-                    0x133 => SessionAction::Logout,
-                    _ => SessionAction::FetchBackup,
-                },
+            0x132..=0x134 | 0x136 | 0x139 => {
+                RequestMessage::Authentication(AuthenticationRequest::Session {
+                    action: match kind {
+                        0x132 => SessionAction::Resume,
+                        0x133 => SessionAction::Logout,
+                        0x134 => SessionAction::FetchBackup,
+                        0x136 => SessionAction::PasswordBackup,
+                        _ => SessionAction::ReplacementBackup,
+                    },
+                    token: SessionToken::new(reader.fixed()?)?,
+                    proof: reader.fixed()?,
+                })
+            }
+            0x135 => RequestMessage::Authentication(AuthenticationRequest::ReplaceDevice {
                 token: SessionToken::new(reader.fixed()?)?,
+                change: DeviceReplacement {
+                    operation: reader.flow()?,
+                    account: reader.flow()?,
+                    expected_generation: reader.positive_u64()?,
+                    backup_revision: reader.positive_u64()?,
+                    credential_revision: reader.positive_u64()?,
+                    device_key: reader.fixed()?,
+                    ownership_proof: reader.fixed()?,
+                },
+                proof: reader.fixed()?,
+            }),
+            0x137 => RequestMessage::Authentication(AuthenticationRequest::BeginPassword {
+                token: SessionToken::new(reader.fixed()?)?,
+                begin: PasswordBegin {
+                    basis: reader.password_basis()?,
+                    opaque: reader.opaque()?,
+                    ownership_proof: reader.fixed()?,
+                },
+                proof: reader.fixed()?,
+            }),
+            0x138 => RequestMessage::Authentication(AuthenticationRequest::CommitPassword {
+                token: SessionToken::new(reader.fixed()?)?,
+                change: PasswordCommit {
+                    basis: reader.password_basis()?,
+                    upload: reader.opaque()?,
+                    backup: Box::new(reader.fixed()?),
+                    ownership_proof: reader.fixed()?,
+                },
                 proof: reader.fixed()?,
             }),
             _ => return Err(ErrorCode::UnknownMessage),
@@ -400,22 +454,38 @@ pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
                 reader.session_scope()?,
             )),
             0x8133 => ResponseMessage::Authentication(AuthenticationResponse::LoggedOut),
-            0x8134 => {
+            0x8134 | 0x8136 => {
                 let account = reader.flow()?;
                 let ownership_key = reader.fixed()?;
-                let backup_revision = reader.u64()?;
-                let credential_revision = reader.u64()?;
-                if backup_revision == 0 || credential_revision == 0 {
-                    return Err(ErrorCode::MalformedPayload);
-                }
-                ResponseMessage::Authentication(AuthenticationResponse::Backup(OwnershipBackup {
+                let backup_revision = reader.positive_u64()?;
+                let credential_revision = reader.positive_u64()?;
+                let backup = OwnershipBackup {
                     account,
                     ownership_key,
                     backup_revision,
                     credential_revision,
+                    device_generation: if kind == 0x8136 {
+                        reader.positive_u64()?
+                    } else {
+                        0
+                    },
                     envelope: Box::new(reader.fixed()?),
-                }))
+                };
+                ResponseMessage::Authentication(if kind == 0x8136 {
+                    AuthenticationResponse::BackupForMutation(backup)
+                } else {
+                    AuthenticationResponse::Backup(backup)
+                })
             }
+            0x8135 => ResponseMessage::Authentication(AuthenticationResponse::DeviceReplaced(
+                reader.positive_u64()?,
+            )),
+            0x8137 => ResponseMessage::Authentication(AuthenticationResponse::PasswordPrepared(
+                reader.opaque()?,
+            )),
+            0x8138 => ResponseMessage::Authentication(AuthenticationResponse::PasswordChanged(
+                reader.positive_u64()?,
+            )),
             0x80ff => ResponseMessage::Error(
                 ErrorCode::from_wire(reader.u16()?).ok_or(ErrorCode::MalformedPayload)?,
             ),
@@ -488,6 +558,17 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
                 action: SessionAction::FetchBackup,
                 ..
             } => 0x134,
+            AuthenticationRequest::ReplaceDevice { .. } => 0x135,
+            AuthenticationRequest::Session {
+                action: SessionAction::PasswordBackup,
+                ..
+            } => 0x136,
+            AuthenticationRequest::BeginPassword { .. } => 0x137,
+            AuthenticationRequest::CommitPassword { .. } => 0x138,
+            AuthenticationRequest::Session {
+                action: SessionAction::ReplacementBackup,
+                ..
+            } => 0x139,
         },
         RequestMessage::Account(account) => match account {
             AccountRequest::RegisterStart { .. } => 0x100,
@@ -540,6 +621,29 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
             out.extend_from_slice(&query.request_digest);
         }
         RequestMessage::Authentication(request) => match request {
+            AuthenticationRequest::BeginPassword {
+                token,
+                begin,
+                proof,
+            } => {
+                out.extend_from_slice(token.as_bytes());
+                put_password_basis(&mut out, &begin.basis)?;
+                put_opaque(&mut out, &begin.opaque);
+                out.extend_from_slice(&begin.ownership_proof);
+                out.extend_from_slice(proof);
+            }
+            AuthenticationRequest::CommitPassword {
+                token,
+                change,
+                proof,
+            } => {
+                out.extend_from_slice(token.as_bytes());
+                put_password_basis(&mut out, &change.basis)?;
+                put_opaque(&mut out, &change.upload);
+                out.extend_from_slice(change.backup.as_ref());
+                out.extend_from_slice(&change.ownership_proof);
+                out.extend_from_slice(proof);
+            }
             AuthenticationRequest::Begin { username, opaque } => {
                 put_username(&mut out, username);
                 put_opaque(&mut out, opaque);
@@ -555,6 +659,30 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
             }
             AuthenticationRequest::Session { token, proof, .. } => {
                 out.extend_from_slice(token.as_bytes());
+                out.extend_from_slice(proof);
+            }
+            AuthenticationRequest::ReplaceDevice {
+                token,
+                change,
+                proof,
+            } => {
+                if [
+                    change.expected_generation,
+                    change.backup_revision,
+                    change.credential_revision,
+                ]
+                .contains(&0)
+                {
+                    return Err(ErrorCode::MalformedPayload);
+                }
+                out.extend_from_slice(token.as_bytes());
+                out.extend_from_slice(change.operation.as_bytes());
+                out.extend_from_slice(change.account.as_bytes());
+                out.extend_from_slice(&change.expected_generation.to_be_bytes());
+                out.extend_from_slice(&change.backup_revision.to_be_bytes());
+                out.extend_from_slice(&change.credential_revision.to_be_bytes());
+                out.extend_from_slice(&change.device_key);
+                out.extend_from_slice(&change.ownership_proof);
                 out.extend_from_slice(proof);
             }
         },
@@ -596,6 +724,10 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
             AuthenticationResponse::Resumed(_) => 0x8132,
             AuthenticationResponse::LoggedOut => 0x8133,
             AuthenticationResponse::Backup(_) => 0x8134,
+            AuthenticationResponse::BackupForMutation(_) => 0x8136,
+            AuthenticationResponse::DeviceReplaced(_) => 0x8135,
+            AuthenticationResponse::PasswordPrepared(_) => 0x8137,
+            AuthenticationResponse::PasswordChanged(_) => 0x8138,
         },
     };
     if response.request_id == 0 && !matches!(response.message, ResponseMessage::Error(_)) {
@@ -647,19 +779,53 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
             }
             AuthenticationResponse::Resumed(scope) => out.push(*scope as u8),
             AuthenticationResponse::LoggedOut => {}
-            AuthenticationResponse::Backup(backup) => {
-                if backup.backup_revision == 0 || backup.credential_revision == 0 {
+            AuthenticationResponse::Backup(backup)
+            | AuthenticationResponse::BackupForMutation(backup) => {
+                let for_mutation = kind == 0x8136;
+                if [backup.backup_revision, backup.credential_revision].contains(&0)
+                    || (for_mutation != (backup.device_generation != 0))
+                {
                     return Err(ErrorCode::MalformedPayload);
                 }
                 out.extend_from_slice(backup.account.as_bytes());
                 out.extend_from_slice(&backup.ownership_key);
                 out.extend_from_slice(&backup.backup_revision.to_be_bytes());
                 out.extend_from_slice(&backup.credential_revision.to_be_bytes());
+                if for_mutation {
+                    out.extend_from_slice(&backup.device_generation.to_be_bytes());
+                }
                 out.extend_from_slice(backup.envelope.as_ref());
+            }
+            AuthenticationResponse::PasswordPrepared(opaque) => put_opaque(&mut out, opaque),
+            AuthenticationResponse::DeviceReplaced(generation)
+            | AuthenticationResponse::PasswordChanged(generation) => {
+                if *generation == 0 {
+                    return Err(ErrorCode::MalformedPayload);
+                }
+                out.extend_from_slice(&generation.to_be_bytes());
             }
         },
     }
     finish(out)
+}
+
+fn put_password_basis(out: &mut Vec<u8>, basis: &PasswordBasis) -> Result<(), ErrorCode> {
+    if [
+        basis.generation,
+        basis.backup_revision,
+        basis.credential_revision,
+    ]
+    .contains(&0)
+    {
+        return Err(ErrorCode::MalformedPayload);
+    }
+    out.extend_from_slice(basis.operation.as_bytes());
+    out.extend_from_slice(basis.account.as_bytes());
+    out.extend_from_slice(&basis.device_key);
+    out.extend_from_slice(&basis.generation.to_be_bytes());
+    out.extend_from_slice(&basis.backup_revision.to_be_bytes());
+    out.extend_from_slice(&basis.credential_revision.to_be_bytes());
+    Ok(())
 }
 
 fn validate_hello_response(

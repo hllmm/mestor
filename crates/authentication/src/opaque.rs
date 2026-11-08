@@ -23,6 +23,7 @@ use zeroize::Zeroizing;
 mod login;
 #[cfg(test)]
 mod tests;
+pub use login::PasswordChange;
 pub use login::{
     ClientLoginExchange, ClientSession, LoginCompletion, PendingLogin, RecoveredOwnership,
     verify_device,
@@ -95,16 +96,28 @@ impl QualificationSetup {
         let mut id = [0; 16];
         getrandom::fill(&mut id).map_err(|_| AuthError::Entropy)?;
         let account = FlowId::new(id).map_err(|_| AuthError::Entropy)?;
-        let request = RegistrationRequest::deserialize(begin.opaque.as_bytes())
-            .map_err(|_| AuthError::Opaque)?;
-        let response = ServerRegistration::<Suite>::start(&self.0, request, account.as_bytes())
-            .map_err(|_| AuthError::Opaque)?;
         Ok(RegisterPrepared {
             account,
             channel,
-            opaque: OpaqueMessage::new(response.message.serialize().as_slice())
-                .map_err(|_| AuthError::Opaque)?,
+            opaque: self.registration_response(binding, account, &begin.opaque)?,
         })
+    }
+
+    /// The caller must authorize registration for this existing credential ID.
+    pub fn registration_response(
+        &self,
+        binding: &BoundContext,
+        account: FlowId,
+        opaque: &OpaqueMessage,
+    ) -> Result<OpaqueMessage, AuthError> {
+        binding
+            .verify_server_key(&self.public_key())
+            .map_err(|_| AuthError::Channel)?;
+        let request =
+            RegistrationRequest::deserialize(opaque.as_bytes()).map_err(|_| AuthError::Opaque)?;
+        let response = ServerRegistration::<Suite>::start(&self.0, request, account.as_bytes())
+            .map_err(|_| AuthError::Opaque)?;
+        OpaqueMessage::new(response.message.serialize().as_slice()).map_err(|_| AuthError::Opaque)
     }
 }
 
@@ -119,9 +132,22 @@ pub fn credential_record(finish: &RegisterFinish) -> Result<Vec<u8>, AuthError> 
             &finish.device_authorization,
         )
         .map_err(|_| AuthError::Identity)?;
-    let upload = RegistrationUpload::<Suite>::deserialize(finish.upload.as_bytes())
+    registration_record(&finish.upload)
+}
+
+pub fn registration_record(upload: &OpaqueMessage) -> Result<Vec<u8>, AuthError> {
+    let upload = RegistrationUpload::<Suite>::deserialize(upload.as_bytes())
         .map_err(|_| AuthError::Opaque)?;
     Ok(ServerRegistration::finish(upload).serialize().to_vec())
+}
+
+fn new_password_bytes(password: &str) -> Result<Zeroizing<Vec<u8>>, AuthError> {
+    if password.len() > MAX_PASSWORD_BYTES
+        || password.chars().take(MIN_REGISTRATION_SCALARS).count() < MIN_REGISTRATION_SCALARS
+    {
+        return Err(AuthError::PasswordPolicy);
+    }
+    Ok(Zeroizing::new(password.as_bytes().to_vec()))
 }
 
 pub struct ClientEnrollment {
@@ -139,12 +165,7 @@ impl ClientEnrollment {
         username: Username,
         password: &str,
     ) -> Result<Self, AuthError> {
-        if password.len() > MAX_PASSWORD_BYTES
-            || password.chars().take(MIN_REGISTRATION_SCALARS).count() < MIN_REGISTRATION_SCALARS
-        {
-            return Err(AuthError::PasswordPolicy);
-        }
-        let password = Zeroizing::new(password.as_bytes().to_vec());
+        let password = new_password_bytes(password)?;
         let start = ClientRegistration::<Suite>::start(&mut rng()?, &password)
             .map_err(|_| AuthError::Opaque)?;
         let request = RegisterBegin {
@@ -214,6 +235,7 @@ impl ClientEnrollment {
             response.account,
             &ownership_key,
             &ownership_seed,
+            [1, 1],
         )?;
         let finish = RegisterFinish {
             account: response.account,

@@ -4,5 +4,6 @@ pub mod authentication;
 pub mod captcha;
 pub mod error;
 pub mod frame;
+pub mod password_change;
 pub mod registration;
 pub mod session;

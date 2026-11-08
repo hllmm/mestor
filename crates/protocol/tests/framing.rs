@@ -1,4 +1,5 @@
 use mestor_protocol::account::*;
+use mestor_protocol::authentication::{AuthenticationResponse, OwnershipBackup};
 use mestor_protocol::captcha::RegistrationScope;
 use mestor_protocol::error::ErrorCode;
 use mestor_protocol::frame::*;
@@ -83,6 +84,41 @@ fn forward_minor_range_negotiates_existing_format() {
             ..
         }
     ));
+}
+
+#[test]
+fn read_only_backup_stays_compatible_and_mutations_have_a_separate_generation() {
+    let fixture = fixture(include_str!(
+        "../../../tests/fixtures/protocol/v1_ownership_backup.hex"
+    ));
+    let mut backup = OwnershipBackup {
+        account: FlowId::new([0x11; 16]).unwrap(),
+        ownership_key: [0x22; 32],
+        backup_revision: 1,
+        credential_revision: 2,
+        device_generation: 0,
+        envelope: Box::new([0x33; 121]),
+    };
+    let read_only = Response {
+        request_id: 2,
+        version: CURRENT_VERSION,
+        message: ResponseMessage::Authentication(AuthenticationResponse::Backup(backup.clone())),
+    };
+    assert_eq!(encode_response(&read_only).unwrap(), fixture);
+    assert_eq!(decode_response(&fixture).unwrap(), read_only);
+    backup.device_generation = 3;
+    let mut changed = Response {
+        message: ResponseMessage::Authentication(AuthenticationResponse::BackupForMutation(
+            backup.clone(),
+        )),
+        ..read_only
+    };
+    let bytes = encode_response(&changed).unwrap();
+    assert_eq!(bytes.len(), fixture.len() + 8);
+    assert_eq!(&bytes[20..22], &[0x81, 0x36]);
+    assert_eq!(decode_response(&bytes).unwrap(), changed);
+    changed.message = ResponseMessage::Authentication(AuthenticationResponse::Backup(backup));
+    assert_eq!(encode_response(&changed), Err(ErrorCode::MalformedPayload));
 }
 
 #[test]
