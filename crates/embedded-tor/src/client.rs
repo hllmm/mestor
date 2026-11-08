@@ -134,6 +134,33 @@ impl std::fmt::Debug for EmbeddedTor {
     }
 }
 
+/// Open reusable mailbox exchanges through the same verified onion transport
+/// used for account operations.
+pub struct TorMailboxConnector<'a> {
+    pub tor: &'a EmbeddedTor,
+    pub endpoint: &'a mestor_service_channel::ClientEndpoint,
+}
+
+impl mestor_service_channel::MailboxConnector for TorMailboxConnector<'_> {
+    type Stream = DataStream;
+
+    async fn connect(
+        &self,
+    ) -> Result<
+        mestor_service_channel::VerifiedChannel<Self::Stream>,
+        mestor_service_channel::MailboxFailure,
+    > {
+        use mestor_service_channel::MailboxFailure;
+        self.tor
+            .connect_authenticated(self.endpoint)
+            .await
+            .map_err(|error| match error {
+                TorError::ServiceChannel(_) => MailboxFailure::Trust,
+                _ => MailboxFailure::Offline,
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

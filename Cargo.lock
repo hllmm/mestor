@@ -4552,6 +4552,7 @@ dependencies = [
  "libsignal-protocol",
  "mestor-contacts",
  "mestor-protocol",
+ "mestor-service-channel",
  "rand 0.9.5",
  "ring",
  "rusqlite",

@@ -194,6 +194,7 @@ enum State {
     ChangingPassword(Box<PendingPassword>, Instant),
     RecoveryChallenge(Box<OpenReset>, Instant),
     ResettingPassword(Box<PendingReset>, Instant),
+    Mailbox,
     Done,
 }
 
@@ -203,12 +204,21 @@ impl QualificationSession {
         limits: Limits,
         request: MailboxRequest,
     ) -> Result<MailboxResponse, ErrorCode> {
-        let State::Fresh(_, binding) = std::mem::replace(&mut self.state, State::Done) else {
-            return Err(ErrorCode::UnexpectedMessage);
+        let signed = matches!(request, MailboxRequest::Manage { .. });
+        let binding = match std::mem::replace(&mut self.state, State::Done) {
+            State::Fresh(_, binding) if signed => Some(binding),
+            State::Fresh(..) | State::Mailbox if !signed => {
+                self.state = State::Mailbox;
+                None
+            }
+            _ => return Err(ErrorCode::UnexpectedMessage),
         };
         mailbox::handle(&self.service.database, limits, binding, request).await
     }
 
+    pub(crate) fn mailbox_only(&self) -> bool {
+        matches!(self.state, State::Mailbox)
+    }
     pub(crate) fn awaiting_finish(&self) -> bool {
         matches!(
             self.state,

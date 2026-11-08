@@ -11,6 +11,8 @@ async-trait = "=0.1.92"
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal.git", tag = "v0.106.2" }
 mestor-contacts = { path = "../contacts" }
 mestor-protocol = { path = "../protocol" }
+mestor-service-channel = { path = "../service-channel" }
+tokio = { version = "=1.54.1", features = ["sync", "time", "macros"] }
 rand09 = { package = "rand", version = "=0.9.5" }
 ring = "=0.17.14"
 rusqlite = { version = "=0.40.2", features = ["bundled"] }

@@ -29,7 +29,7 @@ use mestor_service_channel::BoundContext;
 pub(crate) async fn handle(
     database: &Database,
     limits: Limits,
-    binding: BoundContext,
+    binding: Option<BoundContext>,
     request: MailboxRequest,
 ) -> Result<MailboxResponse, ErrorCode> {
     database
@@ -40,7 +40,10 @@ pub(crate) async fn handle(
                     token,
                     action,
                     proof,
-                } => capability::manage(tx, &binding, &token, action, &proof, now),
+                } => {
+                    let binding = binding.as_ref().ok_or(DbError::AuthorizationRejected)?;
+                    capability::manage(tx, binding, &token, action, &proof, now)
+                }
                 MailboxRequest::Submit {
                     capability,
                     submission,

@@ -294,7 +294,7 @@ async fn protocol_connection(
                         result = timeout(config.frame_timeout, qualification.mailbox(config.mailbox_limits, request)) =>
                             result.unwrap_or(Err(ErrorCode::Timeout)),
                     };
-                    registration_done = true;
+                    registration_done = !qualification.mailbox_only();
                     match result {
                         Ok(message) => Response {
                             request_id,

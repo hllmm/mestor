@@ -4,7 +4,7 @@ mod client;
 mod config;
 mod storage;
 
-pub use client::{EmbeddedTor, initialize_crypto_provider};
+pub use client::{EmbeddedTor, TorMailboxConnector, initialize_crypto_provider};
 pub use config::{OnionService, TorConfig};
 
 /// Prepare/validate the dedicated private Tor root before native app metadata

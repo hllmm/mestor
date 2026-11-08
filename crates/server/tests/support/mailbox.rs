@@ -855,3 +855,126 @@ async fn published_prekeys_are_claimed_once_and_retried_across_restart() {
     assert_eq!(run(&server, claim(&writer, winner)).await, DENIED);
     server.finish().await;
 }
+
+#[tokio::test]
+async fn reusable_tls_mailbox_stream_checks_revocation_for_each_request() {
+    use mestor_service_channel::{MailboxConnection, MailboxConnector, MailboxFailure};
+    use std::cell::Cell;
+
+    struct Connector<'a> {
+        server: &'a Running,
+        connections: &'a Cell<u32>,
+    }
+
+    impl MailboxConnector for Connector<'_> {
+        type Stream = TcpStream;
+
+        async fn connect(&self) -> Result<VerifiedChannel<TcpStream>, MailboxFailure> {
+            self.connections.set(self.connections.get() + 1);
+            let tcp = TcpStream::connect(self.server.address)
+                .await
+                .map_err(|_| MailboxFailure::Offline)?;
+            self.server
+                .client
+                .connect(tcp)
+                .await
+                .map_err(|_| MailboxFailure::Trust)
+        }
+    }
+
+    let server = Running::start().await;
+    let enrolled = enroll(&server).await;
+    let (_, seed) = enrolled.private_seeds();
+    let owner = login(&server, seed, SessionScope::Device).await;
+    let (writer, reader, acker) = (capability(71), capability(72), capability(73));
+    let route = id(9);
+    for (scope, cap) in [
+        (Scope::Contact(route), &writer),
+        (Scope::Fetch, &reader),
+        (Scope::Ack, &acker),
+    ] {
+        install(&server, &owner, seed, scope, cap).await;
+    }
+    let connections = Cell::new(0);
+    let mut mailbox = MailboxConnection::new(Connector {
+        server: &server,
+        connections: &connections,
+    });
+    let time = now();
+    let mut receipts = Vec::new();
+    for n in 1..=9 {
+        let reply = mailbox
+            .request(submit(&writer, n, time, vec![n; MAX_ENVELOPE_BYTES]))
+            .await
+            .unwrap();
+        let MailboxResponse::Submitted(receipt) = reply else {
+            panic!("expected submission receipt")
+        };
+        receipts.push(receipt);
+    }
+    let MailboxResponse::Page(first) = mailbox.request(fetch(&reader, 0)).await.unwrap() else {
+        panic!("expected mailbox page")
+    };
+    assert!(first.more());
+    assert_eq!(first.items().len(), 8);
+    let MailboxResponse::Page(second) = mailbox
+        .request(fetch(&reader, receipts[7].sequence))
+        .await
+        .unwrap()
+    else {
+        panic!("expected mailbox page")
+    };
+    assert_eq!(second.items()[0].receipt, receipts[8]);
+    assert_eq!(
+        mailbox.request(ack(&acker, &receipts[0])).await,
+        Ok(MailboxResponse::Acked)
+    );
+    assert_eq!(connections.get(), 1);
+
+    assert_eq!(
+        manage(
+            &server,
+            &owner,
+            seed,
+            ManageAction::Block { contact: route }
+        )
+        .await,
+        MANAGED
+    );
+    assert_eq!(
+        mailbox.request(submit(&writer, 10, time, vec![1])).await,
+        Err(MailboxFailure::Server(ErrorCode::MailboxUnavailable))
+    );
+    assert_eq!(connections.get(), 1);
+    mailbox.disconnect();
+    assert!(matches!(
+        mailbox.request(fetch(&reader, 0)).await,
+        Ok(MailboxResponse::Page(_))
+    ));
+    assert_eq!(connections.get(), 2);
+    let mut scoped = server.connect().await;
+    let signed = owner
+        .mailbox_request(
+            scoped.take_context().unwrap(),
+            ManageAction::Revoke {
+                digest: reader.digest(),
+            },
+            seed,
+        )
+        .unwrap();
+    assert!(matches!(
+        call(&mut scoped, fetch(&reader, 0)).await,
+        ResponseMessage::Mailbox(MailboxResponse::Page(_))
+    ));
+    send(&mut scoped, &request(3, RequestMessage::Mailbox(signed))).await;
+    assert_eq!(
+        response(&mut scoped).await.message,
+        ResponseMessage::Error(ErrorCode::UnexpectedMessage)
+    );
+    assert!(matches!(
+        run(&server, fetch(&reader, 0)).await,
+        ResponseMessage::Mailbox(MailboxResponse::Page(_))
+    ));
+    drop(mailbox);
+    server.finish().await;
+}

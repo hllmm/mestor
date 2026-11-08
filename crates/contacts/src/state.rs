@@ -216,6 +216,19 @@ impl Store {
             .await
             .map(|invite| OpenedInvitation(invite, peer.clone()))
     }
+    pub fn peers(&self) -> Result<Vec<(Identity, Contact)>, Error> {
+        let mut query = self
+            .connection
+            .prepare("SELECT peer FROM contacts ORDER BY peer")?;
+        let rows = query.query_map([], |row| row.get::<_, [u8; 16]>(0))?;
+        rows.map(|row| {
+            let peer = FlowId::new(row?).map_err(|_| Error::Storage)?;
+            let identity = self.peer_identity(peer)?.ok_or(Error::Storage)?;
+            let contact = self.contact(peer)?.ok_or(Error::Storage)?;
+            Ok((identity, contact))
+        })
+        .collect()
+    }
     pub fn peer_identity(&self, peer: FlowId) -> Result<Option<Identity>, Error> {
         let row = self.connection.query_row(
             "SELECT ownership_key, generation, messaging_key, authorization FROM contacts WHERE peer = ?1",

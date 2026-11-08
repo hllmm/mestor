@@ -1,9 +1,11 @@
 //! TLS service authentication and one-use channel-binding data; not account auth.
 mod binding;
+mod mailbox;
 mod tls;
 mod trust;
 
 pub use binding::BoundContext;
+pub use mailbox::{MailboxConnection, MailboxConnector, MailboxFailure};
 pub use tls::{ClientEndpoint, ServerEndpoint, VerifiedChannel};
 pub use trust::{MAX_CERTIFICATE_BYTES, MAX_KEY_BYTES, ServiceTrust, read_bounded};
 

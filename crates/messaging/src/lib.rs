@@ -2,9 +2,10 @@ mod crypto_adapter;
 mod prekeys;
 mod protection;
 mod store;
+pub mod sync;
 
 pub use prekeys::{Publication, claimed_bundle};
-pub use store::{Ack, Messaging, PendingSend, Receive, SendState, message_route};
+pub use store::{Ack, DeliveryStatus, Messaging, PendingSend, Receive, SendState, message_route};
 
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 

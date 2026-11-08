@@ -18,6 +18,7 @@ struct Fixture {
     pair: IdentityKeyPair,
     identity: Identity,
     number: u8,
+    proof: [u8; 64],
 }
 
 impl Fixture {
@@ -41,6 +42,7 @@ impl Fixture {
             pair,
             identity,
             number,
+            proof: proof.as_ref().try_into().unwrap(),
         }
     }
 
@@ -58,8 +60,8 @@ impl Fixture {
         let peer_key = peer.identity.messaging_key().serialize();
         db.execute(
             "INSERT INTO contacts(peer, ownership_key, messaging_key, generation, authorization, state)
-             VALUES (?1, ?2, ?3, 1, zeroblob(64), 4)",
-            params![peer.identity.account().as_bytes(), peer.identity.owner_key(), peer_key.as_ref()],
+             VALUES (?1, ?2, ?3, 1, ?4, 4)",
+            params![peer.identity.account().as_bytes(), peer.identity.owner_key(), peer_key.as_ref(), peer.proof],
         ).unwrap();
         Messaging::open(
             &path,
@@ -140,7 +142,7 @@ async fn crash_child() {
                 _ => {}
             }
             let envelope = Envelope::new(fs::read(root.join("upload.bin")).unwrap()).unwrap();
-            bob.receive(&a.identity, &delivery(1, envelope))
+            bob.receive_at(&a.identity, &delivery(1, envelope), NOW)
                 .await
                 .unwrap();
         }
@@ -277,7 +279,7 @@ async fn process_exit_keeps_ratchet_prekeys_history_and_retry_records_atomic() {
         Err(Error::PrekeyUsed)
     ));
     let before = saved_session(&bob);
-    let replay = bob.receive(&a.identity, &packet).await.unwrap();
+    let replay = bob.receive_at(&a.identity, &packet, NOW).await.unwrap();
     assert!(!replay.inserted);
     assert_eq!(bob.pending_acks().unwrap(), [replay.ack]);
     crash(root, "ack_receipt");
@@ -286,11 +288,19 @@ async fn process_exit_keeps_ratchet_prekeys_history_and_retry_records_atomic() {
     assert!(bob.pending_acks().unwrap().is_empty());
     drop(bob);
     let mut bob = b.reopen(root);
-    assert_eq!(bob.receive(&a.identity, &packet).await.unwrap(), replay);
+    assert_eq!(
+        bob.receive_at(&a.identity, &packet, NOW).await.unwrap(),
+        replay
+    );
     assert_eq!(saved_session(&bob), before);
     assert_eq!(bob.pending_acks().unwrap(), [replay.ack]);
     let copied = delivery(2, packet.envelope.clone());
-    assert!(!bob.receive(&a.identity, &copied).await.unwrap().inserted);
+    assert!(
+        !bob.receive_at(&a.identity, &copied, NOW)
+            .await
+            .unwrap()
+            .inserted
+    );
     assert_eq!(saved_session(&bob), before);
 
     for name in [
@@ -358,21 +368,26 @@ async fn offline_crossed_initiations_and_reordered_text_survive_reopen() {
     let mut tampered = to_b[1].envelope.as_bytes().to_vec();
     *tampered.last_mut().unwrap() ^= 1;
     let invalid = delivery(7, Envelope::new(tampered).unwrap());
-    assert!(bob.receive(&a.identity, &invalid).await.is_err());
+    assert!(bob.receive_at(&a.identity, &invalid, NOW).await.is_err());
     assert!(bob.pending_acks().unwrap().is_empty());
     let late = delivery(8, to_b[1].envelope.clone());
-    assert!(bob.receive(&a.identity, &late).await.unwrap().inserted);
+    assert!(
+        bob.receive_at(&a.identity, &late, NOW)
+            .await
+            .unwrap()
+            .inserted
+    );
     drop(bob);
     let (mut alice, mut bob) = (a.reopen(root), b.reopen(root));
     assert!(
-        bob.receive(&a.identity, &delivery(9, to_b[0].envelope.clone()))
+        bob.receive_at(&a.identity, &delivery(9, to_b[0].envelope.clone()), NOW)
             .await
             .unwrap()
             .inserted
     );
     assert!(
         alice
-            .receive(&b.identity, &delivery(10, to_a.envelope))
+            .receive_at(&b.identity, &delivery(10, to_a.envelope), NOW)
             .await
             .unwrap()
             .inserted
@@ -425,3 +440,124 @@ async fn prekey_pool_limits_issuance_and_retries_existing_bundle() {
         Err(Error::PrekeyUsed)
     ));
 }
+
+#[tokio::test]
+async fn mailbox_acks_and_authenticated_receipts_advance_distinct_states() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (a, b) = (Fixture::new(1), Fixture::new(2));
+    let (mut alice, mut bob) = (a.provision(root, &b), b.provision(root, &a));
+    let publication = bob.reserve_publication(id(60), NOW).await.unwrap();
+    let bundle = crate::claimed_bundle(&publication.bundle, &b.identity).unwrap();
+    alice.initiate(&b.identity, &bundle, NOW).await.unwrap();
+    let message = id(61);
+    let status = |alice: &Messaging| alice.delivery_status(id(2), message).unwrap().unwrap();
+    alice
+        .queue_text(&b.identity, message, TEXT, NOW)
+        .await
+        .unwrap();
+    assert_eq!(status(&alice), DeliveryStatus::Sending);
+    let send = alice.pending_sends(&b.identity).unwrap().remove(0);
+    let offline = NOW + 4 * 24 * 60 * 60;
+    let mut packet = delivery(1, send.envelope);
+    packet.receipt.expires_at = offline + 100;
+    alice
+        .record_uploaded(send.message, &packet.receipt)
+        .unwrap();
+    assert_eq!(status(&alice), DeliveryStatus::Queued);
+
+    let before = bob.mailbox_access().unwrap();
+    assert!(
+        bob.receive_at(&a.identity, &packet, offline)
+            .await
+            .unwrap()
+            .inserted
+    );
+    assert!(!bob.mark_read(&a.identity, message, offline).await.unwrap());
+    let ack = bob.pending_acks().unwrap().remove(0);
+    bob.confirm_ack(ack).unwrap();
+    assert_eq!(status(&alice), DeliveryStatus::Queued);
+    drop(bob);
+    bob = b.reopen(root);
+    assert_eq!(bob.mailbox_access().unwrap(), before);
+    assert!(
+        !bob.receive_at(&a.identity, &packet, offline)
+            .await
+            .unwrap()
+            .inserted
+    );
+    let receipts = bob.pending_receipts(&a.identity).unwrap();
+    assert_eq!(receipts.len(), 1);
+    let mut received_receipt = delivery(2, receipts[0].envelope.clone());
+    received_receipt.receipt.expires_at = offline + 200;
+    assert!(
+        !alice
+            .receive_at(&b.identity, &received_receipt, offline)
+            .await
+            .unwrap()
+            .inserted
+    );
+    assert_eq!(status(&alice), DeliveryStatus::Delivered);
+    assert!(alice.pending_receipts(&b.identity).unwrap().is_empty());
+    assert_eq!(alice.pending_acks().unwrap()[0].sequence, 2);
+    bob.record_receipt_uploaded(receipts[0].message, &received_receipt.receipt)
+        .unwrap();
+
+    bob.set_read_receipts(true).unwrap();
+    assert!(bob.mark_read(&a.identity, message, offline).await.unwrap());
+    assert!(!bob.mark_read(&a.identity, message, offline).await.unwrap());
+    let read = bob.pending_receipts(&a.identity).unwrap().remove(0);
+    alice
+        .receive_at(&b.identity, &delivery(3, read.envelope), offline)
+        .await
+        .unwrap();
+    bob.set_read_receipts(false).unwrap();
+    assert!(bob.pending_receipts(&a.identity).unwrap().is_empty());
+    assert!(!bob.mark_read(&a.identity, message, offline).await.unwrap());
+    assert_eq!(status(&alice), DeliveryStatus::Read);
+    drop(alice);
+    let mut alice = a.reopen(root);
+    assert_eq!(status(&alice), DeliveryStatus::Read);
+    assert!(
+        !alice
+            .receive_at(&b.identity, &received_receipt, offline)
+            .await
+            .unwrap()
+            .inserted
+    );
+    assert_eq!(status(&alice), DeliveryStatus::Read);
+    assert!(alice.pending_receipts(&b.identity).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn expired_outbox_stops_retries_without_losing_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let (a, b) = (Fixture::new(1), Fixture::new(2));
+    let (mut alice, mut bob) = (a.provision(temp.path(), &b), b.provision(temp.path(), &a));
+    let publication = bob.reserve_publication(id(60), NOW).await.unwrap();
+    let bundle = crate::claimed_bundle(&publication.bundle, &b.identity).unwrap();
+    alice.initiate(&b.identity, &bundle, NOW).await.unwrap();
+    let message = id(61);
+    alice
+        .queue_text(&b.identity, message, TEXT, NOW)
+        .await
+        .unwrap();
+    let expires = NOW + mestor_protocol::mailbox::RETRY_SECONDS;
+    alice.expire_pending(expires).unwrap();
+    assert!(alice.pending_sends(&b.identity).unwrap().is_empty());
+    assert_eq!(
+        alice.delivery_status(id(2), message).unwrap(),
+        Some(DeliveryStatus::Expired)
+    );
+    assert_eq!(
+        alice.queue_text(&b.identity, message, TEXT, expires).await,
+        Ok(SendState::Expired)
+    );
+    assert_eq!(
+        alice.text(id(2), message, true).unwrap().unwrap().as_str(),
+        TEXT
+    );
+}
+
+#[path = "sync_tests.rs"]
+mod sync_tests;

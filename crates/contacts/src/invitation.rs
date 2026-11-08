@@ -64,6 +64,13 @@ pub struct SignalStores<'a> {
     pub kyber_prekeys: &'a mut dyn KyberPreKeyStore,
 }
 
+fn signal_failure(error: SignalProtocolError) -> Error {
+    match error {
+        SignalProtocolError::ApplicationCallbackError(..) => Error::Storage,
+        SignalProtocolError::UntrustedIdentity(_) => Error::IdentityChanged,
+        _ => Error::Encryption,
+    }
+}
 impl SignalStores<'_> {
     pub async fn initiate(
         &mut self,
@@ -95,7 +102,7 @@ impl SignalStores<'_> {
             &mut rng,
         )
         .await
-        .map_err(|_| Error::Encryption)
+        .map_err(signal_failure)
     }
 
     pub async fn encrypt(
@@ -125,7 +132,7 @@ impl SignalStores<'_> {
             &mut rng,
         )
         .await
-        .map_err(|_| Error::Encryption)?;
+        .map_err(signal_failure)?;
         let selector = match &message {
             CiphertextMessage::SignalMessage(_) => 1,
             CiphertextMessage::PreKeySignalMessage(_) => 2,
@@ -175,7 +182,7 @@ impl SignalStores<'_> {
                 &mut rng,
             )
             .await
-            .map_err(|_| Error::Encryption)?,
+            .map_err(signal_failure)?,
         );
         Ok(plaintext)
     }

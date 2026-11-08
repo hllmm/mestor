@@ -18,6 +18,11 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::path::Path;
 use zeroize::Zeroizing;
 
+#[path = "receipts.rs"]
+mod receipts;
+pub use receipts::DeliveryStatus;
+
+const SYNC_SCHEMA: &str = include_str!("../../../migrations/client/0004_sync.sql");
 const SCHEMA: &str = include_str!("../../../migrations/client/0003_messaging.sql");
 const ENVELOPE_DOMAIN: &[u8; 4] = b"MSE\x01";
 const ROUTE_BYTES: usize = 20;
@@ -48,6 +53,7 @@ pub struct PendingSend {
 pub enum SendState {
     Pending,
     Submitted,
+    Expired,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +87,7 @@ impl Messaging {
         )?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(SCHEMA)?;
+        tx.execute_batch(SYNC_SCHEMA)?;
         let existing: Option<(bool, Vec<u8>)> = tx
             .query_row(
                 "SELECT service = ?1 AND account = ?2 AND generation = ?3, local_identity
@@ -196,14 +203,14 @@ impl Messaging {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         Contacts::require_accepted(&tx, &self.service, self.local.account(), peer)?;
-        let prior: Option<([u8; 16], bool)> = tx
+        let prior: Option<([u8; 16], bool, bool)> = tx
             .query_row(
-                "SELECT peer, ciphertext IS NOT NULL FROM messaging_outbox WHERE message = ?1",
+                "SELECT peer, ciphertext IS NOT NULL, coalesce(expired = 1 AND receipt_kind = 0, 0) FROM messaging_outbox LEFT JOIN messaging_sync_status USING(message) WHERE message = ?1",
                 [message.as_bytes()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        if let Some((recipient, pending)) = prior {
+        if let Some((recipient, pending, expired)) = prior {
             if &recipient != peer.account().as_bytes() {
                 return Err(Error::Conflict);
             }
@@ -212,7 +219,9 @@ impl Messaging {
             if stored.as_slice() != text.as_bytes() {
                 return Err(Error::Conflict);
             }
-            return Ok(if pending {
+            return Ok(if expired {
+                SendState::Expired
+            } else if pending {
                 SendState::Pending
             } else {
                 SendState::Submitted
@@ -227,26 +236,18 @@ impl Messaging {
             return Err(Error::Capacity);
         }
 
-        let mut body = Zeroizing::new(Vec::with_capacity(HEADER_BYTES + text.len()));
-        body.extend_from_slice(TEXT_DOMAIN);
-        body.extend_from_slice(message.as_bytes());
-        body.extend_from_slice(self.local.account().as_bytes());
-        body.extend_from_slice(peer.account().as_bytes());
-        body.extend_from_slice(text.as_bytes());
+        let body = encode_body(
+            TEXT_DOMAIN,
+            message,
+            self.local.account(),
+            peer.account(),
+            text.as_bytes(),
+        );
         let records = Records {
             tx: &tx,
             protection: &self.protection,
         };
-        let envelope = Adapter::new(records, load_local(records, &self.local)?)
-            .signal()
-            .encrypt(&self.service, &self.local, peer, now, &body)
-            .await?;
-        let route = contact_route(&self.service, self.local.account(), peer.account())?;
-        let mut routed = Vec::with_capacity(ROUTE_BYTES + envelope.as_bytes().len());
-        routed.extend_from_slice(ENVELOPE_DOMAIN);
-        routed.extend_from_slice(route.as_bytes());
-        routed.extend_from_slice(envelope.as_bytes());
-        let envelope = Envelope::new(routed).map_err(|_| Error::Malformed)?;
+        let envelope = seal_envelope(records, &self.service, &self.local, peer, now, &body).await?;
         save_history(
             &tx,
             &self.protection,
@@ -265,49 +266,53 @@ impl Messaging {
 
     pub fn pending_sends(&self, peer: &Identity) -> Result<Vec<PendingSend>, Error> {
         Contacts::require_accepted(&self.db, &self.service, self.local.account(), peer)?;
-        let mut query = self.db.prepare(
+        read_pending(
+            &self.db,
+            peer.account(),
             "SELECT message, created_at, ciphertext FROM messaging_outbox
              WHERE peer = ?1 AND ciphertext IS NOT NULL ORDER BY created_at, message LIMIT ?2",
-        )?;
-        let rows = query.query_map(params![peer.account().as_bytes(), PAGE], |row| {
-            Ok((
-                row.get::<_, [u8; 16]>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, Vec<u8>>(2)?,
-            ))
-        })?;
-        rows.map(|row| {
-            let (message, created_at, ciphertext) = row?;
-            Ok(PendingSend {
-                message: flow(message)?,
-                created_at: created_at as u64,
-                envelope: Envelope::new(ciphertext).map_err(|_| Error::Storage)?,
-            })
-        })
-        .collect()
+        )
     }
-
     /// Confirm only the exact ciphertext uploaded for the message.
     pub fn record_uploaded(&self, message: FlowId, receipt: &Receipt) -> Result<(), Error> {
         positive(receipt.sequence)?;
-        positive(receipt.expires_at)?;
-        let changed = self.db.execute(
+        let expires_at = positive(receipt.expires_at)?;
+        let tx = self.db.unchecked_transaction()?;
+        let changed = tx.execute(
             "UPDATE messaging_outbox SET ciphertext = NULL WHERE message = ?1 AND digest = ?2",
             params![message.as_bytes(), receipt.digest],
         )?;
         if changed != 1 {
             return Err(Error::Conflict);
         }
+        tx.execute(
+            "INSERT INTO messaging_sync_status(message, expires_at) VALUES (?1, ?2)
+             ON CONFLICT(message) DO UPDATE SET expires_at = coalesce(expires_at, excluded.expires_at)",
+            params![message.as_bytes(), expires_at],
+        )?;
+        tx.commit()?;
         Ok(())
     }
-
     pub async fn receive(
         &mut self,
         peer: &Identity,
         delivery: &Delivery,
     ) -> Result<Receive, Error> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Error::Malformed)?
+            .as_secs();
+        self.receive_at(peer, delivery, now).await
+    }
+
+    pub async fn receive_at(
+        &mut self,
+        peer: &Identity,
+        delivery: &Delivery,
+        now: u64,
+    ) -> Result<Receive, Error> {
         let sequence = positive(delivery.receipt.sequence)?;
-        positive(delivery.receipt.expires_at)?;
+        let expires_at = positive(delivery.receipt.expires_at)?;
         let digest = delivery.envelope.digest();
         let expected_route = contact_route(&self.service, self.local.account(), peer.account())?;
         if message_route(&delivery.envelope)? != expected_route {
@@ -323,19 +328,24 @@ impl Messaging {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let prior: Option<([u8; 16], bool)> = tx.query_row(
-            "SELECT message, peer = ?2 AND digest = ?3 FROM messaging_deliveries WHERE sequence = ?1",
-            params![sequence, peer.account().as_bytes(), digest], |row| Ok((row.get(0)?, row.get(1)?)),
+        let prior: Option<([u8; 16], bool, i64)> = tx.query_row(
+            "SELECT message, peer = ?2 AND digest = ?3, 0 FROM messaging_deliveries WHERE sequence = ?1
+             UNION ALL SELECT message, peer = ?2 AND digest = ?3, kind FROM messaging_receipt_inbox WHERE sequence = ?1",
+            params![sequence, peer.account().as_bytes(), digest],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         ).optional()?;
-        if let Some((message, matches)) = prior {
+        if let Some((message, matches, kind)) = prior {
             if !matches {
                 return Err(Error::Conflict);
             }
+            let update = if kind == 0 {
+                "UPDATE messaging_deliveries SET pending = 1 WHERE sequence = ?1"
+            } else {
+                "UPDATE messaging_receipt_inbox SET pending = 1 WHERE sequence = ?1"
+            };
+            tx.execute(update, [sequence])?;
             let message = flow(message)?;
-            tx.execute(
-                "UPDATE messaging_deliveries SET pending = 1 WHERE sequence = ?1",
-                [sequence],
-            )?;
+            record_ack_deadline(&tx, sequence, expires_at)?;
             tx.commit()?;
             return Ok(Receive {
                 message,
@@ -344,15 +354,13 @@ impl Messaging {
             });
         }
         Contacts::require_accepted(&tx, &self.service, self.local.account(), peer)?;
-        let replay: Option<[u8; 16]> = tx
-            .query_row(
-                "SELECT message FROM messaging_deliveries WHERE peer = ?1 AND digest = ?2 LIMIT 1",
-                params![peer.account().as_bytes(), digest],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let (message, inserted) = if let Some(message) = replay {
-            (flow(message)?, false)
+        let replay: Option<([u8; 16], i64)> = tx.query_row(
+            "SELECT message, 0 FROM messaging_deliveries WHERE peer = ?1 AND digest = ?2
+             UNION ALL SELECT message, kind FROM messaging_receipt_inbox WHERE peer = ?1 AND digest = ?2 LIMIT 1",
+            params![peer.account().as_bytes(), digest], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?;
+        let (message, kind, inserted) = if let Some((message, kind)) = replay {
+            (flow(message)?, kind, false)
         } else {
             let inner = Envelope::new(delivery.envelope.as_bytes()[ROUTE_BYTES..].to_vec())
                 .map_err(|_| Error::Malformed)?;
@@ -364,27 +372,55 @@ impl Messaging {
                 .signal()
                 .decrypt(&inner, &self.service, &self.local, peer)
                 .await?;
-            let (message, text) = decode_text(&body, peer.account(), self.local.account())?;
-            match history(&tx, &self.protection, peer.account(), message, IN)? {
-                Some(prior) if prior.as_slice() == text.as_bytes() => (message, false),
-                Some(_) => return Err(Error::Conflict),
-                None => {
-                    save_history(
-                        &tx,
-                        &self.protection,
-                        peer.account(),
-                        message,
-                        IN,
-                        text.as_bytes(),
-                    )?;
-                    (message, true)
+            let (message, payload) = decode_body(&body, peer.account(), self.local.account())?;
+            match payload {
+                Payload::Text(text) => {
+                    let inserted =
+                        match history(&tx, &self.protection, peer.account(), message, IN)? {
+                            Some(prior) if prior.as_slice() == text.as_bytes() => false,
+                            Some(_) => return Err(Error::Conflict),
+                            None => {
+                                save_history(
+                                    &tx,
+                                    &self.protection,
+                                    peer.account(),
+                                    message,
+                                    IN,
+                                    text.as_bytes(),
+                                )?;
+                                receipts::queue(
+                                    records,
+                                    &self.service,
+                                    &self.local,
+                                    peer,
+                                    message,
+                                    receipts::Kind::Delivered,
+                                    now,
+                                )
+                                .await?;
+                                true
+                            }
+                        };
+                    (message, 0, inserted)
+                }
+                Payload::Receipt(kind) => {
+                    receipts::apply(&tx, peer.account(), message, kind)?;
+                    (message, kind as i64, false)
                 }
             }
         };
-        tx.execute(
-            "INSERT INTO messaging_deliveries(sequence, peer, message, digest) VALUES (?1, ?2, ?3, ?4)",
-            params![sequence, peer.account().as_bytes(), message.as_bytes(), digest],
-        )?;
+        if kind == 0 {
+            tx.execute(
+                "INSERT INTO messaging_deliveries(sequence, peer, message, digest) VALUES (?1, ?2, ?3, ?4)",
+                params![sequence, peer.account().as_bytes(), message.as_bytes(), digest],
+            )?;
+        } else {
+            tx.execute(
+                "INSERT INTO messaging_receipt_inbox(sequence, peer, message, digest, kind) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![sequence, peer.account().as_bytes(), message.as_bytes(), digest, kind],
+            )?;
+        }
+        record_ack_deadline(&tx, sequence, expires_at)?;
         tx.commit()?;
         Ok(Receive {
             message,
@@ -394,10 +430,17 @@ impl Messaging {
     }
 
     pub fn pending_acks(&self) -> Result<Vec<Ack>, Error> {
+        self.pending_acks_after(0, PAGE as usize)
+    }
+
+    pub(crate) fn pending_acks_after(&self, after: u64, limit: usize) -> Result<Vec<Ack>, Error> {
+        let after = i64::try_from(after).map_err(|_| Error::Malformed)?;
         let mut query = self.db.prepare(
-            "SELECT sequence, digest FROM messaging_deliveries WHERE pending = 1 ORDER BY sequence LIMIT ?1",
+            "SELECT sequence, digest FROM messaging_deliveries WHERE pending = 1 AND sequence > ?1
+             UNION ALL SELECT sequence, digest FROM messaging_receipt_inbox WHERE pending = 1 AND sequence > ?1
+             ORDER BY sequence LIMIT ?2",
         )?;
-        let rows = query.query_map([PAGE], |row| {
+        let rows = query.query_map(params![after, limit as i64], |row| {
             Ok(Ack {
                 sequence: row.get::<_, i64>(0)? as u64,
                 digest: row.get(1)?,
@@ -405,18 +448,23 @@ impl Messaging {
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
-
     pub fn confirm_ack(&self, ack: Ack) -> Result<(), Error> {
+        let sequence = positive(ack.sequence)?;
         let changed = self.db.execute(
             "UPDATE messaging_deliveries SET pending = 0 WHERE sequence = ?1 AND digest = ?2",
-            params![positive(ack.sequence)?, ack.digest],
+            params![sequence, ack.digest],
         )?;
-        if changed != 1 {
-            return Err(Error::Conflict);
+        if changed == 0 {
+            let changed = self.db.execute(
+                "UPDATE messaging_receipt_inbox SET pending = 0 WHERE sequence = ?1 AND digest = ?2",
+                params![sequence, ack.digest],
+            )?;
+            if changed != 1 {
+                return Err(Error::Conflict);
+            }
         }
         Ok(())
     }
-
     pub fn text(
         &self,
         peer: FlowId,
@@ -480,23 +528,96 @@ fn read_local(protection: &Protection, local: &Identity, raw: Vec<u8>) -> Result
     Ok(key)
 }
 
-fn decode_text(body: &[u8], sender: FlowId, recipient: FlowId) -> Result<(FlowId, &str), Error> {
-    let (header, text) = body
+fn record_ack_deadline(db: &Connection, sequence: i64, expires_at: i64) -> Result<(), Error> {
+    db.execute(
+        "INSERT INTO messaging_ack_deadlines VALUES (?1, ?2)
+         ON CONFLICT(sequence) DO UPDATE SET expires_at = min(expires_at, excluded.expires_at)",
+        params![sequence, expires_at],
+    )?;
+    Ok(())
+}
+fn read_pending(db: &Connection, peer: FlowId, sql: &str) -> Result<Vec<PendingSend>, Error> {
+    let mut query = db.prepare(sql)?;
+    let rows = query.query_map(params![peer.as_bytes(), PAGE], |row| {
+        Ok((
+            row.get::<_, [u8; 16]>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, Vec<u8>>(2)?,
+        ))
+    })?;
+    rows.map(|row| {
+        let (message, created_at, ciphertext) = row?;
+        Ok(PendingSend {
+            message: flow(message)?,
+            created_at: created_at as u64,
+            envelope: Envelope::new(ciphertext).map_err(|_| Error::Storage)?,
+        })
+    })
+    .collect()
+}
+
+fn encode_body(
+    domain: &[u8; 4],
+    message: FlowId,
+    sender: FlowId,
+    recipient: FlowId,
+    data: &[u8],
+) -> Zeroizing<Vec<u8>> {
+    let mut body = Zeroizing::new(Vec::with_capacity(HEADER_BYTES + data.len()));
+    body.extend_from_slice(domain);
+    body.extend_from_slice(message.as_bytes());
+    body.extend_from_slice(sender.as_bytes());
+    body.extend_from_slice(recipient.as_bytes());
+    body.extend_from_slice(data);
+    body
+}
+
+async fn seal_envelope(
+    records: Records<'_, '_>,
+    service: &[u8; 64],
+    local: &Identity,
+    peer: &Identity,
+    now: u64,
+    body: &[u8],
+) -> Result<Envelope, Error> {
+    let envelope = Adapter::new(records, load_local(records, local)?)
+        .signal()
+        .encrypt(service, local, peer, now, body)
+        .await?;
+    let route = contact_route(service, local.account(), peer.account())?;
+    let mut routed = Vec::with_capacity(ROUTE_BYTES + envelope.as_bytes().len());
+    routed.extend_from_slice(ENVELOPE_DOMAIN);
+    routed.extend_from_slice(route.as_bytes());
+    routed.extend_from_slice(envelope.as_bytes());
+    Envelope::new(routed).map_err(|_| Error::Malformed)
+}
+
+enum Payload<'a> {
+    Text(&'a str),
+    Receipt(receipts::Kind),
+}
+
+fn decode_body(
+    body: &[u8],
+    sender: FlowId,
+    recipient: FlowId,
+) -> Result<(FlowId, Payload<'_>), Error> {
+    let (header, data) = body
         .split_first_chunk::<HEADER_BYTES>()
         .ok_or(Error::Malformed)?;
-    if &header[..4] != TEXT_DOMAIN || text.is_empty() || text.len() > MAX_TEXT_BYTES {
-        return Err(Error::Malformed);
-    }
     if &header[20..36] != sender.as_bytes() || &header[36..] != recipient.as_bytes() {
         return Err(Error::Identity);
     }
     let message = flow(header[4..20].try_into().map_err(|_| Error::Malformed)?)?;
-    Ok((
-        message,
-        std::str::from_utf8(text).map_err(|_| Error::Malformed)?,
-    ))
+    let payload = match &header[..4] {
+        tag if tag == TEXT_DOMAIN && (1..=MAX_TEXT_BYTES).contains(&data.len()) => {
+            Payload::Text(std::str::from_utf8(data).map_err(|_| Error::Malformed)?)
+        }
+        tag if tag == receipts::DOMAIN => Payload::Receipt(receipts::Kind::decode(data)?),
+        _ => return Err(Error::Malformed),
+    };
+    Ok((message, payload))
 }
-
 fn history_key(peer: FlowId, message: FlowId, direction: i64) -> (u8, [u8; 32]) {
     let mut locator = [0; 32];
     locator[..16].copy_from_slice(peer.as_bytes());

@@ -73,7 +73,8 @@ protected history, and records the deduplication entry and pending
 ACK. An exact replay recovers the ACK without touching the ratchet
 or adding another history entry. A conflicting sequence or logical
 message is rejected. A locally confirmed ACK is mailbox removal
-state. Sender-facing delivery state is handled separately in M4.
+state. Sender-facing delivery state uses separate authenticated receipts.
+[Synchronization and receipts](synchronization.md).
 
 ## Local protection
 

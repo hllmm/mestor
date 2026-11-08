@@ -1,7 +1,8 @@
 # Durable built-in mailbox
 
-The private TLS qualification service accepts one mailbox operation per
-verified stream after Hello. Each account has one built-in mailbox
+The private TLS qualification service accepts mailbox operations on
+verified streams after Hello. Bearer requests can share a bounded stream.
+Signed Manage requests use a fresh stream and consume its channel binding. Each account has one built-in mailbox
 identified internally by its stable account ID. The mailbox stores
 opaque ciphertext and the metadata needed for authorization, ordering,
 deduplication and expiry. The default TLS shell returns
