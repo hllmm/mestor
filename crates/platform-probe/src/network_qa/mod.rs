@@ -1,6 +1,6 @@
 //! Debug-only native lifecycle qualification, not the production client core.
 pub mod lifecycle;
-mod revision;
+pub(crate) mod revision;
 #[cfg(windows)]
 pub mod windows_power;
 
@@ -25,7 +25,7 @@ use tokio::{
     sync::watch,
 };
 
-const BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/qa-service-trust.json"));
+pub(crate) const BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/qa-service-trust.json"));
 
 #[derive(Clone, serde::Serialize)]
 pub struct Snapshot {
@@ -309,7 +309,7 @@ async fn run(
     }
 }
 
-fn check_creation_policy() -> Result<(), &'static str> {
+pub(crate) fn check_creation_policy() -> Result<(), &'static str> {
     #[cfg(target_os = "android")]
     {
         use std::io::Read;

@@ -1,0 +1,354 @@
+mod client;
+mod exchange;
+
+use crate::network_qa::lifecycle::{Activity, Control, attempt};
+use client::{AccountClient, Command, Profile, View, hex};
+use exchange::Failure;
+use mestor_authentication::device_storage::DeviceProtector;
+use slint::ComponentHandle;
+use std::{io, path::PathBuf, time::Duration};
+use tokio::sync::{mpsc, watch};
+use zeroize::Zeroizing;
+
+slint::slint! {
+    import { AccountWindow, Action, Page } from "../../ui/accounts.slint";
+    export { AccountWindow, Action, Page }
+}
+
+type AppResult = Result<(), Box<dyn std::error::Error>>;
+
+#[cfg(windows)]
+pub fn run_windows() -> AppResult {
+    let parent = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::other("Private application parent unavailable"))?;
+    let (control, receiver) = Control::new(true);
+    let _power = crate::network_qa::windows_power::Subscription::register(control.clone())?;
+    run(
+        parent,
+        mestor_authentication::device_storage::DpapiProtector,
+        control,
+        receiver,
+    )
+}
+
+#[cfg(target_os = "android")]
+pub fn run_android(app: slint::android::AndroidApp) -> AppResult {
+    let parent = app
+        .internal_data_path()
+        .ok_or_else(|| io::Error::other("Private application parent unavailable"))?;
+    let protector = crate::device_storage_qa::activity_protector(&app)
+        .map_err(|_| io::Error::other("Keystore unavailable"))?;
+    let (control, receiver) = Control::new(false);
+    let events = control.clone();
+    slint::android::init_with_event_listener(app, move |event| {
+        use slint::android::android_activity::{MainEvent, PollEvent};
+        match event {
+            PollEvent::Main(MainEvent::Resume { .. }) => events.resume(),
+            PollEvent::Main(MainEvent::Pause | MainEvent::Stop) => events.pause(),
+            PollEvent::Main(MainEvent::Destroy) => events.stop(),
+            _ => {}
+        }
+    })?;
+    run(parent, protector, control, receiver)
+}
+
+fn run(
+    parent: PathBuf,
+    protector: impl DeviceProtector + Send + 'static,
+    control: Control,
+    mut lifecycle: watch::Receiver<Activity>,
+) -> AppResult {
+    let window = AccountWindow::new()?;
+    let (sender, mut commands) = mpsc::channel::<Command>(1);
+    #[cfg(windows)]
+    {
+        use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+        let events = control.clone();
+        let view = window.as_weak();
+        window.window().on_winit_window_event(move |_, event| {
+            // Keep forms intact when users consult an operator or password
+            // manager. Lock an open account or a pending replacement.
+            if matches!(event, WindowEvent::Focused(false))
+                && view.upgrade().is_some_and(|window| {
+                    matches!(
+                        window.get_page(),
+                        Page::Settings | Page::Search | Page::Delete | Page::Replace
+                    )
+                })
+            {
+                events.retry();
+            }
+            EventResult::Propagate
+        });
+    }
+    let actions = window.as_weak();
+    let action_control = control.clone();
+    window.on_action(move |action| {
+        let Some(window) = actions.upgrade() else {
+            return;
+        };
+        if window.get_busy() || !action_control.current().active() {
+            return;
+        }
+        if action == Action::Search {
+            window.set_found("".into());
+        }
+        let command = command(&window, action);
+        if sender.try_send(command).is_ok() {
+            window.set_busy(true);
+            window.set_notice("".into());
+            if action == Action::Retry {
+                window.set_network("Connecting through Tor…".into());
+            }
+        }
+    });
+    let close = control.clone();
+    window.window().on_close_requested(move || {
+        close.stop();
+        slint::CloseRequestResponse::HideWindow
+    });
+    let weak = window.as_weak();
+    let events = control.clone();
+    let worker = std::thread::Builder::new()
+        .name("mestor-account-worker".into())
+        .spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                post(&weak, &events, events.current(), |window| {
+                    failure(window, Failure::Local)
+                });
+                return;
+            };
+            runtime.block_on(async {
+                let setup =
+                    mestor_embedded_tor::initialize_crypto_provider().map_err(|_| Failure::Trust);
+                let setup = match setup {
+                    Ok(()) => AccountClient::new(&parent, protector).await,
+                    Err(error) => Err(error),
+                };
+                let mut client = match setup {
+                    Ok(client) => client,
+                    Err(error) => {
+                        post(&weak, &events, events.current(), move |window| {
+                            failure(window, error);
+                            window.set_network("Account setup failed".into());
+                        });
+                        return;
+                    }
+                };
+                'lifecycle: loop {
+                    let activity = *lifecycle.borrow_and_update();
+                    if activity.stopped {
+                        break;
+                    }
+                    client.lock();
+                    client.tor.set_background(!activity.active());
+                    while commands.try_recv().is_ok() {}
+                    post(&weak, &events, activity, move |window| {
+                        clear_session(window);
+                        window.set_ready(false);
+                        window.set_busy(activity.active());
+                        window.set_network(
+                            if activity.active() {
+                                "Connecting through Tor…"
+                            } else {
+                                "Tor paused. Account locked."
+                            }
+                            .into(),
+                        );
+                    });
+                    if !activity.active() {
+                        if lifecycle.changed().await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    let mut command = Command::Retry;
+                    loop {
+                        let Some(result) = attempt(&mut lifecycle, client.execute(command)).await
+                        else {
+                            continue 'lifecycle;
+                        };
+                        post(&weak, &events, activity, move |window| {
+                            window.set_busy(false);
+                            match result {
+                                Ok(view) => render(window, view),
+                                Err(error) => failure(window, error),
+                            }
+                        });
+                        tokio::select! { biased;
+                            _ = lifecycle.changed() => continue 'lifecycle,
+                            received = commands.recv() => {
+                                let Some(received) = received else { break 'lifecycle };
+                                command = received;
+                            }
+                        }
+                    }
+                }
+                client.lock();
+                client.tor.set_background(true);
+            });
+            runtime.shutdown_timeout(Duration::from_secs(1));
+        })?;
+    let result = window.run();
+    control.stop();
+    if worker.join().is_err() {
+        return Err(io::Error::other("Account worker stopped unexpectedly").into());
+    }
+    result?;
+    Ok(())
+}
+
+fn post(
+    view: &slint::Weak<AccountWindow>,
+    control: &Control,
+    activity: Activity,
+    update: impl FnOnce(&AccountWindow) + Send + 'static,
+) {
+    let control = control.clone();
+    let _ = view.upgrade_in_event_loop(move |window| {
+        if control.is_current(activity) {
+            update(&window);
+        }
+    });
+}
+
+fn command(window: &AccountWindow, action: Action) -> Command {
+    let password = || {
+        let password = Zeroizing::new(window.get_password().to_string());
+        window.set_password("".into());
+        password
+    };
+    match action {
+        Action::Retry => Command::Retry,
+        Action::Login => Command::Login(window.get_username().to_string(), password()),
+        Action::Visual => Command::NewRegistration(true),
+        Action::Operator => Command::NewRegistration(false),
+        Action::Solve => Command::Solve(window.get_turn()),
+        Action::Register => {
+            let grant = Zeroizing::new(window.get_grant().to_string());
+            window.set_grant("".into());
+            Command::Register(window.get_username().to_string(), password(), grant)
+        }
+        Action::Replace => Command::Replace,
+        Action::Cancel => Command::Cancel,
+        Action::Logout => Command::Logout,
+        Action::Search => Command::Search(window.get_query().to_string()),
+        Action::Refresh => Command::Refresh,
+        Action::Update => Command::Update(
+            window.get_display_name().to_string(),
+            window.get_discoverable(),
+        ),
+        Action::Rename => Command::Rename(window.get_new_username().to_string()),
+        Action::Mailbox => {
+            Command::Mailbox(window.get_host().to_string(), window.get_port().to_string())
+        }
+        Action::ReadMailbox => Command::ReadMailbox,
+        Action::Password => {
+            let next = Zeroizing::new(window.get_next_password().to_string());
+            window.set_next_password("".into());
+            Command::ChangePassword(password(), next)
+        }
+        Action::Delete => Command::Delete,
+    }
+}
+
+fn failure(window: &AccountWindow, error: Failure) {
+    window.set_busy(false);
+    match &error {
+        Failure::Offline => {
+            window.set_ready(false);
+            window.set_network("Tor is offline".into());
+        }
+        Failure::Trust => {
+            window.set_ready(false);
+            window.set_network("Service verification failed".into());
+        }
+        _ => {}
+    }
+    window.set_notice(error.text().into());
+}
+
+fn clear_session(window: &AccountWindow) {
+    window.set_password("".into());
+    window.set_next_password("".into());
+    window.set_grant("".into());
+    window.set_registration_code("".into());
+    window.set_puzzle_ready(false);
+    window.set_puzzle_solved(false);
+    window.set_identity("".into());
+    window.set_signed_name("".into());
+    window.set_display_name("".into());
+    window.set_discoverable(false);
+    window.set_host("".into());
+    window.set_port("".into());
+    window.set_new_username("".into());
+    window.set_query("".into());
+    window.set_found("".into());
+    window.set_notice("".into());
+    window.set_page(Page::Welcome);
+}
+
+fn profile(window: &AccountWindow, profile: Profile) {
+    window.set_signed_name(profile.entry.username.as_str().into());
+    window.set_identity(hex(profile.entry.account.as_bytes()).into());
+    window.set_display_name(profile.entry.display_name.as_str().into());
+    window.set_discoverable(profile.discoverable);
+}
+
+fn render(window: &AccountWindow, view: View) {
+    match view {
+        View::Online => {
+            window.set_ready(true);
+            window.set_network("Tor connected · service verified".into());
+        }
+        View::Registration(code, images) => {
+            window.set_puzzle_ready(images.is_some());
+            window.set_puzzle_solved(false);
+            window.set_grant("".into());
+            if let Some(images) = images {
+                window.set_registration_code("".into());
+                window.set_reference(crate::captcha_image(&images.reference));
+                window.set_scrambled(crate::captcha_image(&images.scrambled));
+                window.set_turn(0);
+            } else {
+                window.set_registration_code(code.into());
+            }
+        }
+        View::PuzzleSolved => {
+            window.set_puzzle_ready(false);
+            window.set_puzzle_solved(true);
+        }
+        View::Replace => window.set_page(Page::Replace),
+        View::Welcome => clear_session(window),
+        View::SignedOut(notice) => {
+            clear_session(window);
+            window.set_notice(notice.into());
+            window.set_page(Page::Login);
+        }
+        View::SignedIn(data) => {
+            profile(window, data);
+            window.set_page(Page::Settings);
+        }
+        View::Profile(data) => {
+            profile(window, data);
+            window.set_notice("Profile is up to date.".into());
+        }
+        View::Found(entry) => window.set_found(
+            format!(
+                "{} · @{}",
+                entry.display_name.as_str(),
+                entry.username.as_str()
+            )
+            .into(),
+        ),
+        View::Mailbox(host, port) => {
+            window.set_host(host.into());
+            window.set_port(port.into());
+            window.set_notice("Mailbox preference is up to date.".into());
+        }
+    }
+}

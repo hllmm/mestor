@@ -1,4 +1,9 @@
-#[cfg(not(target_os = "android"))]
+#[cfg(all(windows, feature = "account-qualification"))]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    mestor_platform_probe::run_accounts()
+}
+
+#[cfg(not(any(target_os = "android", all(windows, feature = "account-qualification"))))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let directory = std::env::temp_dir().join("mestor-platform-probe");
     std::fs::create_dir_all(&directory)?;

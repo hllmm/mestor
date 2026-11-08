@@ -1,0 +1,264 @@
+import { Button, CheckBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+import { RotationChallenge } from "rotation-challenge.slint";
+
+export enum Page { welcome, login, register, replace, settings, search, delete }
+export enum Action {
+    retry, login, visual, operator, solve, register, replace, cancel, logout,
+    search, refresh, update, rename, mailbox, read-mailbox, password, delete
+}
+
+global AccountTheme {
+    in-out property <bool> dark: true;
+    out property <color> surface: dark ? #111a19 : #f3f6f2;
+    out property <color> header: dark ? #182522 : #e5ece5;
+    out property <color> ink: dark ? #f2f7f3 : #162820;
+    out property <color> muted: dark ? #b0c6bc : #445b50;
+    out property <color> accent: dark ? #a3e4bd : #17613c;
+    out property <color> rule: dark ? #344941 : #c5d2c8;
+}
+
+component Copy inherits Text {
+    color: AccountTheme.muted;
+    font-size: 15px;
+    wrap: word-wrap;
+}
+
+component Heading inherits Copy {
+    color: AccountTheme.ink;
+    font-size: 28px;
+    font-weight: 650;
+}
+
+component AccountButton inherits Button {
+    min-height: 48px;
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> secret;
+    in property <bool> enabled: true;
+    in-out property <string> value <=> field.text;
+    callback submitted;
+    spacing: 5px;
+    Copy { text: root.label; }
+    field := LineEdit {
+        min-height: 48px;
+        enabled: root.enabled;
+        accessible-label: root.label;
+        input-type: root.secret ? InputType.password : InputType.text;
+        accepted => { root.submitted(); }
+    }
+}
+
+export component AccountWindow inherits Window {
+    title: "Mestor Accounts";
+    preferred-width: 500px;
+    preferred-height: 760px;
+    min-width: 320px;
+    min-height: 350px;
+    background: AccountTheme.surface;
+    in-out property <Page> page: Page.welcome;
+    in property <bool> busy: true;
+    in property <bool> ready;
+    in property <string> network: "Starting Tor…";
+    in property <string> notice;
+    in-out property <string> username;
+    in-out property <string> password;
+    in-out property <string> next-password;
+    in-out property <string> grant;
+    in property <string> registration-code;
+    in property <bool> puzzle-ready;
+    in property <bool> puzzle-solved;
+    in property <image> reference;
+    in property <image> scrambled;
+    in-out property <int> turn;
+    in property <string> signed-name;
+    in property <string> identity;
+    in-out property <string> display-name;
+    in-out property <bool> discoverable;
+    in-out property <string> new-username;
+    in-out property <string> host;
+    in-out property <string> port;
+    in-out property <string> query;
+    in property <string> found;
+    callback action(Action);
+    init => { Palette.color-scheme = ColorScheme.dark; }
+    changed page => { scroll.content-y = 0px; }
+
+    VerticalLayout {
+        padding-top: root.safe-area-insets.top;
+        padding-bottom: root.safe-area-insets.bottom;
+        padding-left: root.safe-area-insets.left;
+        padding-right: root.safe-area-insets.right;
+        spacing: 0px;
+        Rectangle {
+            background: AccountTheme.header;
+            height: 82px;
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 12px;
+                alignment: stretch;
+                Rectangle { width: 4px; height: 36px; border-radius: 2px; background: AccountTheme.accent; }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: "Mestor"; font-size: 26px; color: AccountTheme.ink; font-weight: 700; }
+                    Text { text: "ACCOUNT QUALIFICATION"; font-size: 11px; letter-spacing: 1px; color: AccountTheme.accent; }
+                }
+                AccountButton {
+                    text: AccountTheme.dark ? "Light" : "Dark";
+                    accessible-label: AccountTheme.dark ? "Switch to light theme" : "Switch to dark theme";
+                    clicked => {
+                        AccountTheme.dark = !AccountTheme.dark;
+                        Palette.color-scheme = AccountTheme.dark ? ColorScheme.dark : ColorScheme.light;
+                    }
+                }
+            }
+        }
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            VerticalLayout {
+                alignment: start;
+                padding: 22px;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Copy { text: root.network; color: root.ready ? AccountTheme.accent : AccountTheme.muted; }
+                    if !root.ready: AccountButton {
+                        text: "Retry Tor"; enabled: !root.busy;
+                        clicked => { root.action(Action.retry); }
+                    }
+                }
+                Rectangle { height: 1px; background: AccountTheme.rule; }
+                if !root.notice.is-empty: Copy { text: root.notice; color: AccountTheme.ink; }
+                if root.page == Page.welcome: VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Heading { text: "Welcome to Mestor"; }
+                    Copy { text: "Create or open an account through the verified onion service."; }
+                    AccountButton { text: "Sign in"; enabled: !root.busy; clicked => { root.page = Page.login; } }
+                    AccountButton { text: "Create an account"; enabled: !root.busy; clicked => { root.page = Page.register; } }
+                }
+                if root.page == Page.login: VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Heading { text: "Sign in"; }
+                    Copy { text: "On a new device, sign in to verify your ownership backup before replacing the active device."; }
+                    Field { label: "Username"; value <=> root.username; enabled: !root.busy; }
+                    Field {
+                        label: "Password"; value <=> root.password; secret: true; enabled: !root.busy;
+                        submitted => { if root.ready && !root.busy { root.action(Action.login); } }
+                    }
+                    AccountButton { text: "Sign in to account"; enabled: root.ready && !root.busy; clicked => { root.action(Action.login); } }
+                    AccountButton { text: "Back to welcome"; enabled: !root.busy; clicked => { root.action(Action.cancel); } }
+                }
+                if root.page == Page.register: VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Heading { text: "Create an account"; }
+                    Copy { text: "Choose a rotation challenge or request a single-use operator grant for the nonvisual route."; }
+                    Field { label: "Username"; value <=> root.username; enabled: !root.busy; }
+                    Field { label: "New password"; value <=> root.password; secret: true; enabled: !root.busy; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        AccountButton { text: "Rotation puzzle"; enabled: root.ready && !root.busy; clicked => { root.action(Action.visual); } }
+                        AccountButton { text: "Operator grant"; enabled: root.ready && !root.busy; clicked => { root.action(Action.operator); } }
+                    }
+                    if root.puzzle-ready: RotationChallenge {
+                        ready: !root.busy;
+                        reference: root.reference;
+                        scrambled: root.scrambled;
+                        turn <=> root.turn;
+                        submit(turn) => { root.action(Action.solve); }
+                    }
+                    if root.puzzle-solved: Copy { text: "Rotation verified. Create the account before the grant expires."; }
+                    if !root.registration-code.is-empty: VerticalLayout {
+                        spacing: 8px;
+                        Copy { text: "Share this request code with the operator, then enter the grant they issue."; }
+                        LineEdit {
+                            min-height: 48px;
+                            accessible-label: "Operator request code";
+                            read-only: true;
+                            text: root.registration-code;
+                        }
+                        Field { label: "Operator grant"; secret: true; value <=> root.grant; enabled: !root.busy; }
+                    }
+                    AccountButton {
+                        text: "Create verified account";
+                        enabled: root.ready && !root.busy && (root.puzzle-solved || !root.registration-code.is-empty);
+                        clicked => { root.action(Action.register); }
+                    }
+                    AccountButton { text: "Back to welcome"; enabled: !root.busy; clicked => { root.action(Action.cancel); } }
+                }
+                if root.page == Page.replace: VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Heading { text: "Replace the active device"; }
+                    Copy { text: "The ownership backup was verified. Continuing signs out the other device and activates this one. Your account identity stays the same."; }
+                    AccountButton { text: "Confirm device replacement"; enabled: root.ready && !root.busy; clicked => { root.action(Action.replace); } }
+                    AccountButton { text: "Cancel replacement"; enabled: !root.busy; clicked => { root.action(Action.cancel); } }
+                }
+                if root.page == Page.settings: VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Heading { text: "Account settings"; }
+                    Copy { text: "Signed in as @" + root.signed-name; color: AccountTheme.accent; }
+                    Copy { text: "Account ID " + root.identity; }
+                    AccountButton { text: "Find an account"; enabled: !root.busy; clicked => { root.page = Page.search; } }
+                    Field { label: "Display name"; value <=> root.display-name; enabled: !root.busy; }
+                    CheckBox {
+                        text: "Allow exact username discovery";
+                        min-height: 48px;
+                        checked <=> root.discoverable;
+                        enabled: !root.busy;
+                    }
+                    AccountButton { text: "Save profile"; enabled: root.ready && !root.busy; clicked => { root.action(Action.update); } }
+                    Field { label: "New username"; value <=> root.new-username; enabled: !root.busy; }
+                    AccountButton { text: "Change username"; enabled: root.ready && !root.busy; clicked => { root.action(Action.rename); } }
+                    Rectangle { height: 1px; background: AccountTheme.rule; }
+                    Copy { text: "Mailbox provider preference"; color: AccountTheme.ink; font-weight: 600; }
+                    Copy { text: "Leave both fields empty to use the built-in mailbox."; }
+                    Field { label: "Onion hostname"; value <=> root.host; enabled: !root.busy; }
+                    Field { label: "Mailbox port"; value <=> root.port; enabled: !root.busy; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        AccountButton { text: "Load preference"; enabled: root.ready && !root.busy; clicked => { root.action(Action.read-mailbox); } }
+                        AccountButton { text: "Save preference"; enabled: root.ready && !root.busy; clicked => { root.action(Action.mailbox); } }
+                    }
+                    Rectangle { height: 1px; background: AccountTheme.rule; }
+                    Copy { text: "Password"; color: AccountTheme.ink; font-weight: 600; }
+                    Field { label: "Current password"; value <=> root.password; secret: true; enabled: !root.busy; }
+                    Field { label: "New password"; value <=> root.next-password; secret: true; enabled: !root.busy; }
+                    AccountButton { text: "Change password"; enabled: root.ready && !root.busy; clicked => { root.action(Action.password); } }
+                    Rectangle { height: 1px; background: AccountTheme.rule; }
+                    AccountButton { text: "Reload profile"; enabled: root.ready && !root.busy; clicked => { root.action(Action.refresh); } }
+                    AccountButton { text: "Sign out"; enabled: !root.busy; clicked => { root.action(Action.logout); } }
+                    AccountButton { text: "Delete account…"; enabled: !root.busy; clicked => { root.page = Page.delete; } }
+                }
+                if root.page == Page.search: VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Heading { text: "Find an account"; }
+                    Copy { text: "Enter the exact username of a discoverable account."; }
+                    Field {
+                        label: "Exact username"; value <=> root.query; enabled: !root.busy;
+                        submitted => { if root.ready && !root.busy { root.action(Action.search); } }
+                    }
+                    AccountButton { text: "Search"; enabled: root.ready && !root.busy; clicked => { root.action(Action.search); } }
+                    if !root.found.is-empty: Copy { text: root.found; color: AccountTheme.ink; }
+                    AccountButton { text: "Back to settings"; enabled: !root.busy; clicked => { root.page = Page.settings; } }
+                }
+                if root.page == Page.delete: VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Heading { text: "Delete your account"; }
+                    Copy { text: "Deleting signs out this device immediately and permanently retires @" + root.signed-name + "."; }
+                    AccountButton { text: "Permanently delete account"; enabled: root.ready && !root.busy; clicked => { root.action(Action.delete); } }
+                    AccountButton { text: "Keep account"; enabled: !root.busy; clicked => { root.page = Page.settings; } }
+                }
+            }
+        }
+    }
+}

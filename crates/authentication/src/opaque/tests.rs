@@ -7,6 +7,16 @@ mod tls_fixture;
 
 const PASSWORD: &str = "Test only a\u{0308} passphrase \0 2026";
 
+#[cfg(debug_assertions)]
+#[test]
+fn qualification_record_restores_the_same_pin_and_rejects_invalid_lengths() {
+    let (pin, record) = QualificationSetup::generate_record().unwrap();
+    let restored = QualificationSetup::read_record(record.as_slice()).unwrap();
+    assert_eq!(restored.public_key(), pin);
+    assert!(QualificationSetup::read_record(&record[..record.len() - 1]).is_err());
+    assert!(QualificationSetup::read_record([0; 257].as_slice()).is_err());
+}
+
 #[cfg(all(windows, feature = "device-storage"))]
 #[tokio::test]
 async fn protected_enrollment_login_and_resume_use_the_vault() {

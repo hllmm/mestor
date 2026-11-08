@@ -1,6 +1,12 @@
 use slint::ComponentHandle;
 use std::path::{Path, PathBuf};
 
+#[cfg(all(feature = "account-qualification", any(windows, target_os = "android")))]
+mod account_qa;
+
+#[cfg(all(feature = "account-qualification", windows))]
+pub use account_qa::run_windows as run_accounts;
+
 #[cfg(all(feature = "device-storage-qualification", not(debug_assertions)))]
 compile_error!("device-storage qualification requires a debug build");
 #[cfg(all(
@@ -369,7 +375,7 @@ fn captcha_image(pixels: &[u8; mestor_protocol::captcha::IMAGE_BYTES]) -> slint:
 #[cfg(all(target_os = "android", feature = "device-storage-qualification"))]
 mod device_storage_qa;
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(feature = "account-qualification")))]
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
     let Some(data_path) = app.internal_data_path() else {
@@ -446,5 +452,13 @@ fn android_main(app: slint::android::AndroidApp) {
     );
     if let Err(error) = result {
         eprintln!("Mestor probe failed: {error}");
+    }
+}
+
+#[cfg(all(target_os = "android", feature = "account-qualification"))]
+#[unsafe(no_mangle)]
+fn android_main(app: slint::android::AndroidApp) {
+    if account_qa::run_android(app).is_err() {
+        eprintln!("Mestor account qualification could not start");
     }
 }

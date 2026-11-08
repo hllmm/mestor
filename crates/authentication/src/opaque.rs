@@ -82,6 +82,41 @@ impl QualificationSetup {
     pub fn public_key(&self) -> [u8; 32] {
         self.0.keypair().public().serialize().into()
     }
+
+    #[cfg(debug_assertions)]
+    pub fn generate_record() -> Result<([u8; 32], Zeroizing<Vec<u8>>), AuthError> {
+        let setup = ServerSetup::<Suite>::new(&mut rng()?);
+        let serialized = Zeroizing::new(setup.serialize());
+        let mut record = Zeroizing::new(vec![0; 32 + serialized.len()]);
+        getrandom::fill(&mut record[..32]).map_err(|_| AuthError::Entropy)?;
+        record[32..].copy_from_slice(&serialized);
+        Ok((setup.keypair().public().serialize().into(), record))
+    }
+
+    #[cfg(debug_assertions)]
+    fn from_record(record: &[u8]) -> Result<Self, AuthError> {
+        let (secret, setup) = record.split_at_checked(32).ok_or(AuthError::Opaque)?;
+        Ok(Self(
+            ServerSetup::deserialize(setup).map_err(|_| AuthError::Opaque)?,
+            ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret),
+        ))
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn read_record(mut input: impl std::io::Read) -> Result<Self, AuthError> {
+        let mut record = Zeroizing::new([0; 257]);
+        let mut len = 0;
+        while len < record.len() {
+            let count = input
+                .read(&mut record[len..])
+                .map_err(|_| AuthError::Opaque)?;
+            if count == 0 {
+                return Self::from_record(&record[..len]);
+            }
+            len += count;
+        }
+        Err(AuthError::Opaque)
+    }
     pub fn prepare(
         &self,
         binding: &BoundContext,

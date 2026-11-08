@@ -4,7 +4,18 @@ use std::{path::Path, process::ExitCode, sync::Arc};
 use tokio::net::TcpListener;
 
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    run(std::env::args().skip(1).collect())
+}
+
+#[cfg(all(debug_assertions, feature = "registration-qualification", unix))]
+mod account_qa;
+
+fn run(args: Vec<String>) -> ExitCode {
+    #[cfg(all(debug_assertions, feature = "registration-qualification", unix))]
+    let (args, account_setup) = match account_qa::parse(args) {
+        Ok(value) => value,
+        Err(exit) => return exit,
+    };
     if args == ["--help"] {
         println!("{USAGE}");
         return std::process::ExitCode::SUCCESS;
@@ -65,6 +76,19 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    #[cfg(all(debug_assertions, feature = "registration-qualification", unix))]
+    let registration = match account_setup {
+        Some(setup) => match &database {
+            Some(database) if endpoint.trust().opaque_server_key() == &setup.public_key() => Some(
+                mestor_server::registration::RegistrationService::new(database.clone(), setup),
+            ),
+            _ => {
+                eprintln!("Account QA requires a database and the matching trusted OPAQUE pin");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => None,
+    };
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -84,6 +108,17 @@ fn main() -> ExitCode {
         let shutdown = async {
             let _ = tokio::signal::ctrl_c().await;
         };
+        #[cfg(all(debug_assertions, feature = "registration-qualification", unix))]
+        if let Some(registration) = registration {
+            return mestor_server::serve_tls_with_registration(
+                listener,
+                config,
+                endpoint,
+                registration,
+                shutdown,
+            )
+            .await;
+        }
         match captcha {
             Some(captcha) => {
                 mestor_server::serve_tls_with_captcha(listener, config, endpoint, captcha, shutdown)

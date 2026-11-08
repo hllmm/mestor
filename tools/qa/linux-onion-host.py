@@ -104,7 +104,10 @@ def start_server(root, captcha):
     args = [str(root / "mestor-server"),
         "--service-trust", str(root / "trust.json"), "--tls-cert-der", str(root / "leaf.der"),
         "--tls-key-der", str(root / "leaf-key.der"), "--frame-timeout-ms", "15000"]
-    if captcha:
+    setup = root / "account-qa.setup"
+    if setup.exists():
+        args[1:1] = ["qa-serve-accounts", str(setup)]
+    if captcha or setup.exists():
         args += ["--database", str(root / "accounts.sqlite")]
     saved = spawn(root, "server", args)
     try:
@@ -128,6 +131,7 @@ def main():
     parser.add_argument("--server", type=Path)
     parser.add_argument("--tor", type=Path)
     parser.add_argument("--captcha", action="store_true", help="Enable the private QA registration challenge store")
+    parser.add_argument("--accounts", action="store_true", help="Provision a fresh debug account QA root")
     args = parser.parse_args()
     if os.getuid() == 0 or os.geteuid() == 0:
         raise RuntimeError("Run the qualification host as an unprivileged user")
@@ -146,6 +150,8 @@ def main():
             raise RuntimeError("A qualification process is already active")
         if args.server is None or args.tor is None:
             raise RuntimeError("Start requires explicit built server and verified Tor paths")
+        if args.accounts and (root / "trust.json").exists() and not (root / "account-qa.setup").exists():
+            raise RuntimeError("Account QA requires a fresh host root")
         server_binary, tor_binary = args.server.resolve(strict=True), args.tor.resolve(strict=True)
         shutil.copy2(server_binary, root / "mestor-server")
         (root / "torrc").write_text("SocksPort 0\nControlPort 0\nORPort 0\n"
@@ -163,9 +169,19 @@ def main():
             wait_for(lambda: (root / "service/hostname").exists(), 30, saved["tor"])
             if not (root / "trust.json").exists():
                 issue_certificate(root)
+                if args.accounts:
+                    pin = subprocess.check_output([str(root / "mestor-server"), "qa-init-accounts",
+                                                   str(root / "account-qa.setup")], text=True).strip()
+                    if not re.fullmatch(r"[0-9a-f]{64}", pin):
+                        raise RuntimeError("Invalid generated OPAQUE pin")
+                    trust_path = root / "trust.json"
+                    trust = json.loads(trust_path.read_text())
+                    trust["opaque_server_key_hex"] = pin
+                    trust_path.write_text(json.dumps(trust, indent=2) + "\n")
             saved["server"] = start_server(root, args.captcha)
             save(root, saved)
-            wait_for(lambda: log_contains(tor_log, tor_offset, b"Bootstrapped 100%"), 120, saved["tor"])
+            deadline = 300 if (root / "account-qa.setup").exists() else 120
+            wait_for(lambda: log_contains(tor_log, tor_offset, b"Bootstrapped 100%"), deadline, saved["tor"])
         except BaseException:
             for process in reversed(list(saved.values())):
                 stop_one(process)
