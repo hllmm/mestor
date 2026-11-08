@@ -181,11 +181,13 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 ### A8 — Directory, privacy settings, and account maintenance
 
 - [x] Qualify exact authenticated lookup with canonical ASCII usernames, system reservations, display names, discovery visibility, and bounded per-account and service quotas.
-- [ ] Implement authenticated username/display-name/password changes, privacy settings, account deletion, and mailbox-provider configuration storage with revision checks. Username changes preserve stable identity. Retired handles remain reserved during the alpha.
-- [ ] Account deletion revokes sessions/capabilities and enqueues bounded dependent-data cleanup. Document server backup/retention behavior; do not promise physical secure erasure from SSDs or operator backups.
-- [ ] Test hidden accounts, exact case matching, rename races, identity preservation, deleted-account access, and cleanup after interruption.
+- [x] Qualify revision-checked username, display-name, and password changes, discovery settings, account deletion, and mailbox provider preference storage. Preserve stable identity and reserve retired handles.
+- [x] Revoke active devices, sessions, and recovery access at account deletion. Queue bounded dependent-data cleanup and document server backup and retention behavior.
+- [x] Test hidden accounts, exact case matching, rename races, stable identity, deleted-account access, cleanup rollback, and restart with a partially drained queue.
 
 **A8 directory increment, 2026-11-08.** Active device sessions can look up exact discoverable handles and update their own display name and discovery setting with an account revision check. Hidden and unknown targets return the same error. A8 is 1/4 in qualification. Rename, deletion, mailbox configuration, and their tests remain open. [Directory contract and evidence](../../protocol/directory.md).
+
+**A8 maintenance increment, 2026-11-08.** Rename preserves the account ID and ownership key. Revision-checked mailbox preferences and deletion pass through the same device-bound protocol. A durable cleanup queue survives a failed transaction and a writer restart. A8 is 4/4 in private qualification. Native account screens and cross-target workflow testing follow in A9. [Maintenance contract and evidence](../../protocol/directory.md).
 
 ### A9 — Native account screens and cross-target gate
 
@@ -201,7 +203,7 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 ### M1 — Mailbox capabilities and storage
 
-- [ ] Create `migrations/server/0003_mailboxes.sql`, `crates/server/src/mailbox/{capability,store,quota,expiry,ack}.rs`, and protocol types. Separate invitation submit, accepted-contact submit, owner fetch, and owner ACK permissions. Store opaque message bytes and minimal routing information only.
+- [ ] Create `migrations/server/0004_mailboxes.sql`, `crates/server/src/mailbox/{capability,store,quota,expiry,ack}.rs`, and protocol types. Separate invitation submit, accepted-contact submit, owner fetch, and owner ACK permissions. Store opaque message bytes and minimal routing information only.
 - [ ] Bind permissions to the relevant mailbox/contact and authorization generation. Revocation is checked inside the accepting transaction, not merely when a connection opens. Store token hashes; raw secrets stay client-side.
 - [ ] Set configurable defaults: 64-KiB maximum text envelope, 1,000 queued envelopes or 16 MiB per mailbox, 1-GiB global ciphertext ceiling, 50-item/512-KiB fetch pages, seven-day retention, and 100-item cleanup batches. The first reached limit wins. Measure and adjust these bounds rather than treating them as proven capacity.
 - [ ] Use stable scoped submission IDs and ciphertext digests: identical retry returns the existing receipt; changed bytes under the same ID conflict. Retrying never extends the original expiry. Keep bounded dedup/expiry receipts for 14 days and bound sender retry to seven days.
@@ -266,7 +268,7 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 **Entry:** core text release gate passes. **Output:** bounded, resumable encrypted binary transfer through Tor.
 
-- [ ] Add `crates/attachments/src/{manifest,encrypt,upload,download,resume}.rs`, `migrations/server/0004_attachments.sql`, and file-transfer UI state.
+- [ ] Add `crates/attachments/src/{manifest,encrypt,upload,download,resume}.rs`, `migrations/server/0005_attachments.sql`, and file-transfer UI state.
 - [ ] Select an established authenticated chunk/stream encryption construction; authenticate file identity, chunk index/order, total size, and final completeness. Deliver keys and authenticated manifest inside an E2EE message.
 - [ ] Persist exact encrypted chunks and upload state before transmission. Resume saved ciphertext; never reuse a nonce with different plaintext. Keep original names, MIME metadata, and thumbnails inside encrypted data where practical.
 - [ ] Start with a configurable 10-MiB file cap, bounded 256-KiB transfer chunks, two concurrent transfers/client, mailbox/global attachment quotas, abandoned-upload cleanup, and seven-day expiry. These are proposed limits requiring measurements on target devices.

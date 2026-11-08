@@ -2,7 +2,7 @@
 use crate::{
     captcha::unix_seconds,
     db::{Database, DbError},
-    login::{live_session, wire_error},
+    login::{live_session, revoke_account_sessions, wire_error},
 };
 use mestor_authentication::opaque::verify_device;
 use mestor_protocol::{
@@ -10,11 +10,12 @@ use mestor_protocol::{
     authentication::{AuthenticationResponse, SessionScope},
     directory::{
         DirectoryAction, DirectoryEntry, DirectoryRequest, DirectoryResponse, DisplayName,
+        MailboxProvider, OnionMailbox,
     },
     error::ErrorCode,
 };
 use mestor_service_channel::BoundContext;
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -77,7 +78,8 @@ pub(crate) async fn directory_action(
         .action
         .proof_message(binding.as_bytes(), &request.token);
     database.transaction(move |tx| {
-        let live = live_session(tx, &hash, unix_seconds()?)?;
+        let now = unix_seconds()?;
+        let live = live_session(tx, &hash, now)?;
         if live.scope != SessionScope::Device {
             return Err(DbError::AuthorizationRejected);
         }
@@ -97,16 +99,45 @@ pub(crate) async fn directory_action(
             }
             DirectoryAction::Own => {}
             DirectoryAction::Update { expected_revision, display_name, discoverable } => {
-                let revision = i64::try_from(expected_revision).map_err(|_| DbError::AuthorizationRejected)?;
-                let next = revision.checked_add(1).ok_or(DbError::Storage)?;
-                let changed = tx.execute(
-                    "UPDATE accounts SET revision = ?1, display_name = ?2, discoverable = ?3
-                     WHERE account_id = ?4 AND revision = ?5 AND deleted_at IS NULL",
-                    params![next, display_name.as_str(), discoverable, live.account.as_bytes(), revision],
-                )?;
-                if changed == 0 {
+                if !bump_revision(tx, live.account, expected_revision)? {
                     return Ok(Err(ErrorCode::RevisionConflict));
                 }
+                tx.execute(
+                    "UPDATE accounts SET display_name = ?1, discoverable = ?2 WHERE account_id = ?3",
+                    params![display_name.as_str(), discoverable, live.account.as_bytes()],
+                )?;
+            }
+            DirectoryAction::Rename { expected_revision, username } => {
+                if let Err(code) = rename(tx, live.account, expected_revision, &username, now)? {
+                    return Ok(Err(code));
+                }
+            }
+            DirectoryAction::Mailbox => return Ok(Ok(read_mailbox(tx, live.account)?)),
+            DirectoryAction::SetMailbox { expected_revision, provider } => {
+                if !bump_revision(tx, live.account, expected_revision)? {
+                    return Ok(Err(ErrorCode::RevisionConflict));
+                }
+                match provider {
+                    MailboxProvider::BuiltIn => {
+                        tx.execute("DELETE FROM mailbox_provider_preferences WHERE account_id = ?1", [live.account.as_bytes()])?;
+                    }
+                    MailboxProvider::Onion(mailbox) => {
+                        tx.execute(
+                            "INSERT INTO mailbox_provider_preferences (account_id, hostname, port)
+                             VALUES (?1, ?2, ?3) ON CONFLICT(account_id) DO UPDATE
+                             SET hostname = excluded.hostname, port = excluded.port",
+                            params![live.account.as_bytes(), mailbox.hostname(), mailbox.port()],
+                        )?;
+                    }
+                }
+                return Ok(Ok(read_mailbox(tx, live.account)?));
+            }
+            DirectoryAction::Delete { expected_revision } => {
+                if !bump_revision(tx, live.account, expected_revision)? {
+                    return Ok(Err(ErrorCode::RevisionConflict));
+                }
+                delete_account(tx, live.account, now)?;
+                return Ok(Ok(DirectoryResponse::Deleted));
             }
         }
         let (entry, revision, discoverable) = tx.query_row(
@@ -119,6 +150,114 @@ pub(crate) async fn directory_action(
         let revision = u64::try_from(revision).map_err(|_| DbError::Sqlite)?;
         Ok(Ok(DirectoryResponse::Own { entry, revision, discoverable }))
     }).await.map_err(wire_error)?.map(AuthenticationResponse::Directory)
+}
+
+fn bump_revision(tx: &Transaction<'_>, account: FlowId, expected: u64) -> Result<bool, DbError> {
+    let revision = i64::try_from(expected).map_err(|_| DbError::AuthorizationRejected)?;
+    let next = revision.checked_add(1).ok_or(DbError::Storage)?;
+    let changed = tx.execute(
+        "UPDATE accounts SET revision = ?1 WHERE account_id = ?2 AND revision = ?3 AND deleted_at IS NULL",
+        params![next, account.as_bytes(), revision],
+    )?;
+    Ok(changed == 1)
+}
+
+fn rename(
+    tx: &Transaction<'_>,
+    account: FlowId,
+    expected_revision: u64,
+    username: &Username,
+    now: i64,
+) -> Result<Result<(), ErrorCode>, DbError> {
+    let (current, revision): (String, i64) = tx
+        .query_row(
+            "SELECT u.canonical, a.revision FROM usernames u JOIN accounts a USING (account_id)
+         WHERE a.account_id = ?1 AND u.retired_at IS NULL",
+            [account.as_bytes()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or(DbError::AuthorizationRejected)?;
+    if u64::try_from(revision).ok() != Some(expected_revision) {
+        return Ok(Err(ErrorCode::RevisionConflict));
+    }
+    if current == username.as_str() {
+        return Ok(Ok(()));
+    }
+    let taken: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM usernames WHERE canonical = ?1)",
+        [username.as_str()],
+        |row| row.get(0),
+    )?;
+    if username.is_reserved() || taken {
+        return Ok(Err(ErrorCode::UsernameUnavailable));
+    }
+    let next = revision.checked_add(1).ok_or(DbError::Storage)?;
+    retire_username(tx, account, now)?;
+    tx.execute(
+        "INSERT INTO usernames (canonical, account_id) VALUES (?1, ?2)",
+        params![username.as_str(), account.as_bytes()],
+    )?;
+    tx.execute(
+        "UPDATE accounts SET revision = ?1 WHERE account_id = ?2",
+        params![next, account.as_bytes()],
+    )?;
+    Ok(Ok(()))
+}
+
+fn retire_username(tx: &Transaction<'_>, account: FlowId, now: i64) -> Result<(), DbError> {
+    let changed = tx.execute(
+        "UPDATE usernames SET account_id = NULL, retired_at = ?1 WHERE account_id = ?2",
+        params![now, account.as_bytes()],
+    )?;
+    if changed != 1 {
+        return Err(DbError::Sqlite);
+    }
+    Ok(())
+}
+
+fn delete_account(tx: &Transaction<'_>, account: FlowId, now: i64) -> Result<(), DbError> {
+    tx.execute(
+        "UPDATE accounts SET deleted_at = max(?1, created_at), display_name = '', discoverable = 0
+         WHERE account_id = ?2",
+        params![now, account.as_bytes()],
+    )?;
+    retire_username(tx, account, now)?;
+    revoke_account_sessions(tx, account, now)?;
+    tx.execute(
+        "UPDATE device_authorizations SET revoked_at = max(?1, authorized_at)
+         WHERE account_id = ?2 AND revoked_at IS NULL",
+        params![now, account.as_bytes()],
+    )?;
+    tx.execute(
+        "DELETE FROM recovery_keys WHERE account_id = ?1",
+        [account.as_bytes()],
+    )?;
+    Ok(())
+}
+
+fn read_mailbox(tx: &Transaction<'_>, account: FlowId) -> Result<DirectoryResponse, DbError> {
+    let (revision, host, port): (i64, Option<String>, Option<u16>) = tx
+        .query_row(
+            "SELECT a.revision, p.hostname, p.port FROM accounts a
+         LEFT JOIN mailbox_provider_preferences p USING (account_id)
+         WHERE a.account_id = ?1 AND a.deleted_at IS NULL",
+            [account.as_bytes()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?
+        .ok_or(DbError::AuthorizationRejected)?;
+    let provider = match (host, port) {
+        (None, None) => MailboxProvider::BuiltIn,
+        (Some(host), Some(port)) => {
+            MailboxProvider::Onion(OnionMailbox::new(&host, port).map_err(|_| DbError::Sqlite)?)
+        }
+        _ => return Err(DbError::Sqlite),
+    };
+    Ok(DirectoryResponse::Mailbox {
+        revision: revision.try_into().map_err(|_| DbError::Sqlite)?,
+        provider,
+    })
 }
 
 fn directory_entry(row: &Row<'_>) -> rusqlite::Result<DirectoryEntry> {

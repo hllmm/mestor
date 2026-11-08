@@ -27,6 +27,7 @@ pub enum ErrorCode {
     AuthenticationRejected = 21,
     DirectoryUnavailable = 22,
     RevisionConflict = 23,
+    UsernameUnavailable = 24,
 }
 
 impl ErrorCode {
@@ -56,6 +57,7 @@ impl ErrorCode {
             21 => AuthenticationRejected,
             22 => DirectoryUnavailable,
             23 => RevisionConflict,
+            24 => UsernameUnavailable,
             _ => return None,
         })
     }

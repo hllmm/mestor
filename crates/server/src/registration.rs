@@ -28,14 +28,6 @@ use tokio::time::{Duration, Instant};
 const RECEIPT_TTL_SECONDS: i64 = 600;
 const MAX_RECEIPTS: i64 = 256;
 const FINISH_DEADLINE: Duration = Duration::from_secs(30);
-const RESERVED_NAMES: &[&str] = &[
-    "admin",
-    "administrator",
-    "mestor",
-    "root",
-    "support",
-    "system",
-];
 
 pub struct RegistrationService {
     database: Arc<Database>,
@@ -60,6 +52,25 @@ impl RegistrationService {
 
     pub(crate) fn captcha(&self) -> CaptchaService {
         CaptchaService::new(Arc::clone(&self.database))
+    }
+
+    pub(crate) async fn cleanup_until(&self, shutdown: impl std::future::Future<Output = ()>) {
+        let cleanup = async {
+            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                interval.tick().await;
+                match self.database.purge_deleted_batch().await {
+                    Ok(_) | Err(DbError::Busy) => {}
+                    Err(_) => tracing::warn!("account cleanup batch failed"),
+                }
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = shutdown => {}
+            _ = cleanup => {}
+        }
     }
 
     pub(crate) fn session(self: &Arc<Self>, binding: BoundContext) -> QualificationSession {
@@ -137,7 +148,9 @@ impl RegistrationService {
                     .query_row(
                         "SELECT account_id FROM operation_receipts
                  WHERE scope_hash = ?1 AND operation_id = ?2 AND kind = 1 AND request_digest = ?3
-                   AND result_code = 0 AND account_id IS NOT NULL
+                   AND result_code = 0 AND EXISTS (
+                       SELECT 1 FROM accounts a WHERE a.account_id = operation_receipts.account_id AND a.deleted_at IS NULL
+                   )
                    AND created_at <= ?4 AND expires_at > ?4",
                         params![
                             query.scope.commitment(),
@@ -358,8 +371,7 @@ impl QualificationSession {
         let state = std::mem::replace(&mut self.state, State::Done);
         match (state, request) {
             (State::Fresh(channel, binding), RegistrationRequest::Begin(begin))
-                if channel == begin.channel
-                    && !RESERVED_NAMES.contains(&begin.username.as_str()) =>
+                if channel == begin.channel && !begin.username.is_reserved() =>
             {
                 check_grant(
                     &self.service.database,

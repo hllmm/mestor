@@ -33,10 +33,10 @@ async fn new_database_migrates_once_and_rejects_foreign_keys() {
                 [],
                 |row| row.get(0),
             )?;
-            assert_eq!(table_count, 11);
+            assert_eq!(table_count, 12);
             for (pragma, expected) in [
                 ("application_id", i32::from_be_bytes(*b"MSTR")),
-                ("user_version", 2),
+                ("user_version", 3),
                 ("foreign_keys", 1),
                 ("synchronous", 2),
                 ("busy_timeout", 250),
@@ -89,7 +89,7 @@ fn unrelated_or_future_databases_are_rejected() {
     Database::open(future.clone(), 1).unwrap().close().unwrap();
     {
         let connection = Connection::open(&future).unwrap();
-        connection.pragma_update(None, "user_version", 3).unwrap();
+        connection.pragma_update(None, "user_version", 4).unwrap();
     }
     assert!(matches!(
         Database::open(future, 1),
@@ -98,11 +98,11 @@ fn unrelated_or_future_databases_are_rejected() {
 }
 
 #[test]
-fn version_one_backup_and_upgrade_preserve_accounts() {
+fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
     let directory = tempfile::tempdir().unwrap();
-    let old = directory.path().join("old.sqlite");
-    let copy = directory.path().join("copy.sqlite");
-    {
+    for version in [1, 2] {
+        let old = directory.path().join(format!("old-{version}.sqlite"));
+        let copy = directory.path().join(format!("copy-{version}.sqlite"));
         let connection = Connection::open(&old).unwrap();
         connection
             .execute_batch(include_str!("../../../migrations/server/0001_accounts.sql"))
@@ -110,28 +110,127 @@ fn version_one_backup_and_upgrade_preserve_accounts() {
         connection
             .pragma_update(None, "application_id", i32::from_be_bytes(*b"MSTR"))
             .unwrap();
-        connection.pragma_update(None, "user_version", 1).unwrap();
+        connection
+            .pragma_update(None, "user_version", version)
+            .unwrap();
         connection
             .execute(
                 "INSERT INTO accounts(account_id, created_at) VALUES (?1, 10)",
                 [ACCOUNT],
             )
             .unwrap();
+        if version == 2 {
+            connection
+                .execute_batch(include_str!(
+                    "../../../migrations/server/0002_recovery_keys.sql"
+                ))
+                .unwrap();
+            connection.execute(
+                "INSERT INTO recovery_keys (account_id, credential_revision, locator, verifier, encrypted_envelope)
+                 VALUES (?1, 1, zeroblob(32), zeroblob(32), zeroblob(61))",
+                [ACCOUNT],
+            ).unwrap();
+        }
+        drop(connection);
+        backup(&old, &copy).unwrap();
+        Database::open(copy.clone(), 1).unwrap().close().unwrap();
+        let connection = Connection::open(copy).unwrap();
+        let state: (i64, i64) = connection.query_row(
+            "SELECT (SELECT count(*) FROM accounts WHERE account_id = ?1), (SELECT count(*) FROM recovery_keys)",
+            [ACCOUNT], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(state, (1, version - 1));
+        assert_eq!(
+            connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            3
+        );
     }
-    backup(&old, &copy).unwrap();
-    Database::open(copy.clone(), 1).unwrap().close().unwrap();
-    let connection = Connection::open(copy).unwrap();
-    let state: (i64, i64) = connection.query_row(
-        "SELECT (SELECT count(*) FROM accounts WHERE account_id = ?1), (SELECT count(*) FROM recovery_keys)",
-        [ACCOUNT], |row| Ok((row.get(0)?, row.get(1)?)),
-    ).unwrap();
-    assert_eq!(state, (1, 0));
+}
+
+#[tokio::test]
+async fn cleanup_batches_roll_back_on_failure_and_resume_after_reopen() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("cleanup.sqlite");
+    let database = Database::open(path.clone(), 2).unwrap();
+    database.transaction(|tx| {
+        insert_account(tx, ACCOUNT)?;
+        insert_account(tx, [43; 16])?;
+        tx.execute("UPDATE accounts SET deleted_at = 10 WHERE account_id = ?1", [ACCOUNT])?;
+        tx.execute("INSERT INTO usernames(canonical, retired_at) VALUES ('retired_user', 10)", [])?;
+        tx.execute("INSERT INTO opaque_credentials (account_id, suite, record) VALUES (?1, 1, x'01')", [ACCOUNT])?;
+        tx.execute(
+            "INSERT INTO identity_backups (account_id, credential_revision, format, encrypted_envelope)
+             VALUES (?1, 1, 1, x'01')", [ACCOUNT],
+        )?;
+        for index in 1u8..=65 {
+            tx.execute(
+                "INSERT INTO device_authorizations (account_id, generation, device_public_key, authorized_at, revoked_at)
+                 VALUES (?1, ?2, ?3, 10, 10)", params![ACCOUNT, index, [index; 32]],
+            )?;
+            tx.execute(
+                "INSERT INTO sessions (token_hash, account_id, credential_revision, scope,
+                    device_generation, created_at, expires_at, revoked_at)
+                 VALUES (?1, ?2, 1, 'device', ?3, 10, 11, 10)", params![[index; 32], ACCOUNT, index],
+            )?;
+            tx.execute(
+                "INSERT INTO operation_receipts (scope_hash, operation_id, kind, request_digest,
+                    account_id, result_code, created_at, expires_at)
+                 VALUES (?1, ?2, 1, ?1, ?3, 0, 10, 11)", params![[index; 32], [index; 16], ACCOUNT],
+            )?;
+        }
+        tx.execute_batch("CREATE TRIGGER cleanup_fault BEFORE DELETE ON opaque_credentials
+            BEGIN SELECT RAISE(ABORT, 'fixture'); END")?;
+        Ok(())
+    }).await.unwrap();
+    let counts = |tx: &Transaction<'_>| {
+        tx.query_row(
+            "SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM operation_receipts),
+                             (SELECT count(*) FROM device_authorizations)",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .map_err(Into::into)
+    };
     assert_eq!(
-        connection
-            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-            .unwrap(),
-        2
+        database.purge_deleted_batch().await,
+        Err(DbError::Constraint)
     );
+    assert_eq!(database.transaction(counts).await.unwrap(), (65, 65, 65));
+    database
+        .transaction(|tx| {
+            tx.execute_batch("DROP TRIGGER cleanup_fault")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(database.purge_deleted_batch().await.unwrap());
+    assert_eq!(database.transaction(counts).await.unwrap(), (33, 33, 65));
+    database.close().unwrap();
+
+    let reopened = Database::open(path, 2).unwrap();
+    for _ in 0..4 {
+        assert!(reopened.purge_deleted_batch().await.unwrap());
+    }
+    assert!(!reopened.purge_deleted_batch().await.unwrap());
+    assert_eq!(reopened.transaction(counts).await.unwrap(), (0, 0, 0));
+    reopened.transaction(|tx| {
+        let (accounts, retired, backups): (i64, i64, i64) = tx.query_row(
+            "SELECT (SELECT count(*) FROM accounts), (SELECT count(*) FROM usernames WHERE retired_at IS NOT NULL),
+                    (SELECT count(*) FROM identity_backups)", [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        assert_eq!((accounts, retired, backups), (1, 1, 0));
+        Ok(())
+    }).await.unwrap();
+    reopened.close().unwrap();
 }
 
 #[tokio::test]

@@ -39,7 +39,9 @@ impl ReceiptKey {
                             THEN coalesce(device_generation, 0) ELSE 0 END
                  FROM operation_receipts
                  WHERE scope_hash = ?1 AND operation_id = ?2 AND created_at <= ?3 AND expires_at > ?3
-                   AND result_code = 0",
+                   AND result_code = 0 AND EXISTS (
+                       SELECT 1 FROM accounts a WHERE a.account_id = operation_receipts.account_id AND a.deleted_at IS NULL
+                   )",
                 params![self.token_hash, self.operation.as_bytes(), now, self.kind, self.digest,
                     self.account.as_bytes()],
                 |row| row.get(0),

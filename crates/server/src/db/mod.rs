@@ -1,5 +1,6 @@
 //! Dedicated SQLite writer for trusted server operations.
 mod backup;
+mod cleanup;
 mod schema;
 
 pub use backup::backup;

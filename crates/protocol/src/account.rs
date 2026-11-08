@@ -7,7 +7,7 @@ pub const MAX_USERNAME_BYTES: usize = 32;
 #[derive(Clone, PartialEq, Eq)]
 pub struct Username(String);
 impl Username {
-    /// Wire names are already canonical. Reservation/discovery policy belongs to A8.
+    /// Wire names are already canonical.
     pub fn new(value: &str) -> Result<Self, ErrorCode> {
         if !(3..=MAX_USERNAME_BYTES).contains(&value.len())
             || !value
@@ -20,6 +20,13 @@ impl Username {
     }
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn is_reserved(&self) -> bool {
+        matches!(
+            self.as_str(),
+            "admin" | "administrator" | "mestor" | "root" | "support" | "system"
+        )
     }
 }
 impl fmt::Debug for Username {

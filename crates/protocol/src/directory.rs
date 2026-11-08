@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use std::fmt;
 
 pub const MAX_DISPLAY_NAME_BYTES: usize = 128;
+pub const MAILBOX_HOST_BYTES: usize = 62;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct DisplayName(String);
@@ -36,6 +37,56 @@ pub enum DirectoryAction {
         display_name: DisplayName,
         discoverable: bool,
     },
+    Rename {
+        expected_revision: u64,
+        username: Username,
+    },
+    Mailbox,
+    SetMailbox {
+        expected_revision: u64,
+        provider: MailboxProvider,
+    },
+    Delete {
+        expected_revision: u64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MailboxProvider {
+    BuiltIn,
+    Onion(OnionMailbox),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct OnionMailbox {
+    hostname: String,
+    port: u16,
+}
+
+impl OnionMailbox {
+    pub fn new(hostname: &str, port: u16) -> Result<Self, ErrorCode> {
+        if port == 0
+            || hostname.len() != MAILBOX_HOST_BYTES
+            || !hostname.ends_with(".onion")
+            || !hostname.as_bytes()[..56]
+                .iter()
+                .all(|byte| matches!(byte, b'a'..=b'z' | b'2'..=b'7'))
+        {
+            return Err(ErrorCode::MalformedPayload);
+        }
+        Ok(Self {
+            hostname: hostname.into(),
+            port,
+        })
+    }
+
+    pub fn hostname(&self) -> &str {
+        &self.hostname
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -61,6 +112,11 @@ pub enum DirectoryResponse {
         revision: u64,
         discoverable: bool,
     },
+    Mailbox {
+        revision: u64,
+        provider: MailboxProvider,
+    },
+    Deleted,
 }
 
 macro_rules! redacted {
@@ -72,7 +128,7 @@ macro_rules! redacted {
         }
     )+};
 }
-redacted!(DisplayName, DirectoryRequest, DirectoryEntry);
+redacted!(DisplayName, DirectoryRequest, DirectoryEntry, OnionMailbox);
 
 impl DirectoryAction {
     pub fn proof_message(&self, context: &[u8], token: &SessionToken) -> [u8; 32] {
@@ -94,6 +150,34 @@ impl DirectoryAction {
                 hash.update([3, u8::from(*discoverable)]);
                 hash.update(expected_revision.to_be_bytes());
                 hash.update(display_name.as_str().as_bytes());
+            }
+            Self::Rename {
+                expected_revision,
+                username,
+            } => {
+                hash.update([4]);
+                hash.update(expected_revision.to_be_bytes());
+                hash.update(username.as_str().as_bytes());
+            }
+            Self::Mailbox => hash.update([5]),
+            Self::SetMailbox {
+                expected_revision,
+                provider,
+            } => {
+                hash.update([6]);
+                hash.update(expected_revision.to_be_bytes());
+                match provider {
+                    MailboxProvider::BuiltIn => hash.update([0]),
+                    MailboxProvider::Onion(mailbox) => {
+                        hash.update([1]);
+                        hash.update(mailbox.hostname().as_bytes());
+                        hash.update(mailbox.port().to_be_bytes());
+                    }
+                }
+            }
+            Self::Delete { expected_revision } => {
+                hash.update([7]);
+                hash.update(expected_revision.to_be_bytes());
             }
         }
         hash.finalize().into()

@@ -9,7 +9,7 @@ use crate::captcha::{
 };
 use crate::directory::{
     DirectoryAction, DirectoryEntry, DirectoryRequest, DirectoryResponse, DisplayName,
-    MAX_DISPLAY_NAME_BYTES,
+    MAILBOX_HOST_BYTES, MAX_DISPLAY_NAME_BYTES, MailboxProvider, OnionMailbox,
 };
 use crate::error::ErrorCode;
 use crate::password_change::{PasswordBasis, PasswordBegin, PasswordCommit};
@@ -253,6 +253,20 @@ impl<'a> Cursor<'a> {
             ownership_key: self.fixed()?,
         })
     }
+    fn mailbox_provider(&mut self) -> Result<MailboxProvider, ErrorCode> {
+        match self.u8()? {
+            0 => Ok(MailboxProvider::BuiltIn),
+            1 => {
+                let hostname = std::str::from_utf8(self.take(MAILBOX_HOST_BYTES)?)
+                    .map_err(|_| ErrorCode::MalformedPayload)?;
+                Ok(MailboxProvider::Onion(OnionMailbox::new(
+                    hostname,
+                    self.u16()?,
+                )?))
+            }
+            _ => Err(ErrorCode::MalformedPayload),
+        }
+    }
     fn opaque(&mut self) -> Result<OpaqueMessage, ErrorCode> {
         let length = self.u16()? as usize;
         if length > MAX_OPAQUE_BYTES {
@@ -468,6 +482,18 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                         expected_revision: reader.positive_u64()?,
                         display_name: reader.display_name()?,
                     },
+                    4 => DirectoryAction::Rename {
+                        expected_revision: reader.positive_u64()?,
+                        username: reader.username()?,
+                    },
+                    5 => DirectoryAction::Mailbox,
+                    6 => DirectoryAction::SetMailbox {
+                        expected_revision: reader.positive_u64()?,
+                        provider: reader.mailbox_provider()?,
+                    },
+                    7 => DirectoryAction::Delete {
+                        expected_revision: reader.positive_u64()?,
+                    },
                     _ => return Err(ErrorCode::MalformedPayload),
                 };
                 RequestMessage::Authentication(AuthenticationRequest::Directory(DirectoryRequest {
@@ -601,6 +627,15 @@ pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
                     discoverable: reader.boolean()?,
                 },
             )),
+            0x8152 => ResponseMessage::Authentication(AuthenticationResponse::Directory(
+                DirectoryResponse::Mailbox {
+                    revision: reader.positive_u64()?,
+                    provider: reader.mailbox_provider()?,
+                },
+            )),
+            0x8153 => ResponseMessage::Authentication(AuthenticationResponse::Directory(
+                DirectoryResponse::Deleted,
+            )),
             0x80ff => ResponseMessage::Error(
                 ErrorCode::from_wire(reader.u16()?).ok_or(ErrorCode::MalformedPayload)?,
             ),
@@ -645,6 +680,29 @@ fn put_display_name(out: &mut Vec<u8>, name: &DisplayName) {
     let bytes = name.as_str().as_bytes();
     out.push(bytes.len() as u8);
     out.extend_from_slice(bytes);
+}
+fn put_mailbox_provider(out: &mut Vec<u8>, provider: &MailboxProvider) {
+    match provider {
+        MailboxProvider::BuiltIn => out.push(0),
+        MailboxProvider::Onion(mailbox) => {
+            out.push(1);
+            out.extend_from_slice(mailbox.hostname().as_bytes());
+            out.extend_from_slice(&mailbox.port().to_be_bytes());
+        }
+    }
+}
+fn put_positive_u64(out: &mut Vec<u8>, value: u64) -> Result<(), ErrorCode> {
+    if value == 0 {
+        return Err(ErrorCode::MalformedPayload);
+    }
+    out.extend_from_slice(&value.to_be_bytes());
+    Ok(())
+}
+fn put_directory_entry(out: &mut Vec<u8>, entry: &DirectoryEntry) {
+    out.extend_from_slice(entry.account.as_bytes());
+    put_username(out, &entry.username);
+    put_display_name(out, &entry.display_name);
+    out.extend_from_slice(&entry.ownership_key);
 }
 fn put_opaque(out: &mut Vec<u8>, opaque: &OpaqueMessage) {
     out.extend_from_slice(&(opaque.as_bytes().len() as u16).to_be_bytes());
@@ -761,12 +819,30 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
                         display_name,
                         discoverable,
                     } => {
-                        if *expected_revision == 0 {
-                            return Err(ErrorCode::MalformedPayload);
-                        }
                         out.extend_from_slice(&[3, u8::from(*discoverable)]);
-                        out.extend_from_slice(&expected_revision.to_be_bytes());
+                        put_positive_u64(&mut out, *expected_revision)?;
                         put_display_name(&mut out, display_name);
+                    }
+                    DirectoryAction::Rename {
+                        expected_revision,
+                        username,
+                    } => {
+                        out.push(4);
+                        put_positive_u64(&mut out, *expected_revision)?;
+                        put_username(&mut out, username);
+                    }
+                    DirectoryAction::Mailbox => out.push(5),
+                    DirectoryAction::SetMailbox {
+                        expected_revision,
+                        provider,
+                    } => {
+                        out.push(6);
+                        put_positive_u64(&mut out, *expected_revision)?;
+                        put_mailbox_provider(&mut out, provider);
+                    }
+                    DirectoryAction::Delete { expected_revision } => {
+                        out.push(7);
+                        put_positive_u64(&mut out, *expected_revision)?;
                     }
                 }
                 out.extend_from_slice(&request.proof);
@@ -912,6 +988,8 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
         ResponseMessage::Authentication(response) => match response {
             AuthenticationResponse::Directory(DirectoryResponse::Found(_)) => 0x8150,
             AuthenticationResponse::Directory(DirectoryResponse::Own { .. }) => 0x8151,
+            AuthenticationResponse::Directory(DirectoryResponse::Mailbox { .. }) => 0x8152,
+            AuthenticationResponse::Directory(DirectoryResponse::Deleted) => 0x8153,
             AuthenticationResponse::Recovery(response) => match response {
                 RecoveryResponse::Installed => 0x8140,
                 RecoveryResponse::Challenge(_) => 0x8141,
@@ -967,27 +1045,23 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
             out.extend_from_slice(account.as_bytes());
         }
         ResponseMessage::Authentication(response) => match response {
-            AuthenticationResponse::Directory(response) => {
-                let entry = match response {
-                    DirectoryResponse::Found(entry) | DirectoryResponse::Own { entry, .. } => entry,
-                };
-                out.extend_from_slice(entry.account.as_bytes());
-                put_username(&mut out, &entry.username);
-                put_display_name(&mut out, &entry.display_name);
-                out.extend_from_slice(&entry.ownership_key);
-                if let DirectoryResponse::Own {
+            AuthenticationResponse::Directory(response) => match response {
+                DirectoryResponse::Found(entry) => put_directory_entry(&mut out, entry),
+                DirectoryResponse::Own {
+                    entry,
                     revision,
                     discoverable,
-                    ..
-                } = response
-                {
-                    if *revision == 0 {
-                        return Err(ErrorCode::MalformedPayload);
-                    }
-                    out.extend_from_slice(&revision.to_be_bytes());
+                } => {
+                    put_directory_entry(&mut out, entry);
+                    put_positive_u64(&mut out, *revision)?;
                     out.push(u8::from(*discoverable));
                 }
-            }
+                DirectoryResponse::Mailbox { revision, provider } => {
+                    put_positive_u64(&mut out, *revision)?;
+                    put_mailbox_provider(&mut out, provider);
+                }
+                DirectoryResponse::Deleted => {}
+            },
             AuthenticationResponse::Recovery(RecoveryResponse::Installed) => {}
             AuthenticationResponse::Recovery(RecoveryResponse::Challenge(challenge)) => {
                 if [

@@ -295,6 +295,7 @@ async fn protocol_connection(
                 | ErrorCode::AuthenticationRejected
                 | ErrorCode::DirectoryUnavailable
                 | ErrorCode::RevisionConflict
+                | ErrorCode::UsernameUnavailable
                 | ErrorCode::Busy,
             ) => {}
             ResponseMessage::Error(_) => report.protocol_errors += 1,
@@ -386,15 +387,16 @@ pub async fn serve_tls_with_registration(
             "qualification setup does not match the service pin",
         ));
     }
+    let registration = Arc::new(registration);
     serve_inner(
         listener,
         config,
         Some(endpoint),
         Services {
             captcha: Some(Arc::new(registration.captcha())),
-            registration: Some(Arc::new(registration)),
+            registration: Some(Arc::clone(&registration)),
         },
-        shutdown,
+        registration.cleanup_until(shutdown),
     )
     .await
 }

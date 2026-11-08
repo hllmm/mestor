@@ -150,9 +150,10 @@ context. A verified matching receipt can return the committed generation
 after the verifier has been removed. CAPTCHA and operator grants only
 authorize new enrollment.
 
-Database schema version 2 adds the recovery table. Opening a version 1
-database upgrades it in a single transaction. The offline backup command
-can snapshot either version. The client vault can remove a confirmed
+Database schema version 2 added the recovery table. The account
+maintenance migration now takes older databases to version 3.
+[Schema and backup compatibility](directory.md#deletion-and-retention).
+The client vault can remove a confirmed
 retired device slot and retry that removal safely. The new slot remains
 available. Removing a file leaves existing storage and backup copies
 subject to their platform retention behavior.
