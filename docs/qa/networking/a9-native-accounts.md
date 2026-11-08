@@ -84,7 +84,51 @@ mestor-server grant-registration /absolute/path/accounts.sqlite \
   and passed Clippy at API 26. The debug APK passed signature and 16 KiB
   alignment verification.
 
-Android's accessibility hierarchy exposed only generic views. The
-Slint labels were visible through Windows UI Automation. Android
-screen-reader navigation remains open along with physical ARM64 runtime
-and the separate production network and trust gates.
+The initial Android build exposed only generic views. Windows UI
+Automation already read the labels from the shared Slint form.
+
+## Android accessibility
+
+The account build projects the visible Slint semantics into Android's
+virtual accessibility tree. A snapshot carries roles, labels, screen
+bounds, enabled and checked states, and live status. The native Android
+provider handles reader focus and touch exploration. It returns
+activation, text entry and scrolling to the Slint event loop, where
+normal form callbacks and the account worker still apply. Passwords and
+grant contents stay out of snapshots and accessibility events. Android
+can copy the read-only operator request code on explicit request.
+[Android virtual node API](https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeProvider).
+
+Build the account qualification APK and install it on the emulator with
+the isolated Linux onion host running. Start the device-side
+instrumentation from a terminal.
+
+```powershell
+adb shell am instrument -w -r org.mestor.probe/.AccountAccessibilityQualification
+```
+
+The test prints an `operator_scope` containing two hex strings. Issue
+the grant using the operator command above. In a second terminal, pass
+the synthetic grant to the debug test through the app-private file.
+
+```powershell
+$grant | adb shell 'run-as org.mestor.probe sh -c "cat > files/a9-accessibility-grant"'
+```
+
+The instrumentation consumes the file, verifies form focus and redaction,
+creates and signs into a synthetic account, changes discovery, searches
+the exact handle, scrolls settings and confirms deletion. The
+`-e mode smoke` argument runs the label, focus and redaction tests
+without issuing a grant.
+
+On the Pixel 8 x86-64 API 37 emulator, the instrumentation completed the
+entire workflow against the Linux onion host using Android accessibility
+actions. It signed in with the same mixed-case Unicode password it set
+during registration. Password and grant values stayed out of the
+accessibility tree, and the removed login field's virtual node expired.
+The smoke test also passed with the installed TalkBack service active.
+With TalkBack off, a normal tap opened the login screen and Tab moved
+keyboard focus into the labeled username field.
+The Windows qualification suite passed all 129 tests and Clippy passed
+for Windows and both Android ABIs. Physical ARM64 runtime and production
+network and trust qualification remain separate alpha gates.

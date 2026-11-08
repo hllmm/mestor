@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod accessibility;
 mod client;
 mod exchange;
 
@@ -41,7 +43,7 @@ pub fn run_android(app: slint::android::AndroidApp) -> AppResult {
         .map_err(|_| io::Error::other("Keystore unavailable"))?;
     let (control, receiver) = Control::new(false);
     let events = control.clone();
-    slint::android::init_with_event_listener(app, move |event| {
+    slint::android::init_with_event_listener(app.clone(), move |event| {
         use slint::android::android_activity::{MainEvent, PollEvent};
         match event {
             PollEvent::Main(MainEvent::Resume { .. }) => events.resume(),
@@ -50,7 +52,7 @@ pub fn run_android(app: slint::android::AndroidApp) -> AppResult {
             _ => {}
         }
     })?;
-    run(parent, protector, control, receiver)
+    run(parent, protector, control, receiver, app)
 }
 
 fn run(
@@ -58,8 +60,11 @@ fn run(
     protector: impl DeviceProtector + Send + 'static,
     control: Control,
     mut lifecycle: watch::Receiver<Activity>,
+    #[cfg(target_os = "android")] app: slint::android::AndroidApp,
 ) -> AppResult {
     let window = AccountWindow::new()?;
+    #[cfg(target_os = "android")]
+    let _accessibility = accessibility::attach(&app, &window, control.clone())?;
     let (sender, mut commands) = mpsc::channel::<Command>(1);
     #[cfg(windows)]
     {

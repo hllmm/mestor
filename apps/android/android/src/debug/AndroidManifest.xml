@@ -3,4 +3,7 @@
     <instrumentation
         android:name="org.mestor.probe.DeviceStoreQualification"
         android:targetPackage="org.mestor.probe" />
+    <instrumentation
+        android:name="org.mestor.probe.AccountAccessibilityQualification"
+        android:targetPackage="org.mestor.probe" />
 </manifest>

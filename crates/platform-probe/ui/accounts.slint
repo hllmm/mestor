@@ -40,11 +40,12 @@ component Field inherits VerticalLayout {
     in-out property <string> value <=> field.text;
     callback submitted;
     spacing: 5px;
-    Copy { text: root.label; }
+    Copy { text: root.label; accessible-role: none; }
     field := LineEdit {
         min-height: 48px;
         enabled: root.enabled;
         accessible-label: root.label;
+        accessible-id: root.secret ? "account-secret" : "";
         input-type: root.secret ? InputType.password : InputType.text;
         accepted => { root.submitted(); }
     }
@@ -125,14 +126,22 @@ export component AccountWindow inherits Window {
                 spacing: 12px;
                 HorizontalLayout {
                     spacing: 10px;
-                    Copy { text: root.network; color: root.ready ? AccountTheme.accent : AccountTheme.muted; }
+                    Copy {
+                        text: root.network;
+                        color: root.ready ? AccountTheme.accent : AccountTheme.muted;
+                        accessible-live-region: polite;
+                    }
                     if !root.ready: AccountButton {
                         text: "Retry Tor"; enabled: !root.busy;
                         clicked => { root.action(Action.retry); }
                     }
                 }
                 Rectangle { height: 1px; background: AccountTheme.rule; }
-                if !root.notice.is-empty: Copy { text: root.notice; color: AccountTheme.ink; }
+                if !root.notice.is-empty: Copy {
+                    text: root.notice;
+                    color: AccountTheme.ink;
+                    accessible-live-region: polite;
+                }
                 if root.page == Page.welcome: VerticalLayout {
                     alignment: start;
                     spacing: 12px;

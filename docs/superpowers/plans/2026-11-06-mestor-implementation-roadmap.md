@@ -192,10 +192,10 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 ### A9 — Native account screens and cross-target gate
 
 - [x] Implement welcome, registration, CAPTCHA/accessible-route explanation, login, restore/replace confirmation, account settings, and exact search using shared Slint components. Marshal events onto the UI thread; never run Argon2, SQLite, crypto, or Tor bootstrap on UI callbacks.
-- [ ] Make Tor bootstrapping/offline/error/retry states visible, preserve safe user input on recoverable errors, and provide dark/light themes, keyboard navigation, touch targets, and readable accessibility labels.
+- [x] Make Tor bootstrapping/offline/error/retry states visible, preserve safe user input on recoverable errors, and provide dark/light themes, keyboard navigation, touch targets, and readable accessibility labels.
 - [x] Run the account workflow separately on Windows and Android against the real Linux onion deployment, then replace Windows with Android and the reverse while preserving the stable identity.
 
-**A9 native qualification, 2026-11-08.** Windows and the Android x86-64 emulator registered, authenticated and used exact search against the Linux onion host. Both handoffs preserved the account ID and ownership key. An intentionally damaged backup left the healthy device active. A9 is 2/3 because Android's accessibility hierarchy still omits the form and control labels. Physical ARM64 remains a separate alpha gate. [Native account evidence](../../qa/networking/a9-native-accounts.md).
+**A9 native qualification, 2026-11-08.** Windows and the Android x86-64 emulator registered, authenticated and used exact search against the Linux onion host. Both handoffs preserved the account ID and ownership key. An intentionally damaged backup left the healthy device active. Android now exposes the shared form and control labels, and its accessibility actions passed a full account workflow. The label, focus and redaction checks also passed with TalkBack active. A9 is 3/3 in private qualification. Physical ARM64 remains a separate alpha gate. [Native account evidence](../../qa/networking/a9-native-accounts.md).
 
 **Exit:** all account tests pass; real target builds demonstrate the same protocol; corrupt recovery never evicts a healthy device; original acceptance items 1–9, 21, 25, 27, and account-related parts of 28–30 have recorded evidence. Messaging-specific assertions remain unclaimed.
 
