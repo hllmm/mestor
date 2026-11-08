@@ -1156,3 +1156,217 @@ async fn replacement_fences_old_sessions_and_retries_the_original_logical_messag
     alice.expire_pending(NOW + RETRY_SECONDS).unwrap();
     assert!(alice.pending_sends(&new.identity).unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn healthy_archive_keeps_ratchet_and_pending_work_across_restart() {
+    use mestor_protocol::handoff::HandoffOffer;
+
+    let root = tempfile::tempdir().unwrap();
+    let (a, b) = (Fixture::new(1), Fixture::new(2));
+    let (mut alice, mut bob) = (a.provision(root.path(), &b), b.provision(root.path(), &a));
+    let bundle = bob.reserve_publication(id(50), NOW).await.unwrap();
+    alice
+        .initiate(
+            &b.identity,
+            &crate::claimed_bundle(&bundle.bundle, &b.identity).unwrap(),
+            NOW,
+        )
+        .await
+        .unwrap();
+    alice
+        .queue_text(&b.identity, id(30), TEXT, NOW)
+        .await
+        .unwrap();
+    let old = alice.pending_sends(&b.identity).unwrap().remove(0);
+    let packet = delivery(1, old.envelope);
+    bob.receive_at(&a.identity, &packet, NOW).await.unwrap();
+    alice.record_uploaded(id(30), &packet.receipt).unwrap();
+    bob.queue_text(&a.identity, id(31), "the other direction", NOW)
+        .await
+        .unwrap();
+    let incoming = delivery(
+        2,
+        bob.pending_sends(&a.identity).unwrap().remove(0).envelope,
+    );
+    alice.receive_at(&b.identity, &incoming, NOW).await.unwrap();
+    let previous_reader = alice.mailbox_access().unwrap();
+    alice
+        .queue_text(&b.identity, id(32), "queued before handoff", NOW)
+        .await
+        .unwrap();
+    let old_ack = alice.pending_acks().unwrap();
+    let outgoing = alice.pending_sends(&b.identity).unwrap();
+    let destination_key = [77; 32];
+    let destination_device = [88; 32];
+    let mut offer = HandoffOffer {
+        account: id(1),
+        operation: id(53),
+        source_generation: 1,
+        destination_device,
+        destination_encryption: Messaging::handoff_encryption_key(&destination_key).unwrap(),
+        expires_at: NOW + 86400,
+        ownership_proof: [0; 64],
+    };
+    let owner = Ed25519KeyPair::from_seed_unchecked(&[1; 32]).unwrap();
+    offer.ownership_proof = owner
+        .sign(&offer.ownership_message(&SERVICE))
+        .as_ref()
+        .try_into()
+        .unwrap();
+    let source = a.path(root.path());
+    let archive = root.path().join("transfer.mht");
+    let destination = root.path().join("installed.sqlite");
+    let digest = Messaging::export_handoff(
+        &source,
+        &SERVICE,
+        &a.identity,
+        &[1; 32],
+        &offer,
+        &archive,
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(alice.ensure_active(), Err(Error::Frozen));
+    assert!(
+        alice
+            .queue_text(&b.identity, id(33), "must stay frozen", NOW)
+            .await
+            .is_err()
+    );
+    drop(alice);
+    assert!(matches!(
+        Messaging::open(&source, SERVICE, a.identity.clone(), &[1; 32], None),
+        Err(Error::Frozen)
+    ));
+    assert_eq!(
+        Messaging::frozen_handoff(&source)
+            .unwrap()
+            .unwrap()
+            .operation,
+        offer.operation
+    );
+    assert_eq!(
+        Messaging::export_handoff(
+            &source,
+            &SERVICE,
+            &a.identity,
+            &[1; 32],
+            &offer,
+            &archive,
+            NOW + 1
+        )
+        .unwrap(),
+        digest
+    );
+    assert!(
+        Messaging::install_handoff(
+            &archive,
+            &destination,
+            &SERVICE,
+            id(1),
+            (a.identity.owner_key(), &destination_device),
+            &[76; 32],
+            NOW + 1
+        )
+        .is_err()
+    );
+    assert!(!destination.exists());
+    let damaged = root.path().join("damaged.mht");
+    let mut bytes = fs::read(&archive).unwrap();
+    assert!(
+        !bytes
+            .windows(TEXT.len())
+            .any(|window| window == TEXT.as_bytes())
+    );
+    bytes[500] ^= 1;
+    fs::write(&damaged, bytes).unwrap();
+    assert!(
+        Messaging::install_handoff(
+            &damaged,
+            &destination,
+            &SERVICE,
+            id(1),
+            (a.identity.owner_key(), &destination_device),
+            &destination_key,
+            NOW + 1
+        )
+        .is_err()
+    );
+    assert!(!destination.exists());
+    let installed = Messaging::install_handoff(
+        &archive,
+        &destination,
+        &SERVICE,
+        id(1),
+        (a.identity.owner_key(), &destination_device),
+        &destination_key,
+        NOW + 1,
+    )
+    .unwrap();
+    assert_eq!(installed.archive_digest, digest);
+    assert_eq!(
+        Messaging::staged_handoff(&destination).unwrap(),
+        Some(installed)
+    );
+    assert_eq!(
+        Messaging::install_handoff(
+            &archive,
+            &destination,
+            &SERVICE,
+            id(1),
+            (a.identity.owner_key(), &destination_device),
+            &destination_key,
+            NOW + 2
+        )
+        .unwrap(),
+        installed
+    );
+    assert!(Messaging::handoff_storage_key(&destination, &SERVICE, &a.identity, &[1; 32]).is_err());
+    let key = Messaging::handoff_storage_key(&destination, &SERVICE, &a.identity, &destination_key)
+        .unwrap();
+    let contacts = Contacts::open(&destination, SERVICE, id(1), &key).unwrap();
+    assert_eq!(
+        contacts.peer_identity(id(2)).unwrap(),
+        Some(b.identity.clone())
+    );
+    let mut restored =
+        Messaging::open(&destination, SERVICE, a.identity.clone(), &key, None).unwrap();
+    assert_eq!(restored.pending_sends(&b.identity).unwrap(), outgoing);
+    assert_eq!(restored.pending_acks().unwrap(), old_ack);
+    assert_eq!(restored.history_page(id(2), None).unwrap().len(), 3);
+    assert_ne!(restored.mailbox_access().unwrap(), previous_reader);
+    let pending = delivery(3, outgoing[0].envelope.clone());
+    assert!(
+        bob.receive_at(&a.identity, &pending, NOW + 2)
+            .await
+            .unwrap()
+            .inserted
+    );
+    assert!(
+        !bob.receive_at(&a.identity, &pending, NOW + 2)
+            .await
+            .unwrap()
+            .inserted
+    );
+    restored
+        .record_uploaded(outgoing[0].message, &pending.receipt)
+        .unwrap();
+    restored
+        .queue_text(
+            &b.identity,
+            id(33),
+            "new message on the same ratchet",
+            NOW + 3,
+        )
+        .await
+        .unwrap();
+    let next = restored.pending_sends(&b.identity).unwrap().remove(0);
+    assert!(
+        bob.receive_at(&a.identity, &delivery(4, next.envelope), NOW + 3)
+            .await
+            .unwrap()
+            .inserted
+    );
+    Messaging::cancel_handoff(&source, &offer).unwrap();
+    assert!(a.reopen(root.path()).ensure_active().is_ok());
+}

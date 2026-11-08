@@ -6,6 +6,7 @@ pub mod contact;
 pub mod directory;
 pub mod error;
 pub mod frame;
+pub mod handoff;
 pub mod mailbox;
 pub mod password_change;
 pub mod prekeys;

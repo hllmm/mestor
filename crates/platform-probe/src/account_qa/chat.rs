@@ -263,11 +263,16 @@ enum Decision {
 }
 
 impl<P: DeviceProtector> AccountClient<P> {
-    fn chat_path(&self) -> Result<PathBuf, Failure> {
+    pub(super) fn chat_path(&self) -> Result<PathBuf, Failure> {
         let signed = self.session.as_ref().ok_or(Failure::Login)?;
         if signed.session.scope() != SessionScope::Device {
             return Err(Failure::Login);
         }
+        self.chat_slot_path()
+    }
+
+    pub(super) fn chat_slot_path(&self) -> Result<PathBuf, Failure> {
+        let signed = self.session.as_ref().ok_or(Failure::Login)?;
         Ok(self.root.join(format!(
             "chat-{}-{}.sqlite",
             hex(signed.session.account().as_bytes()),
@@ -318,6 +323,15 @@ impl<P: DeviceProtector> AccountClient<P> {
             return self.chat_view();
         }
         let path = self.chat_path()?;
+        if Messaging::frozen_handoff(&path).map_err(local)?.is_some() {
+            return Err(Failure::Input(
+                "Conversations are paused for transfer. Open Transfer conversations in account settings.",
+            ));
+        }
+        let staged = Messaging::staged_handoff(&path).map_err(local)?;
+        if let Some(staged) = staged {
+            self.verify_installed_handoff(staged).await?;
+        }
         let signed = self.session.as_ref().ok_or(Failure::Login)?;
         let (service, account, slot) = (
             signed.service,
@@ -359,6 +373,11 @@ impl<P: DeviceProtector> AccountClient<P> {
             .vault
             .messaging_storage_key(&slot)
             .map_err(|_| Failure::Local)?;
+        let storage = if staged.is_some() {
+            Messaging::handoff_storage_key(&path, &service, &identity, &storage).map_err(local)?
+        } else {
+            storage
+        };
         let contacts = Contacts::open(&path, service, account, &storage).map_err(local)?;
         let messages = Messaging::open(&path, service, identity.clone(), &storage, provision)
             .map_err(local)?;
@@ -566,7 +585,7 @@ impl<P: DeviceProtector> AccountClient<P> {
         let identity = chat.local.clone();
         let service = chat.service;
         if owner.public_key().map_err(|_| Failure::Backup)? != *identity.owner_key()
-            || owner.device_generation() != identity.generation()
+            || owner.device_generation() < identity.generation()
         {
             return Err(Failure::Trust);
         }
@@ -575,7 +594,8 @@ impl<P: DeviceProtector> AccountClient<P> {
         let expires_at = now + mestor_protocol::mailbox::RETRY_SECONDS;
         let key = identity.messaging_key().serialize();
         let signature = owner
-            .authorize_invitation_link(
+            .authorize_invitation_link_at_generation(
+                identity.generation(),
                 key.as_ref().try_into().map_err(local)?,
                 route,
                 &capability,

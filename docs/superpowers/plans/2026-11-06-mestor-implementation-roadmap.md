@@ -244,7 +244,7 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 ### M5 — Device handoff and lost-device messaging recovery
 
-- [ ] Healthy-device handoff: freeze outgoing work, export current protected contact/session/outbox/inbox state through a versioned encrypted transfer, install it durably on the destination, then fence the old generation before allowing destination sends. Define interruption rollback/resume and one-use transfer authorization.
+- [x] Healthy-device handoff: freeze outgoing work, export current protected contact/session/outbox/inbox state through a versioned encrypted transfer, install it durably on the destination, then fence the old generation before allowing destination sends. Define interruption rollback/resume and one-use transfer authorization.
 - [x] Lost-device recovery: restore ownership, authorize a fresh device generation and fresh E2EE sessions/prekeys, and publish an ownership-authenticated update. Contacts verify the update against their pinned root and stop sending to the old generation.
 - [x] Implement sender-assisted re-delivery for retained unexpired messages: verify replacement, initiate a fresh established session, re-encrypt under that session with an explicit recovery-attempt identity, and deduplicate against the original logical message ID. Keep retained outgoing data protected and configurable; never reuse old session snapshots.
 - [x] Show an explicit unavailable-history/pending-message result when no retained sender copy exists. Test available sender, disconnected sender, removed sender history, expired message, repeated recovery request, duplicate recovered delivery, and unauthorized generation update.
@@ -260,8 +260,16 @@ unavailable copies, local deletion, expiry, privacy opt-out, a generation
 mismatch, and request replay. The replacement device shows a waiting state
 until it receives an authenticated reply. Windows and Linux ran these
 fixtures. Android ARM64 and x86-64 passed cross-target Clippy checks.
-Android runtime recovery and healthy-device transfer remain open.
 [Recovery behavior and limits](../../protocol/messaging-recovery.md).
+
+**M5 handoff evidence, 2026-11-09.** The frozen-store fixture installs an
+authenticated archive, reopens the destination, and continues a real Signal
+session with the original queued bytes and pending ACK. It rejects tampering
+and the wrong destination. The TLS fixture checks cancel and retry, rollback
+after a failed receipt write, stale source access on an open connection, and
+mailbox, prekey, and certificate continuity. The implementation checklist is
+5/5. The native Android two-device transfer and release acceptance are
+qualification work. [Healthy-device conversation handoff](../../protocol/messaging-handoff.md).
 
 **Exit:** original messaging acceptance items 10–20 and 22–24 pass with recorded evidence; 14–16 run against a real server restart and offline receiver; 19 covers stale capabilities and open streams; recovery's tested conditional guarantees are explicit.
 
@@ -291,7 +299,7 @@ Android runtime recovery and healthy-device transfer remain open.
 
 **Entry:** core text release gate passes. **Output:** bounded, resumable encrypted binary transfer through Tor.
 
-- [ ] Add `crates/attachments/src/{manifest,encrypt,upload,download,resume}.rs`, `migrations/server/0008_attachments.sql`, and file-transfer UI state.
+- [ ] Add `crates/attachments/src/{manifest,encrypt,upload,download,resume}.rs`, `migrations/server/0009_attachments.sql`, and file-transfer UI state.
 - [ ] Select an established authenticated chunk/stream encryption construction; authenticate file identity, chunk index/order, total size, and final completeness. Deliver keys and authenticated manifest inside an E2EE message.
 - [ ] Persist exact encrypted chunks and upload state before transmission. Resume saved ciphertext; never reuse a nonce with different plaintext. Keep original names, MIME metadata, and thumbnails inside encrypted data where practical.
 - [ ] Start with a configurable 10-MiB file cap, bounded 256-KiB transfer chunks, two concurrent transfers/client, mailbox/global attachment quotas, abandoned-upload cleanup, and seven-day expiry. These are proposed limits requiring measurements on target devices.

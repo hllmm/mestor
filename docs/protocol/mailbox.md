@@ -68,10 +68,11 @@ Every operation checks account liveness, scope and device generation
 in the same transaction as its read or write. A block fences the route
 and revokes its existing capabilities. Route metadata is reserved on
 grant installation so the metadata quota cannot prevent blocking an
-existing route. A replacement removes old-generation capabilities.
-Clients use fresh secrets for the new generation. A block or
-replacement leaves earlier committed ciphertext available to the
-authorized mailbox owner until ACK or expiry. Account deletion
+existing route. Lost-device replacement removes old-generation capabilities.
+A healthy-device handoff carries the active peer submission grants to the new
+generation and rotates the owner's fetch and ACK secrets. A block or replacement
+leaves earlier committed ciphertext available to the authorized mailbox owner
+until ACK or expiry. [Healthy-device transfer](messaging-handoff.md). Account deletion
 invalidates access immediately and drains mailbox rows in bounded
 batches.
 

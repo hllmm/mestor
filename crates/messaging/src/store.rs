@@ -18,6 +18,10 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use std::path::Path;
 use zeroize::Zeroizing;
 
+#[path = "handoff.rs"]
+mod handoff;
+pub use handoff::StagedHandoff;
+
 #[path = "recovery.rs"]
 mod recovery;
 pub use recovery::RecoveryOutcome;
@@ -102,6 +106,9 @@ impl Messaging {
             "PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF; PRAGMA synchronous = FULL;",
         )?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if handoff::frozen(&tx)?.is_some() {
+            return Err(Error::Frozen);
+        }
         tx.execute_batch(SCHEMA)?;
         tx.execute_batch(SYNC_SCHEMA)?;
         let migrated: bool = tx.query_row(
@@ -175,6 +182,13 @@ impl Messaging {
             service,
             local,
         })
+    }
+
+    pub(crate) fn ensure_active(&self) -> Result<(), Error> {
+        if handoff::frozen(&self.db)?.is_some() {
+            return Err(Error::Frozen);
+        }
+        Ok(())
     }
 
     /// Reserve one durable EC/Kyber pair and return its public-only bundle.

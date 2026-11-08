@@ -1,11 +1,16 @@
 #[path = "chat.rs"]
 mod chat;
+#[path = "handoff.rs"]
+mod handoff;
 use super::exchange::{Failure, connect};
 use crate::network_qa::{BUNDLE, check_creation_policy, revision};
 pub(super) use chat::{ChatCommand, ChatView, delivery_label};
 use mestor_authentication::{
     device_storage::{DeviceProtector, DeviceSlot, DeviceVault},
-    opaque::{AuthError, ClientEnrollment, ClientLoginExchange, ClientSession, PasswordChange},
+    opaque::{
+        AuthError, ClientEnrollment, ClientLoginExchange, ClientSession, PasswordChange,
+        RecoveredOwnership,
+    },
 };
 use mestor_embedded_tor::{EmbeddedTor, OnionService, TorConfig};
 use mestor_protocol::{
@@ -36,6 +41,11 @@ pub enum Command {
     Register(String, Zeroizing<String>, Zeroizing<String>),
     Login(String, Zeroizing<String>),
     Replace,
+    HandoffOpen,
+    HandoffExport(String, String),
+    HandoffCancel,
+    HandoffImport(String),
+    HandoffDiscard,
     Cancel,
     Logout,
     Search(String),
@@ -53,7 +63,8 @@ pub enum View {
     Online,
     Registration(String, Option<ChallengeImages>),
     PuzzleSolved,
-    Replace,
+    Replace { offer: String, staged: bool },
+    Handoff { frozen: bool, notice: &'static str },
     Welcome,
     SignedOut(&'static str),
     SignedIn(Profile),
@@ -92,6 +103,7 @@ pub struct AccountClient<P> {
     registration: Option<Registration>,
     session: Option<SignedIn>,
     replacement: Option<DeviceReplacement>,
+    replacement_owner: Option<RecoveredOwnership>,
     profile: Option<Profile>,
     found: Option<DirectoryEntry>,
 }
@@ -136,6 +148,7 @@ impl<P: DeviceProtector> AccountClient<P> {
             registration: None,
             session: None,
             replacement: None,
+            replacement_owner: None,
             profile: None,
             found: None,
         })
@@ -146,6 +159,7 @@ impl<P: DeviceProtector> AccountClient<P> {
         self.vault.lock();
         self.session = None;
         self.replacement = None;
+        self.replacement_owner = None;
         self.profile = None;
         self.found = None;
         self.registration = None;
@@ -174,6 +188,11 @@ impl<P: DeviceProtector> AccountClient<P> {
                 result
             }
             Command::Replace => self.replace().await,
+            Command::HandoffOpen => self.handoff_view(""),
+            Command::HandoffExport(code, path) => self.export_handoff(&code, &path).await,
+            Command::HandoffCancel => self.cancel_handoff().await,
+            Command::HandoffImport(path) => self.import_handoff(&path).await,
+            Command::HandoffDiscard => self.discard_handoff().await,
             Command::Cancel => {
                 self.lock();
                 Ok(View::Welcome)
@@ -427,13 +446,35 @@ impl<P: DeviceProtector> AccountClient<P> {
             let reply = self
                 .session_action(SessionAction::ReplacementBackup)
                 .await?;
-            let session = &mut self.session.as_mut().ok_or(Failure::Protocol)?.session;
+            let signed = self.session.as_mut().ok_or(Failure::Protocol)?;
+            let session = &mut signed.session;
             let ownership = session.open_backup(reply).map_err(|_| Failure::Backup)?;
             let change = ownership
                 .authorize_replacement(session, flow()?)
                 .map_err(|_| Failure::Backup)?;
+            let storage = self
+                .vault
+                .messaging_storage_key(&signed.slot)
+                .map_err(|_| Failure::Local)?;
+            let key = mestor_messaging::Messaging::handoff_encryption_key(&storage)
+                .map_err(|_| Failure::Local)?;
+            let expires_at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| Failure::Local)?
+                .as_secs()
+                + 24 * 60 * 60;
+            let offer = ownership
+                .authorize_handoff(session, change.operation, key, expires_at)
+                .map_err(|_| Failure::Backup)?;
             self.replacement = Some(change);
-            Ok(View::Replace)
+            self.replacement_owner = Some(ownership);
+            let staged = mestor_messaging::Messaging::staged_handoff(&self.chat_slot_path()?)
+                .map_err(|_| Failure::Local)?
+                .is_some();
+            Ok(View::Replace {
+                offer: hex(&offer.encode()),
+                staged,
+            })
         } else {
             match self.directory(DirectoryAction::Own).await? {
                 View::Profile(profile) => Ok(View::SignedIn(profile)),
@@ -443,6 +484,14 @@ impl<P: DeviceProtector> AccountClient<P> {
     }
 
     async fn replace(&mut self) -> Result<View, Failure> {
+        if mestor_messaging::Messaging::staged_handoff(&self.chat_slot_path()?)
+            .map_err(|_| Failure::Local)?
+            .is_some()
+        {
+            return Err(Failure::Input(
+                "Finish the saved conversation transfer on this device.",
+            ));
+        }
         let signed = self.session.as_ref().ok_or(Failure::Login)?;
         let change = self.replacement.as_ref().ok_or(Failure::Backup)?.clone();
         let (mut exchange, binding) = connect(&self.tor, &self.endpoint).await?;
@@ -587,7 +636,10 @@ impl<P: DeviceProtector> AccountClient<P> {
                 };
                 Ok(View::Mailbox(host, port))
             }
-            DirectoryResponse::MessagingIdentity(_) => Err(Failure::Protocol),
+            DirectoryResponse::MessagingIdentity(_)
+            | DirectoryResponse::HandoffPrepared { .. }
+            | DirectoryResponse::HandoffCancelled
+            | DirectoryResponse::HandoffActive => Err(Failure::Protocol),
             DirectoryResponse::Deleted => {
                 let slot = signed.slot.clone();
                 let account = signed.session.account();

@@ -3,8 +3,8 @@
 Directory requests use the private qualification TLS service. Hello is
 followed by one request on a fresh verified channel. The server checks
 session expiry, account state, credential revision, and current device
-authorization before running a directory action. Recovery-scope sessions
-receive the generic authentication rejection.
+authorization before running a directory action. A recovery-scope session
+may cancel a handoff prepared for its own destination key.
 
 | Tag | Message | Payload in wire order |
 | --- | --- | --- |
@@ -14,6 +14,9 @@ receive the generic authentication rejection.
 | `8152` | Mailbox preference | account revision (u64), provider |
 | `8153` | Deleted | empty |
 | `8154` | Messaging identity | owner-signed messaging certificate (153) |
+| `8155` | Handoff prepared | expiry (u64) |
+| `8156` | Handoff cancelled | empty |
+| `8157` | Handoff active | empty |
 
 An action starts with selector 1 for Lookup, 2 for Own, or 3 for Update.
 Lookup appends a canonical username. Own has no additional fields. Update
@@ -62,6 +65,15 @@ entries all return DirectoryUnavailable (22). Peers check the signature and
 their local pins before adopting an update.
 [Certificate format and recovery behavior](messaging-recovery.md).
 
+## Healthy-device authorization
+
+Selector 10 prepares a handoff with the operation ID (16), source
+generation (u64), destination signing key (32), and archive digest (32).
+Selector 11 cancels an operation by ID (16). A recovery session may cancel
+only its own prepared destination operation. Selector 12 verifies the
+operation (16) and digest (32) attached to the current authorized device.
+[Transfer and commit behavior](messaging-handoff.md).
+
 ## Rename and mailbox preferences
 
 Rename checks the revision, retires the current handle, claims the new
@@ -101,9 +113,9 @@ persistent marker. Retired handles stay reserved during alpha.
 
 Schema version 3 added the preference table and cleanup index. Version
 4 adds the built-in mailbox, versions 5 and 6 extend mailbox and prekey
-storage, and version 7 adds messaging certificates. Existing versions 1
-through 6 migrate transactionally. The offline backup command accepts
-versions 1 through 7.
+storage, version 7 adds messaging certificates, and version 8 adds
+device handoffs. Existing versions 1 through 7 migrate transactionally.
+The offline backup command accepts versions 1 through 8.
 Cleanup removes live rows. Older
 backups and storage pages follow operator retention and platform storage
 behavior. Restoring an older snapshot may restore earlier access and

@@ -80,10 +80,7 @@ must be queued manually by that contact. Once queued, mailbox delivery can
 proceed asynchronously. Delivered, deleted, expired, and otherwise
 unavailable copies have no resend action.
 
-This path uses the built-in mailbox. A healthy-device transfer of the
-protected conversation store, including history, pending work, and Signal
-state, remains a separate qualification requirement. Account replacement
-currently removes the old mailbox grants and published prekeys. Signal
-session addresses and local record protection also bind to the device
-generation. Continuity requires an explicit transfer and authorization
-transition across those boundaries.
+This path uses the built-in mailbox. A cooperating source can transfer
+the protected conversation store, including current Signal state and pending
+work, through the separate healthy-device protocol.
+[Healthy-device conversation handoff](messaging-handoff.md).

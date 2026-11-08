@@ -8,7 +8,7 @@ pub use prekeys::{Publication, claimed_bundle};
 pub use store::invites::InvitationSubmit;
 pub use store::{
     Ack, ChatLine, DeliveryStatus, Messaging, PendingSend, Receive, RecoveryOutcome,
-    RecoveryStatus, SendState, message_route,
+    RecoveryStatus, SendState, StagedHandoff, message_route,
 };
 
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
@@ -16,6 +16,7 @@ pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Malformed,
+    Frozen,
     Identity,
     Conflict,
     Capacity,

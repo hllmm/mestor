@@ -1,9 +1,10 @@
 import { Button, CheckBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
 import { RotationChallenge } from "rotation-challenge.slint";
 
-export enum Page { welcome, login, register, replace, settings, search, delete, chat }
+export enum Page { welcome, login, register, replace, settings, search, delete, chat, handoff }
 export enum Action {
     retry, login, visual, operator, solve, register, replace, cancel, logout,
+    handoff-open, handoff-export, handoff-cancel, handoff-import, handoff-discard,
     search, refresh, update, rename, mailbox, read-mailbox, password, delete,
     chat-open, chat-from-search, chat-retry, chat-enable, chat-close, chat-select, chat-earlier, chat-latest,
     chat-send, chat-erase, chat-resend, chat-request-recovery-status, chat-recovery-preference, chat-read, chat-read-preference, chat-verify, chat-block,
@@ -88,6 +89,11 @@ export component AccountWindow inherits Window {
     in-out property <string> port;
     in-out property <string> query;
     in property <string> found;
+    in property <string> handoff-offer;
+    in property <bool> handoff-staged;
+    in property <bool> handoff-frozen;
+    in-out property <string> handoff-code;
+    in-out property <string> handoff-path;
     in property <bool> chat-setup;
     in property <[ChatPeer]> chat-peers;
     in property <[ChatMessage]> chat-history;
@@ -238,7 +244,23 @@ export component AccountWindow inherits Window {
                     spacing: 12px;
                     Heading { text: "Replace the active device"; }
                     Copy { text: "The ownership backup was verified. Continuing signs out the other device and activates this one. Your account identity stays the same."; }
-                    AccountButton { text: "Confirm device replacement"; enabled: root.ready && !root.busy; clicked => { root.action(Action.replace); } }
+                    if !root.handoff-staged: VerticalLayout {
+                        spacing: 8px;
+                        Copy { text: "To keep conversations, copy this transfer code to the source device and export its encrypted file."; }
+                        LineEdit { text: root.handoff-offer; read-only: true; accessible-label: "Destination transfer code"; min-height: 48px; }
+                        Field { label: "Transfer file path"; value <=> root.handoff-path; enabled: !root.busy; }
+                    }
+                    AccountButton {
+                        text: root.handoff-staged ? "Resume saved transfer" : "Import and transfer conversations";
+                        enabled: root.ready && !root.busy && (root.handoff-staged || !root.handoff-path.is-empty);
+                        clicked => { root.action(Action.handoff-import); }
+                    }
+                    if root.handoff-staged: AccountButton {
+                        text: "Discard saved transfer";
+                        enabled: root.ready && !root.busy;
+                        clicked => { root.action(Action.handoff-discard); }
+                    }
+                    if !root.handoff-staged: AccountButton { text: "Confirm device replacement"; enabled: root.ready && !root.busy; clicked => { root.action(Action.replace); } }
                     AccountButton { text: "Cancel replacement"; enabled: !root.busy; clicked => { root.action(Action.cancel); } }
                 }
                 if root.page == Page.settings: VerticalLayout {
@@ -248,6 +270,7 @@ export component AccountWindow inherits Window {
                     Copy { text: "Signed in as @" + root.signed-name; color: AccountTheme.accent; }
                     Copy { text: "Account ID " + root.identity; }
                     AccountButton { text: "Conversations"; enabled: !root.busy; clicked => { root.action(Action.chat-open); } }
+                    AccountButton { text: "Transfer conversations"; enabled: !root.busy; clicked => { root.action(Action.handoff-open); } }
                     AccountButton { text: "Find an account"; enabled: !root.busy; clicked => { root.page = Page.search; } }
                     Field { label: "Display name"; value <=> root.display-name; enabled: !root.busy; }
                     CheckBox {
@@ -278,6 +301,21 @@ export component AccountWindow inherits Window {
                     AccountButton { text: "Reload profile"; enabled: root.ready && !root.busy; clicked => { root.action(Action.refresh); } }
                     AccountButton { text: "Sign out"; enabled: !root.busy; clicked => { root.action(Action.logout); } }
                     AccountButton { text: "Delete account…"; enabled: !root.busy; clicked => { root.page = Page.delete; } }
+                }
+                if root.page == Page.handoff: VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Heading { text: "Transfer conversations" ; }
+                    if root.handoff-frozen: Copy { text: "Conversations are paused for transfer."; }
+                    if !root.handoff-frozen: Field { label: "Destination transfer code"; value <=> root.handoff-code; enabled: !root.busy; }
+                    Field { label: "New transfer file path"; value <=> root.handoff-path; enabled: !root.busy; }
+                    AccountButton {
+                        text: root.handoff-frozen ? "Save transfer file again" : "Pause conversations and export";
+                        enabled: root.ready && !root.busy && !root.handoff-path.is-empty && (root.handoff-frozen || !root.handoff-code.is-empty);
+                        clicked => { root.action(Action.handoff-export); }
+                    }
+                    if root.handoff-frozen: AccountButton { text: "Cancel transfer and resume conversations"; enabled: root.ready && !root.busy; clicked => { root.action(Action.handoff-cancel); } }
+                    AccountButton { text: "Back to account settings"; enabled: !root.busy; clicked => { root.page = Page.settings; } }
                 }
                 if root.page == Page.search: VerticalLayout {
                     alignment: start;

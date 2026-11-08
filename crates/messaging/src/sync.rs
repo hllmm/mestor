@@ -163,6 +163,7 @@ impl<T: MailboxTransport> Synchronizer<T> {
         contacts: &Contacts,
         now: u64,
     ) -> Result<SyncProgress, SyncError> {
+        messaging.ensure_active()?;
         messaging.expire_pending(now)?;
         let peers = contacts.peers()?;
         let mut progress = SyncProgress::default();
@@ -235,6 +236,7 @@ impl<T: MailboxTransport> Synchronizer<T> {
         contacts: &Contacts,
         now: u64,
     ) -> Result<SyncProgress, SyncError> {
+        messaging.ensure_active()?;
         let mut progress = SyncProgress::default();
         for pending in messaging.pending_invitations(now)? {
             let request = MailboxRequest::Submit {

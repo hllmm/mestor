@@ -151,8 +151,8 @@ after the verifier has been removed. CAPTCHA and operator grants only
 authorize new enrollment.
 
 Database schema version 2 added the recovery table. The account
-maintenance, mailbox, prekey, and messaging certificate migrations take older
-databases to version 7. [Schema and backup compatibility](directory.md#deletion-and-retention).
+maintenance, mailbox, prekey, messaging certificate, and handoff migrations
+take older databases to version 8. [Schema and backup compatibility](directory.md#deletion-and-retention).
 [Lost-device messaging recovery](messaging-recovery.md) uses a separate local store
 and has its own history limits.
 The client vault can remove a confirmed

@@ -78,7 +78,12 @@ fn run(
                 && view.upgrade().is_some_and(|window| {
                     matches!(
                         window.get_page(),
-                        Page::Settings | Page::Search | Page::Delete | Page::Replace | Page::Chat
+                        Page::Settings
+                            | Page::Search
+                            | Page::Delete
+                            | Page::Replace
+                            | Page::Chat
+                            | Page::Handoff
                     )
                 })
             {
@@ -264,6 +269,14 @@ fn command(window: &AccountWindow, action: Action) -> Command {
             Command::Register(window.get_username().to_string(), password(), grant)
         }
         Action::Replace => Command::Replace,
+        Action::HandoffOpen => Command::HandoffOpen,
+        Action::HandoffDiscard => Command::HandoffDiscard,
+        Action::HandoffExport => Command::HandoffExport(
+            window.get_handoff_code().to_string(),
+            window.get_handoff_path().to_string(),
+        ),
+        Action::HandoffCancel => Command::HandoffCancel,
+        Action::HandoffImport => Command::HandoffImport(window.get_handoff_path().to_string()),
         Action::Cancel => Command::Cancel,
         Action::Logout => Command::Logout,
         Action::Search => Command::Search(window.get_query().to_string()),
@@ -364,6 +377,11 @@ fn clear_session(window: &AccountWindow) {
     window.set_new_username("".into());
     window.set_query("".into());
     window.set_found("".into());
+    window.set_handoff_offer("".into());
+    window.set_handoff_code("".into());
+    window.set_handoff_path("".into());
+    window.set_handoff_frozen(false);
+    window.set_handoff_staged(false);
     window.set_notice("".into());
     window.set_page(Page::Welcome);
 }
@@ -399,7 +417,21 @@ fn render(window: &AccountWindow, view: View) {
             window.set_puzzle_ready(false);
             window.set_puzzle_solved(true);
         }
-        View::Replace => window.set_page(Page::Replace),
+        View::Replace { offer, staged } => {
+            window.set_handoff_offer(offer.into());
+            window.set_handoff_staged(staged);
+            window.set_page(Page::Replace);
+        }
+        View::Handoff { frozen, notice } => {
+            clear_chat(window);
+            window.set_handoff_frozen(frozen);
+            window.set_handoff_code("".into());
+            if !notice.is_empty() {
+                window.set_handoff_path("".into());
+                window.set_notice(notice.into());
+            }
+            window.set_page(Page::Handoff);
+        }
         View::Welcome => clear_session(window),
         View::SignedOut(notice) => {
             clear_session(window);

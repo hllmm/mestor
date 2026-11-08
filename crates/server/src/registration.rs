@@ -347,9 +347,20 @@ impl QualificationSession {
                 AuthenticationRequest::ReplaceDevice {
                     token,
                     change,
+                    handoff,
                     proof,
                 },
-            ) => replace_device(&self.service.database, binding, token, change, proof).await,
+            ) => {
+                replace_device(
+                    &self.service.database,
+                    binding,
+                    token,
+                    change,
+                    handoff,
+                    proof,
+                )
+                .await
+            }
             (
                 State::Fresh(_, binding),
                 AuthenticationRequest::BeginPassword {

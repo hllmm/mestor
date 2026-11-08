@@ -1,10 +1,11 @@
 use super::*;
+use mestor_protocol::contact::MessagingCertificate;
 use mestor_protocol::directory::{
     DirectoryAction, DirectoryRequest, DirectoryResponse, DisplayName, MailboxProvider,
     OnionMailbox,
 };
 
-async fn call(
+pub(super) async fn call(
     server: &Running,
     session: &ClientSession,
     seed: &[u8; 32],
@@ -487,46 +488,43 @@ async fn directory_proofs_require_current_device_scope_and_share_an_account_quot
     server.finish().await;
 }
 
+pub(super) async fn certificate(
+    server: &Running,
+    seed: &[u8; 32],
+    key_number: u8,
+) -> (ClientSession, MessagingCertificate) {
+    let mut channel = server.connect().await;
+    let binding = channel.take_context().unwrap();
+    let (login, begin) =
+        ClientLoginExchange::start(binding, Username::new("alice").unwrap(), PASSWORD).unwrap();
+    let ResponseMessage::Authentication(challenge) = auth(&mut channel, 2, begin).await.message
+    else {
+        panic!("expected challenge");
+    };
+    let (finish, completion) = login.finish_for_password_change(challenge, seed).unwrap();
+    let ResponseMessage::Authentication(reply) = auth(&mut channel, 3, finish).await.message else {
+        panic!("expected login");
+    };
+    let mut device = completion.accept(reply).unwrap();
+    let ResponseMessage::Authentication(reply) =
+        session(server, SessionAction::PasswordBackup, &device, seed).await
+    else {
+        panic!("expected ownership backup");
+    };
+    let owner = device.open_backup(reply).unwrap();
+    let mut key = [key_number; 33];
+    key[0] = 5;
+    let mut raw = [0; 153];
+    raw[..16].copy_from_slice(device.account().as_bytes());
+    raw[16..48].copy_from_slice(&owner.public_key().unwrap());
+    raw[48..56].copy_from_slice(&owner.device_generation().to_be_bytes());
+    raw[56..89].copy_from_slice(&key);
+    raw[89..].copy_from_slice(&owner.authorize_messaging_key(&key).unwrap());
+    (device, MessagingCertificate::new(raw).unwrap())
+}
+
 #[tokio::test]
 async fn messaging_directory_authenticates_the_owner_and_fences_replaced_generations() {
-    use mestor_protocol::contact::MessagingCertificate;
-
-    async fn certificate(
-        server: &Running,
-        seed: &[u8; 32],
-        key_number: u8,
-    ) -> (ClientSession, MessagingCertificate) {
-        let mut channel = server.connect().await;
-        let binding = channel.take_context().unwrap();
-        let (login, begin) =
-            ClientLoginExchange::start(binding, Username::new("alice").unwrap(), PASSWORD).unwrap();
-        let ResponseMessage::Authentication(challenge) = auth(&mut channel, 2, begin).await.message
-        else {
-            panic!("expected challenge");
-        };
-        let (finish, completion) = login.finish_for_password_change(challenge, seed).unwrap();
-        let ResponseMessage::Authentication(reply) = auth(&mut channel, 3, finish).await.message
-        else {
-            panic!("expected login");
-        };
-        let mut device = completion.accept(reply).unwrap();
-        let ResponseMessage::Authentication(reply) =
-            session(server, SessionAction::PasswordBackup, &device, seed).await
-        else {
-            panic!("expected ownership backup");
-        };
-        let owner = device.open_backup(reply).unwrap();
-        let mut key = [key_number; 33];
-        key[0] = 5;
-        let mut raw = [0; 153];
-        raw[..16].copy_from_slice(device.account().as_bytes());
-        raw[16..48].copy_from_slice(&owner.public_key().unwrap());
-        raw[48..56].copy_from_slice(&owner.device_generation().to_be_bytes());
-        raw[56..89].copy_from_slice(&key);
-        raw[89..].copy_from_slice(&owner.authorize_messaging_key(&key).unwrap());
-        (device, MessagingCertificate::new(raw).unwrap())
-    }
-
     let server = Running::start().await;
     let alice = enroll(&server).await;
     let bob = enroll_as(&server, 9, "bob").await;

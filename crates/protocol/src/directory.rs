@@ -52,6 +52,19 @@ pub enum DirectoryAction {
         account: FlowId,
         ownership_key: [u8; 32],
     },
+    PrepareHandoff {
+        operation: FlowId,
+        expected_generation: u64,
+        destination_key: [u8; 32],
+        archive_digest: [u8; 32],
+    },
+    CancelHandoff {
+        operation: FlowId,
+    },
+    VerifyHandoff {
+        operation: FlowId,
+        archive_digest: [u8; 32],
+    },
     Delete {
         expected_revision: u64,
     },
@@ -124,6 +137,11 @@ pub enum DirectoryResponse {
     },
     Deleted,
     MessagingIdentity(MessagingCertificate),
+    HandoffPrepared {
+        expires_at: u64,
+    },
+    HandoffCancelled,
+    HandoffActive,
 }
 
 macro_rules! redacted {
@@ -193,6 +211,30 @@ impl DirectoryAction {
                 hash.update([9]);
                 hash.update(account.as_bytes());
                 hash.update(ownership_key);
+            }
+            Self::PrepareHandoff {
+                operation,
+                expected_generation,
+                destination_key,
+                archive_digest,
+            } => {
+                hash.update([10]);
+                hash.update(operation.as_bytes());
+                hash.update(expected_generation.to_be_bytes());
+                hash.update(destination_key);
+                hash.update(archive_digest);
+            }
+            Self::CancelHandoff { operation } => {
+                hash.update([11]);
+                hash.update(operation.as_bytes());
+            }
+            Self::VerifyHandoff {
+                operation,
+                archive_digest,
+            } => {
+                hash.update([12]);
+                hash.update(operation.as_bytes());
+                hash.update(archive_digest);
             }
             Self::Delete { expected_revision } => {
                 hash.update([7]);

@@ -978,3 +978,232 @@ async fn reusable_tls_mailbox_stream_checks_revocation_for_each_request() {
     drop(mailbox);
     server.finish().await;
 }
+
+#[tokio::test]
+async fn healthy_handoff_atomically_moves_the_queue_and_fences_source_access() {
+    use mestor_protocol::{
+        directory::DirectoryResponse,
+        prekeys::{PREKEY_BUNDLE_BYTES, PublicPrekey},
+    };
+
+    async fn commit(
+        server: &Running,
+        recovery: &ClientSession,
+        seed: &[u8; 32],
+        change: &DeviceReplacement,
+        digest: [u8; 32],
+    ) -> ResponseMessage {
+        let mut channel = server.connect().await;
+        let request = recovery
+            .handoff_request(
+                channel.take_context().unwrap(),
+                change.clone(),
+                digest,
+                seed,
+            )
+            .unwrap();
+        auth(&mut channel, 2, request).await.message
+    }
+
+    let server = Running::start().await;
+    let enrolled = enroll(&server).await;
+    let (_, original) = enrolled.private_seeds();
+    let (source, certificate) = directory::certificate(&server, original, 7).await;
+    let published = ResponseMessage::Authentication(AuthenticationResponse::Directory(
+        DirectoryResponse::MessagingIdentity(certificate.clone()),
+    ));
+    assert_eq!(
+        directory::call(
+            &server,
+            &source,
+            original,
+            DirectoryAction::PublishMessaging(certificate.clone())
+        )
+        .await,
+        published
+    );
+    let (writer, reader, acker) = (capability(7), capability(8), capability(9));
+    install(&server, &source, original, Scope::Contact(id(7)), &writer).await;
+    install(&server, &source, original, Scope::Fetch, &reader).await;
+    install(&server, &source, original, Scope::Ack, &acker).await;
+    let time = now();
+    let message = submit(&writer, 10, time, vec![99]);
+    let queued = receipt(run(&server, message.clone()).await);
+    let mut bytes = [4; PREKEY_BUNDLE_BYTES];
+    bytes[..8].copy_from_slice(&[0, 0, 0, 1, 0, 0, 0, 1]);
+    let bundle = PublicPrekey::new(bytes).unwrap();
+    assert_eq!(
+        manage(
+            &server,
+            &source,
+            original,
+            ManageAction::PublishPrekey {
+                created_at: time,
+                bundle: bundle.clone()
+            }
+        )
+        .await,
+        MANAGED
+    );
+    let claim = MailboxRequest::ClaimPrekey {
+        capability: writer.clone(),
+        claim: id(12),
+    };
+    let claimed = ResponseMessage::Mailbox(MailboxResponse::ClaimedPrekey(bundle));
+    assert_eq!(run(&server, claim.clone()).await, claimed);
+
+    let seed = &[61; 32];
+    let digest = [63; 32];
+    let (recovery, cancelled) = account_changes::recovery_authorization(&server, seed, 62).await;
+    let prepare = |change: &DeviceReplacement, archive_digest| DirectoryAction::PrepareHandoff {
+        operation: change.operation,
+        expected_generation: change.expected_generation,
+        destination_key: change.device_key,
+        archive_digest,
+    };
+    assert_eq!(
+        commit(&server, &recovery, seed, &cancelled, digest).await,
+        AUTH_REJECTED
+    );
+    assert!(matches!(
+        directory::call(&server, &source, original, prepare(&cancelled, digest)).await,
+        ResponseMessage::Authentication(AuthenticationResponse::Directory(
+            DirectoryResponse::HandoffPrepared { .. }
+        ))
+    ));
+    assert_eq!(
+        directory::call(
+            &server,
+            &source,
+            original,
+            DirectoryAction::CancelHandoff {
+                operation: cancelled.operation
+            }
+        )
+        .await,
+        ResponseMessage::Authentication(AuthenticationResponse::Directory(
+            DirectoryResponse::HandoffCancelled
+        ))
+    );
+    assert_eq!(
+        commit(&server, &recovery, seed, &cancelled, digest).await,
+        AUTH_REJECTED
+    );
+    assert_eq!(
+        directory::call(&server, &source, original, prepare(&cancelled, digest)).await,
+        ResponseMessage::Error(ErrorCode::RevisionConflict)
+    );
+    assert_eq!(
+        directory::call(
+            &server,
+            &recovery,
+            seed,
+            DirectoryAction::CancelHandoff {
+                operation: cancelled.operation
+            }
+        )
+        .await,
+        ResponseMessage::Authentication(AuthenticationResponse::Directory(
+            DirectoryResponse::HandoffCancelled
+        ))
+    );
+
+    let (recovery, change) = account_changes::recovery_authorization(&server, seed, 64).await;
+    let prepared = directory::call(&server, &source, original, prepare(&change, digest)).await;
+    assert!(matches!(
+        prepared,
+        ResponseMessage::Authentication(AuthenticationResponse::Directory(
+            DirectoryResponse::HandoffPrepared { .. }
+        ))
+    ));
+    assert_eq!(
+        directory::call(&server, &source, original, prepare(&change, digest)).await,
+        prepared
+    );
+    assert_eq!(
+        directory::call(&server, &source, original, prepare(&change, [65; 32])).await,
+        ResponseMessage::Error(ErrorCode::RevisionConflict)
+    );
+    assert_eq!(
+        commit(&server, &recovery, seed, &change, [65; 32]).await,
+        AUTH_REJECTED
+    );
+
+    server
+        .sql(
+            "CREATE TRIGGER reject_handoff_receipt BEFORE INSERT ON operation_receipts
+        WHEN NEW.kind = 2 BEGIN SELECT RAISE(ABORT, 'fixture'); END"
+                .into(),
+        )
+        .await;
+    assert_eq!(
+        commit(&server, &recovery, seed, &change, digest).await,
+        ResponseMessage::Error(ErrorCode::Internal)
+    );
+    assert_eq!(
+        page(run(&server, fetch(&reader, 0)).await).items()[0].receipt,
+        queued
+    );
+    assert_eq!(run(&server, claim.clone()).await, claimed);
+    server
+        .sql("DROP TRIGGER reject_handoff_receipt".into())
+        .await;
+
+    let mut stale_channel = server.connect().await;
+    let replaced = ResponseMessage::Authentication(AuthenticationResponse::DeviceReplaced(2));
+    assert_eq!(
+        commit(&server, &recovery, seed, &change, digest).await,
+        replaced
+    );
+    assert_eq!(
+        commit(&server, &recovery, seed, &change, digest).await,
+        replaced
+    );
+    assert_eq!(
+        commit(&server, &recovery, seed, &change, [65; 32]).await,
+        AUTH_REJECTED
+    );
+    assert_eq!(
+        session(&server, SessionAction::Resume, &source, original).await,
+        AUTH_REJECTED
+    );
+    assert_eq!(call(&mut stale_channel, fetch(&reader, 0)).await, DENIED);
+    assert_eq!(run(&server, ack(&acker, &queued)).await, DENIED);
+    assert_eq!(receipt(run(&server, message).await), queued);
+    assert_eq!(run(&server, claim).await, claimed);
+
+    let destination = login(&server, seed, SessionScope::Device).await;
+    let verify = |archive_digest| DirectoryAction::VerifyHandoff {
+        operation: change.operation,
+        archive_digest,
+    };
+    assert_eq!(
+        directory::call(&server, &destination, seed, verify([65; 32])).await,
+        AUTH_REJECTED
+    );
+    assert_eq!(
+        directory::call(&server, &destination, seed, verify(digest)).await,
+        ResponseMessage::Authentication(AuthenticationResponse::Directory(
+            DirectoryResponse::HandoffActive
+        ))
+    );
+    let (new_reader, new_acker) = (capability(14), capability(15));
+    install(&server, &destination, seed, Scope::Fetch, &new_reader).await;
+    install(&server, &destination, seed, Scope::Ack, &new_acker).await;
+    assert_eq!(
+        page(run(&server, fetch(&new_reader, 0)).await).items()[0].receipt,
+        queued
+    );
+    assert_eq!(run(&server, ack(&new_acker, &queued)).await, ACKED);
+    assert_eq!(
+        directory::call(
+            &server,
+            &destination,
+            seed,
+            DirectoryAction::PublishMessaging(certificate)
+        )
+        .await,
+        published
+    );
+    server.finish().await;
+}

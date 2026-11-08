@@ -356,6 +356,31 @@ impl RecoveredOwnership {
         capability: &Capability,
         expires_at: u64,
     ) -> Result<[u8; 64], AuthError> {
+        self.sign_invitation_at_generation(self.generation, key, route, capability, expires_at)
+    }
+
+    pub fn authorize_invitation_link_at_generation(
+        &self,
+        generation: u64,
+        key: &[u8; MESSAGING_KEY_BYTES],
+        route: FlowId,
+        capability: &Capability,
+        expires_at: u64,
+    ) -> Result<[u8; 64], AuthError> {
+        if generation == 0 || generation > self.generation {
+            return Err(AuthError::Identity);
+        }
+        self.sign_invitation_at_generation(generation, key, route, capability, expires_at)
+    }
+
+    fn sign_invitation_at_generation(
+        &self,
+        generation: u64,
+        key: &[u8; MESSAGING_KEY_BYTES],
+        route: FlowId,
+        capability: &Capability,
+        expires_at: u64,
+    ) -> Result<[u8; 64], AuthError> {
         let owner = Ed25519KeyPair::from_seed_unchecked(self.seed.as_ref())
             .map_err(|_| AuthError::Identity)?;
         sign(
@@ -363,7 +388,7 @@ impl RecoveredOwnership {
             &invitation_link_proof(
                 &self.service,
                 self.account,
-                self.generation,
+                generation,
                 key,
                 route,
                 capability,
@@ -378,6 +403,30 @@ impl RecoveredOwnership {
         key.public_key()
             .as_ref()
             .try_into()
+            .map_err(|_| AuthError::Identity)
+    }
+
+    pub fn authorize_handoff(
+        &self,
+        session: &ClientSession,
+        operation: FlowId,
+        encryption: [u8; 33],
+        expires_at: u64,
+    ) -> Result<mestor_protocol::handoff::HandoffOffer, AuthError> {
+        let replacement = self.authorize_replacement(session, operation)?;
+        let mut offer = mestor_protocol::handoff::HandoffOffer {
+            account: replacement.account,
+            operation,
+            source_generation: replacement.expected_generation,
+            destination_device: replacement.device_key,
+            destination_encryption: encryption,
+            expires_at,
+            ownership_proof: [0; 64],
+        };
+        let owner = Ed25519KeyPair::from_seed_unchecked(self.seed.as_ref())
+            .map_err(|_| AuthError::Identity)?;
+        offer.ownership_proof = sign(&owner, &offer.ownership_message(&self.service))?;
+        mestor_protocol::handoff::HandoffOffer::decode(&offer.encode())
             .map_err(|_| AuthError::Identity)
     }
 
@@ -479,7 +528,9 @@ impl ClientSession {
         action: DirectoryAction,
         seed: &[u8; 32],
     ) -> Result<AuthenticationRequest, AuthError> {
-        if self.scope != SessionScope::Device {
+        if self.scope != SessionScope::Device
+            && !matches!(action, DirectoryAction::CancelHandoff { .. })
+        {
             return Err(AuthError::Identity);
         }
         let key = password::signing_device(seed, &self.issuer.device_key)?;
@@ -538,7 +589,7 @@ impl ClientSession {
         device_seed: &[u8; 32],
     ) -> Result<AuthenticationRequest, AuthError> {
         self.verify_issuer(&binding)?;
-        self.sign_replacement(&binding, change, device_seed)
+        self.sign_replacement(&binding, change, None, device_seed)
     }
 
     #[cfg(feature = "device-storage")]
@@ -554,13 +605,41 @@ impl ClientSession {
             return Err(AuthError::Identity);
         }
         let seed = vault.load(slot).map_err(AuthError::DeviceStorage)?;
-        self.sign_replacement(&binding, change, &seed)
+        self.sign_replacement(&binding, change, None, &seed)
+    }
+
+    pub fn handoff_request(
+        &self,
+        binding: BoundContext,
+        change: DeviceReplacement,
+        archive: [u8; 32],
+        device_seed: &[u8; 32],
+    ) -> Result<AuthenticationRequest, AuthError> {
+        self.verify_issuer(&binding)?;
+        self.sign_replacement(&binding, change, Some(archive), device_seed)
+    }
+
+    #[cfg(feature = "device-storage")]
+    pub fn handoff_request_with_device<P: DeviceProtector>(
+        &self,
+        binding: BoundContext,
+        change: DeviceReplacement,
+        archive: [u8; 32],
+        vault: &mut DeviceVault<P>,
+        slot: &DeviceSlot,
+    ) -> Result<AuthenticationRequest, AuthError> {
+        if !slot.matches(binding.service_identity(), self.account()) {
+            return Err(AuthError::Identity);
+        }
+        let seed = vault.load(slot).map_err(AuthError::DeviceStorage)?;
+        self.handoff_request(binding, change, archive, &seed)
     }
 
     fn sign_replacement(
         &self,
         binding: &BoundContext,
         change: DeviceReplacement,
+        handoff: Option<[u8; 32]>,
         device_seed: &[u8; 32],
     ) -> Result<AuthenticationRequest, AuthError> {
         if self.scope != SessionScope::Recovery
@@ -576,11 +655,12 @@ impl ClientSession {
         }
         let proof = sign(
             &key,
-            &change.device_message(binding.as_bytes(), &self.token),
+            &change.device_message_for_commit(binding.as_bytes(), &self.token, handoff.as_ref()),
         )?;
         Ok(AuthenticationRequest::ReplaceDevice {
             token: self.token.clone(),
             change,
+            handoff,
             proof,
         })
     }

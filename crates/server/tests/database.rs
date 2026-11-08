@@ -33,10 +33,10 @@ async fn new_database_migrates_once_and_rejects_foreign_keys() {
                 [],
                 |row| row.get(0),
             )?;
-            assert_eq!(table_count, 19);
+            assert_eq!(table_count, 20);
             for (pragma, expected) in [
                 ("application_id", i32::from_be_bytes(*b"MSTR")),
-                ("user_version", 7),
+                ("user_version", 8),
                 ("foreign_keys", 1),
                 ("synchronous", 2),
                 ("busy_timeout", 250),
@@ -89,7 +89,7 @@ fn unrelated_or_future_databases_are_rejected() {
     Database::open(future.clone(), 1).unwrap().close().unwrap();
     {
         let connection = Connection::open(&future).unwrap();
-        connection.pragma_update(None, "user_version", 8).unwrap();
+        connection.pragma_update(None, "user_version", 9).unwrap();
     }
     assert!(matches!(
         Database::open(future, 1),
@@ -100,7 +100,7 @@ fn unrelated_or_future_databases_are_rejected() {
 #[test]
 fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
     let directory = tempfile::tempdir().unwrap();
-    for version in [1, 2, 3, 4, 5, 6] {
+    for version in [1, 2, 3, 4, 5, 6, 7] {
         let old = directory.path().join(format!("old-{version}.sqlite"));
         let copy = directory.path().join(format!("copy-{version}.sqlite"));
         let connection = Connection::open(&old).unwrap();
@@ -163,6 +163,13 @@ fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
                 .execute_batch(include_str!("../../../migrations/server/0006_prekeys.sql"))
                 .unwrap();
         }
+        if version >= 7 {
+            connection
+                .execute_batch(include_str!(
+                    "../../../migrations/server/0007_messaging_identities.sql"
+                ))
+                .unwrap();
+        }
         drop(connection);
         backup(&old, &copy).unwrap();
         Database::open(copy.clone(), 1).unwrap().close().unwrap();
@@ -181,7 +188,7 @@ fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
             connection
                 .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            7
+            8
         );
     }
 }
@@ -335,7 +342,7 @@ async fn generation_and_challenge_constraints_bind_related_rows() {
         .transaction(|transaction| {
             insert_account(transaction, ACCOUNT)?;
             transaction.execute(
-                "INSERT INTO device_authorizations
+                "INSERT INTO device_authorizations(account_id, generation, device_public_key, authorized_at, revoked_at)
                  VALUES (?1, 1, zeroblob(32), 10, NULL)",
                 [ACCOUNT],
             )?;
@@ -349,7 +356,7 @@ async fn generation_and_challenge_constraints_bind_related_rows() {
         .await
         .unwrap();
     for sql in [
-        "INSERT INTO device_authorizations
+        "INSERT INTO device_authorizations(account_id, generation, device_public_key, authorized_at, revoked_at)
          VALUES (?1, 2, zeroblob(32), 20, NULL)",
         "INSERT INTO sessions
             (token_hash, account_id, credential_revision, scope, device_generation, created_at, expires_at)

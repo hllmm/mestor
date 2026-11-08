@@ -514,7 +514,7 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                     proof: reader.fixed()?,
                 })
             }
-            0x135 => RequestMessage::Authentication(AuthenticationRequest::ReplaceDevice {
+            0x135 | 0x13a => RequestMessage::Authentication(AuthenticationRequest::ReplaceDevice {
                 token: SessionToken::new(reader.fixed()?)?,
                 change: DeviceReplacement {
                     operation: reader.flow()?,
@@ -524,6 +524,11 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                     credential_revision: reader.positive_u64()?,
                     device_key: reader.fixed()?,
                     ownership_proof: reader.fixed()?,
+                },
+                handoff: if kind == 0x13a {
+                    Some(reader.fixed()?)
+                } else {
+                    None
                 },
                 proof: reader.fixed()?,
             }),
@@ -596,6 +601,19 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                     9 => DirectoryAction::LookupMessaging {
                         account: reader.flow()?,
                         ownership_key: reader.fixed()?,
+                    },
+                    10 => DirectoryAction::PrepareHandoff {
+                        operation: reader.flow()?,
+                        expected_generation: reader.positive_u64()?,
+                        destination_key: reader.fixed()?,
+                        archive_digest: reader.fixed()?,
+                    },
+                    11 => DirectoryAction::CancelHandoff {
+                        operation: reader.flow()?,
+                    },
+                    12 => DirectoryAction::VerifyHandoff {
+                        operation: reader.flow()?,
+                        archive_digest: reader.fixed()?,
                     },
                     7 => DirectoryAction::Delete {
                         expected_revision: reader.positive_u64()?,
@@ -771,6 +789,17 @@ pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
             0x8154 => ResponseMessage::Authentication(AuthenticationResponse::Directory(
                 DirectoryResponse::MessagingIdentity(MessagingCertificate::new(reader.fixed()?)?),
             )),
+            0x8155 => ResponseMessage::Authentication(AuthenticationResponse::Directory(
+                DirectoryResponse::HandoffPrepared {
+                    expires_at: reader.positive_u64()?,
+                },
+            )),
+            0x8156 => ResponseMessage::Authentication(AuthenticationResponse::Directory(
+                DirectoryResponse::HandoffCancelled,
+            )),
+            0x8157 => ResponseMessage::Authentication(AuthenticationResponse::Directory(
+                DirectoryResponse::HandoffActive,
+            )),
             0x8153 => ResponseMessage::Authentication(AuthenticationResponse::Directory(
                 DirectoryResponse::Deleted,
             )),
@@ -927,7 +956,10 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
                 action: SessionAction::FetchBackup,
                 ..
             } => 0x134,
-            AuthenticationRequest::ReplaceDevice { .. } => 0x135,
+            AuthenticationRequest::ReplaceDevice { handoff: None, .. } => 0x135,
+            AuthenticationRequest::ReplaceDevice {
+                handoff: Some(_), ..
+            } => 0x13a,
             AuthenticationRequest::Session {
                 action: SessionAction::PasswordBackup,
                 ..
@@ -1036,6 +1068,30 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
                         out.extend_from_slice(account.as_bytes());
                         out.extend_from_slice(ownership_key);
                     }
+                    DirectoryAction::PrepareHandoff {
+                        operation,
+                        expected_generation,
+                        destination_key,
+                        archive_digest,
+                    } => {
+                        out.push(10);
+                        out.extend_from_slice(operation.as_bytes());
+                        put_positive_u64(&mut out, *expected_generation)?;
+                        out.extend_from_slice(destination_key);
+                        out.extend_from_slice(archive_digest);
+                    }
+                    DirectoryAction::CancelHandoff { operation } => {
+                        out.push(11);
+                        out.extend_from_slice(operation.as_bytes());
+                    }
+                    DirectoryAction::VerifyHandoff {
+                        operation,
+                        archive_digest,
+                    } => {
+                        out.push(12);
+                        out.extend_from_slice(operation.as_bytes());
+                        out.extend_from_slice(archive_digest);
+                    }
                     DirectoryAction::Delete { expected_revision } => {
                         out.push(7);
                         put_positive_u64(&mut out, *expected_revision)?;
@@ -1127,6 +1183,7 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
             AuthenticationRequest::ReplaceDevice {
                 token,
                 change,
+                handoff,
                 proof,
             } => {
                 if [
@@ -1146,6 +1203,9 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
                 out.extend_from_slice(&change.credential_revision.to_be_bytes());
                 out.extend_from_slice(&change.device_key);
                 out.extend_from_slice(&change.ownership_proof);
+                if let Some(archive) = handoff {
+                    out.extend_from_slice(archive);
+                }
                 out.extend_from_slice(proof);
             }
         },
@@ -1234,6 +1294,9 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
             AuthenticationResponse::Directory(DirectoryResponse::Mailbox { .. }) => 0x8152,
             AuthenticationResponse::Directory(DirectoryResponse::Deleted) => 0x8153,
             AuthenticationResponse::Directory(DirectoryResponse::MessagingIdentity(_)) => 0x8154,
+            AuthenticationResponse::Directory(DirectoryResponse::HandoffPrepared { .. }) => 0x8155,
+            AuthenticationResponse::Directory(DirectoryResponse::HandoffCancelled) => 0x8156,
+            AuthenticationResponse::Directory(DirectoryResponse::HandoffActive) => 0x8157,
             AuthenticationResponse::Recovery(response) => match response {
                 RecoveryResponse::Installed => 0x8140,
                 RecoveryResponse::Challenge(_) => 0x8141,
@@ -1316,7 +1379,12 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
                     put_positive_u64(&mut out, *revision)?;
                     put_mailbox_provider(&mut out, provider);
                 }
-                DirectoryResponse::Deleted => {}
+                DirectoryResponse::Deleted
+                | DirectoryResponse::HandoffCancelled
+                | DirectoryResponse::HandoffActive => {}
+                DirectoryResponse::HandoffPrepared { expires_at } => {
+                    put_positive_u64(&mut out, *expires_at)?
+                }
                 DirectoryResponse::MessagingIdentity(certificate) => {
                     out.extend_from_slice(certificate.as_bytes())
                 }

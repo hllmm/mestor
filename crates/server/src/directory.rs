@@ -81,11 +81,24 @@ pub(crate) async fn directory_action(
     database.transaction(move |tx| {
         let now = unix_seconds()?;
         let live = live_session(tx, &hash, now)?;
-        if live.scope != SessionScope::Device {
+        let abandoning = live.scope == SessionScope::Recovery
+            && matches!(request.action, DirectoryAction::CancelHandoff { .. });
+        if live.scope != SessionScope::Device && !abandoning {
             return Err(DbError::AuthorizationRejected);
         }
         verify_device(&live.key, &message, &request.proof).map_err(|_| DbError::AuthorizationRejected)?;
         budget.admit(live.account)?;
+        if abandoning && let DirectoryAction::CancelHandoff { operation } = request.action {
+            let changed = tx.execute(
+                "UPDATE device_handoffs SET archive_digest = zeroblob(32)
+                 WHERE account_id = ?1 AND operation = ?2 AND destination_key = ?3
+                   AND EXISTS(SELECT 1 FROM device_authorizations d
+                       WHERE d.account_id = ?1 AND d.generation = source_generation AND d.revoked_at IS NULL)",
+                params![live.account.as_bytes(), operation.as_bytes(), live.key],
+            )?;
+            return if changed == 1 { Ok(Ok(DirectoryResponse::HandoffCancelled)) }
+                else { Err(DbError::AuthorizationRejected) };
+        }
         match request.action {
             DirectoryAction::Lookup(username) => {
                 let entry = tx.query_row(
@@ -105,7 +118,39 @@ pub(crate) async fn directory_action(
             }
             DirectoryAction::LookupMessaging { account, ownership_key } => {
                 return read_messaging(tx, account, &ownership_key);
-            }            DirectoryAction::Own => {}
+            }
+            DirectoryAction::PrepareHandoff { operation, expected_generation, destination_key, archive_digest } => {
+                let generation = live.generation.ok_or(DbError::AuthorizationRejected)?;
+                if expected_generation != generation as u64 || destination_key == live.key || destination_key == [0; 32] || archive_digest == [0; 32] {
+                    return Err(DbError::AuthorizationRejected);
+                }
+                return prepare_handoff(tx, live.account, generation, operation, &destination_key, &archive_digest, now);
+            }
+            DirectoryAction::CancelHandoff { operation } => {
+                let generation = live.generation.ok_or(DbError::AuthorizationRejected)?;
+                let cancelled = tx.execute(
+                    "INSERT INTO device_handoffs VALUES (?1, ?2, ?3, zeroblob(32), zeroblob(32), ?4)
+                     ON CONFLICT(account_id) DO UPDATE SET source_generation = excluded.source_generation,
+                         operation = excluded.operation,
+                         destination_key = CASE WHEN device_handoffs.operation = excluded.operation
+                             THEN device_handoffs.destination_key ELSE zeroblob(32) END,
+                         archive_digest = zeroblob(32), expires_at = excluded.expires_at
+                     WHERE operation = excluded.operation OR expires_at <= ?5",
+                    params![live.account.as_bytes(), generation, operation.as_bytes(), now + 24 * 60 * 60, now],
+                )?;
+                return if cancelled == 1 { Ok(Ok(DirectoryResponse::HandoffCancelled)) }
+                    else { Ok(Err(ErrorCode::RevisionConflict)) };
+            }
+            DirectoryAction::VerifyHandoff { operation, archive_digest } => {
+                let generation = live.generation.ok_or(DbError::AuthorizationRejected)?;
+                let matches: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM device_authorizations WHERE account_id = ?1 AND generation = ?2
+                       AND handoff_operation = ?3 AND handoff_digest = ?4)",
+                    params![live.account.as_bytes(), generation, operation.as_bytes(), archive_digest], |row| row.get(0),
+                )?;
+                return if matches { Ok(Ok(DirectoryResponse::HandoffActive)) } else { Err(DbError::AuthorizationRejected) };
+            }
+            DirectoryAction::Own => {}
             DirectoryAction::Update { expected_revision, display_name, discoverable } => {
                 if !bump_revision(tx, live.account, expected_revision)? {
                     return Ok(Err(ErrorCode::RevisionConflict));
@@ -167,9 +212,7 @@ fn publish_messaging(
     generation: i64,
     certificate: MessagingCertificate,
 ) -> Result<Result<DirectoryResponse, ErrorCode>, DbError> {
-    if certificate.account_bytes() != account.as_bytes()
-        || certificate.generation() as i64 != generation
-    {
+    if certificate.account_bytes() != account.as_bytes() {
         return Err(DbError::AuthorizationRejected);
     }
     let owner: Option<[u8; 32]> = tx.query_row(
@@ -190,14 +233,20 @@ fn publish_messaging(
 
     let existing: Option<bool> = tx
         .query_row(
-            "SELECT certificate = ?2 FROM messaging_certificates WHERE account_id = ?1",
-            params![account.as_bytes(), certificate.as_bytes().as_slice()],
+            "SELECT certificate = ?2 AND generation = ?3 FROM messaging_certificates WHERE account_id = ?1",
+            params![account.as_bytes(), certificate.as_bytes().as_slice(), generation],
             |row| row.get(0),
         )
         .optional()?;
     match existing {
+        Some(false) if certificate.generation() as i64 != generation => {
+            return Err(DbError::AuthorizationRejected);
+        }
         Some(false) => return Ok(Err(ErrorCode::RevisionConflict)),
         Some(true) => {}
+        None if certificate.generation() as i64 != generation => {
+            return Err(DbError::AuthorizationRejected);
+        }
         None => {
             tx.execute(
                 "INSERT INTO messaging_certificates VALUES (?1, ?2, ?3)",
@@ -210,6 +259,69 @@ fn publish_messaging(
         }
     }
     Ok(Ok(DirectoryResponse::MessagingIdentity(certificate)))
+}
+
+fn prepare_handoff(
+    tx: &Transaction<'_>,
+    account: FlowId,
+    generation: i64,
+    operation: FlowId,
+    destination: &[u8; 32],
+    digest: &[u8; 32],
+    now: i64,
+) -> Result<Result<DirectoryResponse, ErrorCode>, DbError> {
+    let available: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM messaging_certificates WHERE account_id = ?1 AND generation = ?2)
+            AND NOT EXISTS(SELECT 1 FROM mailbox_provider_preferences WHERE account_id = ?1)",
+        params![account.as_bytes(), generation],
+        |row| row.get(0),
+    )?;
+    if !available {
+        return Ok(Err(ErrorCode::DirectoryUnavailable));
+    }
+    let prior: Option<(bool, bool, bool, i64)> = tx
+        .query_row(
+            "SELECT operation = ?2,
+                destination_key = ?3 AND archive_digest = ?4 AND source_generation = ?5,
+                archive_digest = zeroblob(32), expires_at FROM device_handoffs WHERE account_id = ?1",
+            params![
+                account.as_bytes(),
+                operation.as_bytes(),
+                destination,
+                digest,
+                generation
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    if let Some((same_operation, same_payload, cancelled, expires)) = prior {
+        if expires > now && same_operation && same_payload {
+            return Ok(Ok(DirectoryResponse::HandoffPrepared {
+                expires_at: expires as u64,
+            }));
+        }
+        if same_operation || (!cancelled && expires > now) {
+            return Ok(Err(ErrorCode::RevisionConflict));
+        }
+    }
+    let expires = now.checked_add(24 * 60 * 60).ok_or(DbError::Storage)?;
+    tx.execute(
+        "INSERT INTO device_handoffs VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(account_id) DO UPDATE SET source_generation = excluded.source_generation,
+             operation = excluded.operation, destination_key = excluded.destination_key,
+             archive_digest = excluded.archive_digest, expires_at = excluded.expires_at",
+        params![
+            account.as_bytes(),
+            generation,
+            operation.as_bytes(),
+            destination,
+            digest,
+            expires
+        ],
+    )?;
+    Ok(Ok(DirectoryResponse::HandoffPrepared {
+        expires_at: expires as u64,
+    }))
 }
 
 fn read_messaging(

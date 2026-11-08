@@ -104,11 +104,12 @@ pub(crate) async fn replace_device(
     binding: BoundContext,
     token: SessionToken,
     change: DeviceReplacement,
+    handoff: Option<[u8; 32]>,
     proof: [u8; 64],
 ) -> Result<AuthenticationResponse, ErrorCode> {
     verify_device(
         &change.device_key,
-        &change.device_message(binding.as_bytes(), &token),
+        &change.device_message_for_commit(binding.as_bytes(), &token, handoff.as_ref()),
         &proof,
     )
     .map_err(|_| ErrorCode::AuthenticationRejected)?;
@@ -118,7 +119,7 @@ pub(crate) async fn replace_device(
         token_hash: token.digest(),
         operation: change.operation,
         account: change.account,
-        digest: change.digest(),
+        digest: change.commit_digest(handoff.as_ref()),
     };
     let generation = database.transaction(move |tx| {
         let now = unix_seconds()?;
@@ -148,7 +149,23 @@ pub(crate) async fn replace_device(
         verify_device(&owner, &owner_message, &change.ownership_proof).map_err(|_| DbError::AuthorizationRejected)?;
         let generation = current_generation.checked_add(1).ok_or(DbError::Storage)?;
         let revision = revision.checked_add(1).ok_or(DbError::Storage)?;
-        replace_authorization(tx, change.account, change.device_key, now, generation)?;
+        if let Some(archive) = handoff {
+            let prepared: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM device_handoffs WHERE account_id = ?1 AND source_generation = ?2
+                  AND operation = ?3 AND destination_key = ?4 AND archive_digest = ?5 AND expires_at > ?6)
+                 AND NOT EXISTS(SELECT 1 FROM mailbox_provider_preferences WHERE account_id = ?1)",
+                params![change.account.as_bytes(), current_generation, change.operation.as_bytes(),
+                    change.device_key, archive, now],
+                |row| row.get(0),
+            )?;
+            if !prepared {
+                return Err(DbError::AuthorizationRejected);
+            }
+            move_authorization(tx, &change, current_generation, generation, now, &archive)?;
+        } else {
+            replace_authorization(tx, change.account, change.device_key, now, generation)?;
+        }
+        tx.execute("DELETE FROM device_handoffs WHERE account_id = ?1", [change.account.as_bytes()])?;
         tx.execute("UPDATE accounts SET revision = ?1 WHERE account_id = ?2", params![revision, change.account.as_bytes()])?;
         revoke_account_sessions(tx, change.account, now)?;
         key.store(tx, now, revision, generation)?;
@@ -297,6 +314,54 @@ fn replace_authorization(
         "INSERT INTO device_authorizations (account_id, generation, device_public_key, authorized_at)
          VALUES (?1, ?2, ?3, ?4)",
         params![account.as_bytes(), generation, key, now],
+    )?;
+    Ok(())
+}
+
+fn move_authorization(
+    tx: &Transaction<'_>,
+    change: &DeviceReplacement,
+    source: i64,
+    generation: i64,
+    now: i64,
+    archive: &[u8; 32],
+) -> Result<(), DbError> {
+    let account = change.account.as_bytes();
+    // Stage the destination row as inactive until the source has been
+    // revoked. The generation FK can then be updated before revocation
+    // triggers remove the source's remaining generation-owned rows.
+    tx.execute(
+        "INSERT INTO device_authorizations
+          (account_id, generation, device_public_key, authorized_at, revoked_at, handoff_operation, handoff_digest)
+         VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)",
+        params![account, generation, change.device_key, now, change.operation.as_bytes(), archive],
+    )?;
+    let moved = tx.execute(
+        "UPDATE messaging_certificates SET generation = ?3 WHERE account_id = ?1 AND generation = ?2",
+        params![account, source, generation],
+    )?;
+    if moved != 1 {
+        return Err(DbError::AuthorizationRejected);
+    }
+    for sql in [
+        "UPDATE mailbox_capabilities SET generation = ?3 WHERE owner = ?1 AND generation = ?2
+            AND scope IN (1, 2) AND revoked = 0",
+        "INSERT INTO prekey_heads SELECT owner, ?3, last_id FROM prekey_heads WHERE owner = ?1 AND generation = ?2",
+        "UPDATE prekey_bundles SET generation = ?3 WHERE owner = ?1 AND generation = ?2",
+    ] {
+        tx.execute(sql, params![account, source, generation])?;
+    }
+    let retired = tx.execute(
+        "UPDATE device_authorizations SET revoked_at = max(?3, authorized_at)
+         WHERE account_id = ?1 AND generation = ?2 AND revoked_at IS NULL",
+        params![account, source, now],
+    )?;
+    if retired != 1 {
+        return Err(DbError::AuthorizationRejected);
+    }
+    tx.execute(
+        "UPDATE device_authorizations SET revoked_at = NULL WHERE account_id = ?1 AND generation = ?2",
+        params![account, generation],
     )?;
     Ok(())
 }

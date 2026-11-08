@@ -30,6 +30,7 @@ Unknown major/minor formats, tags, flags, zero request IDs, malformed fields, an
 | `0134` | Client | Qualification ownership backup fetch |
 | `0135`–`0139` | Client | Qualification device replacement and password rotation requests |
 | `0140`–`0143` | Client | Qualification recovery key install and lost-password reset |
+| `013a` | Client | Healthy-device replacement with archive digest and candidate proof |
 | `0150` | Client | Qualification exact directory lookup or profile action |
 | `0160`–`0165` | Client | Qualification mailbox manage, submit, ordinary fetch, ACK, invitation fetch, and prekey claim |
 | `8001` | Server | Hello: selected minor u16, frame-body limit u32, OPAQUE limit u16 |
@@ -40,7 +41,7 @@ Unknown major/minor formats, tags, flags, zero request IDs, malformed fields, an
 | `8134` | Server | Qualification encrypted ownership backup |
 | `8135`–`8138` | Server | Qualification device replacement result, mutation backup, and password rotation replies |
 | `8140`, `8141`, `8143` | Server | Qualification recovery key installed, reset challenge, and reset result |
-| `8150`–`8154` | Server | Qualification directory entry, own profile, mailbox preference, deletion result, or messaging certificate |
+| `8150`–`8157` | Server | Qualification directory entry, own profile, mailbox preference, deletion result, messaging certificate, or handoff state |
 | `8160`–`8163` | Server | Qualification mailbox managed, submitted, page, and ACKed |
 | `8165` | Server | Claimed public prekey |
 | `80ff` | Server | Error: stable error code u16; no peer text |

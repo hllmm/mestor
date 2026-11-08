@@ -88,6 +88,7 @@ pub enum AuthenticationRequest {
     ReplaceDevice {
         token: SessionToken,
         change: DeviceReplacement,
+        handoff: Option<[u8; 32]>,
         proof: [u8; 64],
     },
     BeginPassword {
@@ -166,12 +167,33 @@ impl DeviceReplacement {
         hash.finalize().into()
     }
 
+    pub fn commit_digest(&self, handoff: Option<&[u8; 32]>) -> [u8; 32] {
+        if let Some(archive) = handoff {
+            proof_message(
+                b"Mestor/replace-device-handoff/v1\0",
+                &self.digest(),
+                archive,
+            )
+        } else {
+            self.digest()
+        }
+    }
+
     pub fn device_message(&self, context: &[u8], token: &SessionToken) -> [u8; 32] {
+        self.device_message_for_commit(context, token, None)
+    }
+
+    pub fn device_message_for_commit(
+        &self,
+        context: &[u8],
+        token: &SessionToken,
+        handoff: Option<&[u8; 32]>,
+    ) -> [u8; 32] {
         let mut hash = Sha256::new();
         hash.update(b"Mestor/replace-device-candidate/v1\0");
         hash.update(context);
         hash.update(token.digest());
-        hash.update(self.digest());
+        hash.update(self.commit_digest(handoff));
         hash.finalize().into()
     }
 }
