@@ -247,18 +247,20 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 - [ ] Healthy-device handoff: freeze outgoing work, export current protected contact/session/outbox/inbox state through a versioned encrypted transfer, install it durably on the destination, then fence the old generation before allowing destination sends. Define interruption rollback/resume and one-use transfer authorization.
 - [x] Lost-device recovery: restore ownership, authorize a fresh device generation and fresh E2EE sessions/prekeys, and publish an ownership-authenticated update. Contacts verify the update against their pinned root and stop sending to the old generation.
 - [x] Implement sender-assisted re-delivery for retained unexpired messages: verify replacement, initiate a fresh established session, re-encrypt under that session with an explicit recovery-attempt identity, and deduplicate against the original logical message ID. Keep retained outgoing data protected and configurable; never reuse old session snapshots.
-- [ ] Show an explicit unavailable-history/pending-message result when no retained sender copy exists. Test available sender, disconnected sender, removed sender history, expired message, repeated recovery request, duplicate recovered delivery, and unauthorized generation update.
+- [x] Show an explicit unavailable-history/pending-message result when no retained sender copy exists. Test available sender, disconnected sender, removed sender history, expired message, repeated recovery request, duplicate recovered delivery, and unauthorized generation update.
 - [x] Document the limits before alpha distribution. Do not mark reinstall/pending-message acceptance as universally satisfied by identity recovery alone.
 
-**M5 recovery evidence, 2026-11-09.** The TLS qualification test covers ownership
-proofs, same-generation conflicts, and revocation of the old publication. A
-separate Signal fixture replaces a contact, renews consent through the invitation
-workflow, retries the same submission after restart, and deduplicates by logical
-message ID even when a second attempt is encrypted. Deleted and expired sender
-copies are unavailable. Windows and Linux ran these fixtures. Android ARM64
-and x86-64 passed the account build's cross-target Clippy checks. Android
-runtime recovery, a healthy-device transfer, and an authenticated unavailable
-result for the replacement device remain open.
+**M5 recovery evidence, 2026-11-09.** The TLS qualification test covers
+ownership proofs, same-generation conflicts, and revocation of the old
+publication. A Signal fixture replaces a contact, renews consent through
+the invitation workflow, retries the same submission after restart, and
+deduplicates by logical message ID even when a second attempt is encrypted.
+The mailbox worker fixture covers an offline contact, available and
+unavailable copies, local deletion, expiry, privacy opt-out, a generation
+mismatch, and request replay. The replacement device shows a waiting state
+until it receives an authenticated reply. Windows and Linux ran these
+fixtures. Android ARM64 and x86-64 passed cross-target Clippy checks.
+Android runtime recovery and healthy-device transfer remain open.
 [Recovery behavior and limits](../../protocol/messaging-recovery.md).
 
 **Exit:** original messaging acceptance items 10–20 and 22–24 pass with recorded evidence; 14–16 run against a real server restart and offline receiver; 19 covers stale capabilities and open streams; recovery's tested conditional guarantees are explicit.

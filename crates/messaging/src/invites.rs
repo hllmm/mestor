@@ -367,7 +367,8 @@ impl Messaging {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let conflict: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM messaging_deliveries WHERE sequence = ?1)
-               OR EXISTS(SELECT 1 FROM messaging_receipt_inbox WHERE sequence = ?1)",
+               OR EXISTS(SELECT 1 FROM messaging_receipt_inbox WHERE sequence = ?1)
+               OR EXISTS(SELECT 1 FROM messaging_recovery_query_inbox WHERE sequence = ?1)",
             [sequence],
             |row| row.get(0),
         )?;

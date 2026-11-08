@@ -6,7 +6,7 @@ export enum Action {
     retry, login, visual, operator, solve, register, replace, cancel, logout,
     search, refresh, update, rename, mailbox, read-mailbox, password, delete,
     chat-open, chat-from-search, chat-retry, chat-enable, chat-close, chat-select, chat-earlier, chat-latest,
-    chat-send, chat-erase, chat-resend, chat-recovery-preference, chat-read, chat-read-preference, chat-verify, chat-block,
+    chat-send, chat-erase, chat-resend, chat-request-recovery-status, chat-recovery-preference, chat-read, chat-read-preference, chat-verify, chat-block,
     chat-remove, chat-check-device, chat-make-link, chat-import-link, chat-request, chat-accept, chat-reject
 }
 
@@ -107,6 +107,8 @@ export component AccountWindow inherits Window {
     in-out property <bool> chat-recovery-enabled;
     in property <bool> chat-replacement-device;
     in property <string> chat-recovery-notice;
+    in property <string> chat-recovery-status;
+    in property <bool> chat-recovery-check-available;
     in-out property <string> chat-peer;
     in-out property <string> chat-message;
     in-out property <bool> chat-message-outgoing;
@@ -359,7 +361,7 @@ export component AccountWindow inherits Window {
                             toggled => { root.action(Action.chat-read-preference); }
                         }
                         CheckBox {
-                            text: "Allow manual resend from retained messages";
+                            text: "Allow recovery checks and manual resends";
                             checked <=> root.chat-recovery-enabled;
                             enabled: !root.busy;
                             toggled => { root.action(Action.chat-recovery-preference); }
@@ -372,6 +374,15 @@ export component AccountWindow inherits Window {
                             Rectangle { height: 1px; background: AccountTheme.rule; }
                             Heading { text: root.chat-title; }
                             if !root.chat-recovery-notice.is-empty: Copy { text: root.chat-recovery-notice; }
+                            if root.chat-replacement-device && root.chat-writable: VerticalLayout {
+                                spacing: 6px;
+                                if !root.chat-recovery-status.is-empty: Copy { text: root.chat-recovery-status; }
+                                if root.chat-recovery-check-available: AccountButton {
+                                    text: "Check for earlier messages";
+                                    enabled: root.ready && !root.busy;
+                                    clicked => { root.action(Action.chat-request-recovery-status); }
+                                }
+                            }
                             if root.chat-reconnect-required: Copy {
                                 text: "This contact has a verified replacement device. Exchange fresh invitation links before sending.";
                             }

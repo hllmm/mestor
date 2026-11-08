@@ -217,6 +217,14 @@ impl Messaging {
             "DELETE FROM messaging_received_recovery WHERE expires_at <= ?1",
             [now],
         )?;
+        tx.execute(
+            "UPDATE messaging_recovery_queries SET ciphertext = NULL WHERE ciphertext IS NOT NULL AND expires_at <= ?1",
+            [now],
+        )?;
+        tx.execute(
+            "DELETE FROM messaging_recovery_query_inbox WHERE expires_at <= ?1",
+            [now],
+        )?;
         tx.commit()?;
         Ok(())
     }

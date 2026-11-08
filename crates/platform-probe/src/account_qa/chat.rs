@@ -7,7 +7,8 @@ use mestor_contacts::{
 };
 use mestor_embedded_tor::{EmbeddedTor, TorMailboxConnector};
 use mestor_messaging::{
-    ChatLine, DeliveryStatus, InvitationSubmit, Messaging, RecoveryOutcome, claimed_bundle,
+    ChatLine, DeliveryStatus, InvitationSubmit, Messaging, RecoveryOutcome, RecoveryStatus,
+    claimed_bundle,
     sync::{MailboxAccess, SyncError, Synchronizer},
 };
 use mestor_protocol::{
@@ -39,6 +40,7 @@ pub enum ChatCommand {
     Send(Zeroizing<String>),
     Erase(String, bool),
     Resend(String),
+    RequestRecoveryStatus,
     RecoveryPreference(bool),
     MarkRead(String),
     ReadReceipts(bool),
@@ -71,6 +73,7 @@ pub struct ChatSnapshot {
     pub recovery_candidates: Vec<FlowId>,
     pub replacement_device: bool,
     pub recovery_notice: &'static str,
+    pub recovery_status: RecoveryStatus,
     pub can_page: bool,
     pub network: &'static str,
     pub share: Zeroizing<String>,
@@ -198,6 +201,7 @@ impl Chat {
             recovery_candidates: Vec::new(),
             replacement_device: self.local.generation() > 1,
             recovery_notice: self.recovery_notice,
+            recovery_status: RecoveryStatus::Unrequested,
             can_page: false,
             network: self.network,
             share: self.share.clone(),
@@ -216,6 +220,12 @@ impl Chat {
                 .any(|request| request.peer == peer.account());
             view.writable = contact.state == State::Accepted;
             view.reconnect_required = contact.reconnect_required;
+            if view.replacement_device && view.writable {
+                view.recovery_status = self
+                    .messages
+                    .recovery_status(peer.account(), unix_now()?)
+                    .map_err(local)?;
+            }
             view.verified = contact.verified;
             view.fingerprint = Fingerprint::new(&self.service, &self.local, &peer)
                 .and_then(|fingerprint| fingerprint.display())
@@ -793,6 +803,20 @@ impl<P: DeviceProtector> AccountClient<P> {
         Ok(())
     }
 
+    async fn request_recovery_status(&mut self) -> Result<(), Failure> {
+        let now = unix_now()?;
+        let (peer, _) = self.chat.as_ref().ok_or(Failure::Chat)?.peer()?;
+        self.ensure_peer_session(&peer, now).await?;
+        self.chat
+            .as_mut()
+            .ok_or(Failure::Chat)?
+            .messages
+            .request_recovery_status(&peer, flow()?, now)
+            .await
+            .map_err(local)?;
+        Ok(())
+    }
+
     async fn ensure_peer_session(&mut self, peer: &Identity, now: u64) -> Result<(), Failure> {
         let chat = self.chat.as_mut().ok_or(Failure::Chat)?;
         if let Some(claim) = chat
@@ -854,6 +878,7 @@ impl<P: DeviceProtector> AccountClient<P> {
             }
             ChatCommand::Send(text) => self.chat_send(&text).await?,
             ChatCommand::Resend(message) => self.resend_recovered_text(parse_id(&message)?).await?,
+            ChatCommand::RequestRecoveryStatus => self.request_recovery_status().await?,
             ChatCommand::MakeLink(password) => self.make_link(&password).await?,
             ChatCommand::Request => self.send_request().await?,
             ChatCommand::CheckDevice => self.check_peer_device().await?,

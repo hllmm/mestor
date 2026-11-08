@@ -299,6 +299,7 @@ fn command(window: &AccountWindow, action: Action) -> Command {
         Action::ChatResend => {
             Command::Chat(ChatCommand::Resend(window.get_chat_message().to_string()))
         }
+        Action::ChatRequestRecoveryStatus => Command::Chat(ChatCommand::RequestRecoveryStatus),
         Action::ChatRecoveryPreference => Command::Chat(ChatCommand::RecoveryPreference(
             window.get_chat_recovery_enabled(),
         )),
@@ -452,9 +453,12 @@ fn clear_chat(window: &AccountWindow) {
     window.set_chat_recovery_enabled(false);
     window.set_chat_replacement_device(false);
     window.set_chat_recovery_notice("".into());
+    window.set_chat_recovery_status("".into());
+    window.set_chat_recovery_check_available(false);
 }
 
 fn render_chat(window: &AccountWindow, view: ChatView) {
+    use mestor_messaging::RecoveryStatus;
     use slint::{ModelRc, VecModel};
     use std::rc::Rc;
 
@@ -481,6 +485,26 @@ fn render_chat(window: &AccountWindow, view: ChatView) {
             window.set_chat_recovery_enabled(snapshot.recovery_enabled);
             window.set_chat_replacement_device(snapshot.replacement_device);
             window.set_chat_recovery_notice(snapshot.recovery_notice.into());
+            let (status, check_available) = match snapshot.recovery_status {
+                RecoveryStatus::Unrequested => ("", true),
+                RecoveryStatus::Waiting => (
+                    "Waiting for this contact to check for retained messages.",
+                    false,
+                ),
+                RecoveryStatus::CopyAvailable => (
+                    "This contact reported a retained copy. They can choose to resend it.",
+                    false,
+                ),
+                RecoveryStatus::NoCopyAvailable => (
+                    "This contact reported no messages available for recovery.",
+                    false,
+                ),
+                RecoveryStatus::Expired => {
+                    ("The recovery check has expired. You can check again.", true)
+                }
+            };
+            window.set_chat_recovery_status(status.into());
+            window.set_chat_recovery_check_available(check_available);
             window.set_chat_can_page(snapshot.can_page);
             window.set_chat_incoming(snapshot.incoming);
             window.set_chat_reconnect_required(snapshot.reconnect_required);

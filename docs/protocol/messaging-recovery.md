@@ -29,9 +29,10 @@ replacement device** on an eligible outgoing message. Eligibility requires a
 protected local body, an unexpired original retry window, and no authenticated
 delivery confirmation. The window ends at the earlier of seven days after
 the original creation time and the original mailbox expiry when available.
-The sender's privacy toggle controls manual resends. Turning it off cancels
-locally queued recovery ciphertext. An attempt already recorded for the
-generation stays recorded, and ordinary chat history follows local deletion.
+The sender's privacy toggle controls availability replies and manual resends.
+Turning it off cancels locally queued text and positive replies. An attempt
+already recorded for the generation stays recorded, and ordinary chat history
+follows local deletion.
 
 The client re-encrypts the text in the new Signal session. The encrypted
 `MSV\x01` body carries the original logical message ID in the usual text
@@ -43,18 +44,46 @@ and deduplicates against the stable logical ID, including a locally erased
 message marker when present. Authenticated delivery receipts still refer to
 the logical message ID.
 
+## Check for earlier messages
+
+After contact permission is re-established, the replacement device can choose
+**Check for earlier messages** in that conversation. The encrypted
+`MSQ\x01` body uses the usual account-bound header with a request ID in the
+message-ID field. Its payload is a selector (one byte), the requester's
+certified device generation (big-endian u64), and the expiry (big-endian u64).
+Selector 0 requests a check. Selectors 1 and 2 report that at least one
+eligible retained copy exists or that none is available for recovery.
+Replies echo the request ID, generation, and deadline. The contact uses the
+existing Signal session and reports the result as of the check. A reply
+shares no message IDs, count, or body. An eligible copy can still be deleted
+or expire before the sender chooses to resend it.
+
+A check has the seven-day retry window. The same conversation reuses its
+current request ID and exact ciphertext while the check is active. A contact
+processes at most one active request, with an additional five-minute minimum
+between distinct accepted requests if a peer supplies an earlier deadline.
+The requester shows a waiting state until the contact replies or the check
+expires. A disconnected contact, a client that does not understand the
+request, and a delayed mailbox all leave the request waiting.
+
+The recipient validates contact permission, the peer's pinned Signal
+identity, and the claimed generation. A response updates only the matching
+local request. Processing a query, queueing its reply, recording the
+delivery, and advancing Signal state commit before the mailbox ACK. The
+mailbox carries these packets in the same queue as text and receipts.
+
 ## Limits
 
 The replacement device starts with an empty local chat store. Each contact
 must check the published change and re-establish permission. A retained copy
 must be queued manually by that contact. Once queued, mailbox delivery can
-proceed asynchronously. Delivered,
-deleted, expired, and otherwise unavailable copies have no resend action.
-The replacement screen explains that older messages depend on retained copies.
-The sender can report unavailable or expired copies locally, but there is
-currently no remote recovery request, no offline sender status, and no
-authenticated negative result returned to the replacement device.
+proceed asynchronously. Delivered, deleted, expired, and otherwise
+unavailable copies have no resend action.
 
 This path uses the built-in mailbox. A healthy-device transfer of the
 protected conversation store, including history, pending work, and Signal
-state, remains a separate qualification requirement.
+state, remains a separate qualification requirement. Account replacement
+currently removes the old mailbox grants and published prekeys. Signal
+session addresses and local record protection also bind to the device
+generation. Continuity requires an explicit transfer and authorization
+transition across those boundaries.

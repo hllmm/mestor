@@ -403,3 +403,187 @@ async fn cancelling_the_worker_mid_exchange_preserves_the_committed_send() {
     );
     assert_eq!(alice.pending_sends(&b.identity).unwrap(), original);
 }
+
+#[tokio::test]
+async fn replacement_recovery_checks_distinguish_offline_senders_and_missing_copies() {
+    use crate::RecoveryStatus;
+
+    for (deleted, expires, enabled, expected) in [
+        (false, NOW + 600, true, RecoveryStatus::CopyAvailable),
+        (true, NOW + 600, true, RecoveryStatus::NoCopyAvailable),
+        (false, NOW + 4, true, RecoveryStatus::NoCopyAvailable),
+        (false, NOW + 600, false, RecoveryStatus::NoCopyAvailable),
+    ] {
+        let original = tempfile::tempdir().unwrap();
+        let replacement = tempfile::tempdir().unwrap();
+        let (a, old, new) = (
+            Fixture::new(1),
+            Fixture::new(2),
+            Fixture::with_generation(2, 2, 3, 2),
+        );
+        let mut alice = a.provision(original.path(), &old);
+        let mut old_bob = old.provision(original.path(), &a);
+        let contacts_a =
+            Contacts::open(&a.path(original.path()), SERVICE, id(1), &[1; 32]).unwrap();
+        let public = old_bob.reserve_publication(id(10), NOW).await.unwrap();
+        alice
+            .initiate(
+                &old.identity,
+                &crate::claimed_bundle(&public.bundle, &old.identity).unwrap(),
+                NOW,
+            )
+            .await
+            .unwrap();
+        alice
+            .queue_text(&old.identity, id(11), TEXT, NOW)
+            .await
+            .unwrap();
+        let item = alice.pending_sends(&old.identity).unwrap().remove(0);
+        let mut receipt = delivery(1, item.envelope).receipt;
+        receipt.expires_at = expires;
+        alice.record_uploaded(id(11), &receipt).unwrap();
+        if deleted {
+            assert!(alice.erase_text(id(2), id(11), true).unwrap());
+        }
+        alice
+            .adopt_recovered_peer(&contacts_a, id(2), &new.identity, NOW + 1)
+            .unwrap();
+        alice.set_recovery_enabled(enabled).unwrap();
+        // The M5 real invitation fixture covers re-acceptance. This worker
+        // fixture starts the transport after both sides have accepted.
+        alice
+            .db
+            .execute(
+                "UPDATE contacts SET state = 4 WHERE peer = ?1",
+                [id(2).as_bytes()],
+            )
+            .unwrap();
+        let mut bob = new.provision(replacement.path(), &a);
+        let contacts_b =
+            Contacts::open(&new.path(replacement.path()), SERVICE, id(2), &[2; 32]).unwrap();
+        let cap_a = Capability::new([11; 32]).unwrap();
+        let cap_b = Capability::new([22; 32]).unwrap();
+        install_peer_capability(&alice, 1, 2, &cap_b);
+        install_peer_capability(&bob, 2, 1, &cap_a);
+        let access_a = alice.mailbox_access().unwrap();
+        let access_b = bob.mailbox_access().unwrap();
+        let network = Network(Rc::new(RefCell::new(State {
+            boxes: vec![
+                BoxFixture {
+                    access: access_a.clone(),
+                    write: cap_a,
+                    entries: Vec::new(),
+                },
+                BoxFixture {
+                    access: access_b.clone(),
+                    write: cap_b,
+                    entries: Vec::new(),
+                },
+            ],
+            ..State::default()
+        })));
+        let now = NOW + 5;
+        let public = alice.reserve_publication(id(12), now).await.unwrap();
+        bob.initiate(
+            &a.identity,
+            &crate::claimed_bundle(&public.bundle, &a.identity).unwrap(),
+            now,
+        )
+        .await
+        .unwrap();
+
+        if expected == RecoveryStatus::CopyAvailable {
+            let tx = bob.db.unchecked_transaction().unwrap();
+            let records = Records {
+                tx: &tx,
+                protection: &bob.protection,
+            };
+            let mut forged = [0; 17];
+            forged[1..9].copy_from_slice(&3_u64.to_be_bytes());
+            forged[9..].copy_from_slice(&(now + RETRY_SECONDS).to_be_bytes());
+            let body = encode_body(recovery_status::DOMAIN, id(15), id(2), id(1), &forged);
+            let envelope = seal_envelope(records, &SERVICE, &new.identity, &a.identity, now, &body)
+                .await
+                .unwrap();
+            tx.commit().unwrap();
+            assert_eq!(
+                alice
+                    .receive_at(&new.identity, &delivery(90, envelope), now)
+                    .await,
+                Err(Error::Identity)
+            );
+            assert!(
+                alice
+                    .pending_recovery_queries(&new.identity)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        assert_eq!(
+            bob.recovery_status(id(1), now).unwrap(),
+            RecoveryStatus::Unrequested
+        );
+        assert_eq!(
+            bob.request_recovery_status(&a.identity, id(13), now)
+                .await
+                .unwrap(),
+            id(13)
+        );
+        let original_send = bob.pending_recovery_queries(&a.identity).unwrap();
+        assert_eq!(
+            bob.request_recovery_status(&a.identity, id(14), now)
+                .await
+                .unwrap(),
+            id(13)
+        );
+        let mut right = Synchronizer::new(network.clone(), access_b.clone());
+        network.0.borrow_mut().lost = Some(Fault::Submit);
+        assert_eq!(
+            right.cycle(&mut bob, &contacts_b, now).await,
+            Err(SyncError::Transport(MailboxFailure::Offline))
+        );
+        drop(bob);
+        bob = new.reopen(replacement.path());
+        assert_eq!(
+            bob.pending_recovery_queries(&a.identity).unwrap(),
+            original_send
+        );
+        let mut right = Synchronizer::new(network.clone(), access_b);
+        right.cycle(&mut bob, &contacts_b, now + 1).await.unwrap();
+        assert_eq!(
+            bob.recovery_status(id(1), now + 1).unwrap(),
+            RecoveryStatus::Waiting
+        );
+        assert_eq!(network.0.borrow().boxes[0].entries.len(), 1);
+        assert!(network.0.borrow().boxes[1].entries.is_empty());
+
+        let mut left = Synchronizer::new(network.clone(), access_a);
+        left.cycle(&mut alice, &contacts_a, now + 20).await.unwrap();
+        assert_eq!(
+            alice.pending_recovery_queries(&new.identity).unwrap().len(),
+            1
+        );
+        let mut duplicate = network.0.borrow().boxes[0].entries[0].delivery.clone();
+        duplicate.receipt.sequence = 100;
+        alice
+            .receive_at(&new.identity, &duplicate, now + 20)
+            .await
+            .unwrap();
+        assert_eq!(
+            alice.pending_recovery_queries(&new.identity).unwrap().len(),
+            1
+        );
+        assert!(alice.pending_sends(&new.identity).unwrap().is_empty());
+
+        left.cycle(&mut alice, &contacts_a, now + 21).await.unwrap();
+        right.cycle(&mut bob, &contacts_b, now + 21).await.unwrap();
+        assert_eq!(bob.recovery_status(id(1), now + 21).unwrap(), expected);
+        assert!(bob.history_page(id(1), None).unwrap().is_empty());
+        right.cycle(&mut bob, &contacts_b, now + 22).await.unwrap();
+        assert!(network.0.borrow().boxes[1].entries[0].acked);
+        assert_eq!(
+            bob.recovery_status(id(1), now + RETRY_SECONDS).unwrap(),
+            RecoveryStatus::Expired
+        );
+    }
+}

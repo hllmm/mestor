@@ -85,6 +85,13 @@ impl From<MailboxFailure> for SyncError {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Outbound {
+    Receipt,
+    RecoveryStatus,
+    Text,
+}
+
 pub struct Synchronizer<T> {
     transport: T,
     access: MailboxAccess,
@@ -345,15 +352,19 @@ impl<T: MailboxTransport> Synchronizer<T> {
             let Some(capability) = contacts.submission_capability(peer.account())? else {
                 continue;
             };
-            let controls = messaging.pending_receipts(peer)?;
-            let texts = messaging.pending_sends(peer)?;
-            for (is_receipt, item) in controls
+            let pending = [
+                (Outbound::Receipt, messaging.pending_receipts(peer)?),
+                (
+                    Outbound::RecoveryStatus,
+                    messaging.pending_recovery_queries(peer)?,
+                ),
+                (Outbound::Text, messaging.pending_sends(peer)?),
+            ];
+            for (kind, item) in pending
                 .into_iter()
-                .take(1)
-                .map(|item| (true, item))
-                .chain(texts.into_iter().take(1).map(|item| (false, item)))
+                .filter_map(|(kind, items)| items.into_iter().next().map(|item| (kind, item)))
             {
-                self.upload_item(messaging, progress, is_receipt, &capability, item)
+                self.upload_item(messaging, progress, kind, &capability, item)
                     .await?;
                 writes += 1;
                 if writes >= WRITES {
@@ -368,7 +379,7 @@ impl<T: MailboxTransport> Synchronizer<T> {
         &mut self,
         messaging: &mut Messaging,
         progress: &mut SyncProgress,
-        is_receipt: bool,
+        kind: Outbound,
         capability: &Capability,
         item: PendingSend,
     ) -> Result<(), SyncError> {
@@ -380,10 +391,14 @@ impl<T: MailboxTransport> Synchronizer<T> {
         };
         match self.transport.request(request).await {
             Ok(MailboxResponse::Submitted(receipt)) => {
-                if is_receipt {
-                    messaging.record_receipt_uploaded(item.message, &receipt)?;
-                } else {
-                    messaging.record_uploaded(item.message, &receipt)?;
+                match kind {
+                    Outbound::Receipt => {
+                        messaging.record_receipt_uploaded(item.message, &receipt)?
+                    }
+                    Outbound::RecoveryStatus => {
+                        messaging.confirm_recovery_query(item.message, Some(&receipt))?
+                    }
+                    Outbound::Text => messaging.record_uploaded(item.message, &receipt)?,
                 }
                 progress.uploaded += 1;
             }
@@ -393,7 +408,13 @@ impl<T: MailboxTransport> Synchronizer<T> {
                 progress.deferred += 1;
             }
             Err(MailboxFailure::Server(ErrorCode::SubmissionExpired)) => {
-                messaging.reject_expired(item.message, is_receipt)?;
+                match kind {
+                    Outbound::Receipt => messaging.reject_expired(item.message, true)?,
+                    Outbound::RecoveryStatus => {
+                        messaging.confirm_recovery_query(item.message, None)?
+                    }
+                    Outbound::Text => messaging.reject_expired(item.message, false)?,
+                }
                 progress.skipped += 1;
             }
             Err(error) => return Err(error.into()),

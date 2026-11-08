@@ -65,6 +65,7 @@ impl Messaging {
             "DELETE FROM messaging_invite_drafts WHERE peer = ?1",
             "DELETE FROM messaging_invite_secrets WHERE peer = ?1",
             "DELETE FROM messaging_chat_claims WHERE peer = ?1",
+            "DELETE FROM messaging_recovery_queries WHERE peer = ?1",
         ] {
             tx.execute(sql, [peer])?;
         }
@@ -105,6 +106,11 @@ impl Messaging {
             tx.execute(
                 "UPDATE messaging_outbox SET ciphertext = NULL
                 WHERE message IN (SELECT message FROM messaging_recovery_attempts)",
+                [],
+            )?;
+            tx.execute(
+                "UPDATE messaging_recovery_queries SET ciphertext = NULL
+                 WHERE direction = 2 AND result = 1 AND ciphertext IS NOT NULL",
                 [],
             )?;
         }

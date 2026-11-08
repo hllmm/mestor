@@ -64,8 +64,8 @@ impl Fixture {
         let peer_key = peer.identity.messaging_key().serialize();
         db.execute(
             "INSERT INTO contacts(peer, ownership_key, messaging_key, generation, authorization, state)
-             VALUES (?1, ?2, ?3, 1, ?4, 4)",
-            params![peer.identity.account().as_bytes(), peer.identity.owner_key(), peer_key.as_ref(), peer.proof],
+             VALUES (?1, ?2, ?3, ?4, ?5, 4)",
+            params![peer.identity.account().as_bytes(), peer.identity.owner_key(), peer_key.as_ref(), positive(peer.identity.generation()).unwrap(), peer.proof],
         ).unwrap();
         Messaging::open(
             &path,

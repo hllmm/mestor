@@ -22,6 +22,10 @@ use zeroize::Zeroizing;
 mod recovery;
 pub use recovery::RecoveryOutcome;
 
+#[path = "recovery_status.rs"]
+mod recovery_status;
+pub use recovery_status::RecoveryStatus;
+
 #[path = "receipts.rs"]
 mod receipts;
 pub use receipts::DeliveryStatus;
@@ -45,6 +49,7 @@ const OUT: i64 = 1;
 const IN: i64 = 2;
 const PAGE: i64 = 50;
 const MAX_PENDING: i64 = 1024;
+const RECOVERY_QUERY_KIND: i64 = 3;
 
 pub struct Messaging {
     db: Connection,
@@ -109,6 +114,9 @@ impl Messaging {
         tx.execute_batch(include_str!("../../../migrations/client/0006_invites.sql"))?;
         tx.execute_batch(include_str!(
             "../../../migrations/client/0008_message_recovery.sql"
+        ))?;
+        tx.execute_batch(include_str!(
+            "../../../migrations/client/0009_recovery_queries.sql"
         ))?;
         let existing: Option<(bool, Vec<u8>)> = tx
             .query_row(
@@ -405,18 +413,21 @@ impl Messaging {
         }
         let prior: Option<([u8; 16], bool, i64)> = tx.query_row(
             "SELECT message, peer = ?2 AND digest = ?3, 0 FROM messaging_deliveries WHERE sequence = ?1
-             UNION ALL SELECT message, peer = ?2 AND digest = ?3, kind FROM messaging_receipt_inbox WHERE sequence = ?1",
-            params![sequence, peer.account().as_bytes(), digest],
+             UNION ALL SELECT message, peer = ?2 AND digest = ?3, kind FROM messaging_receipt_inbox WHERE sequence = ?1
+             UNION ALL SELECT message, peer = ?2 AND digest = ?3, ?4 FROM messaging_recovery_query_inbox WHERE sequence = ?1",
+            params![sequence, peer.account().as_bytes(), digest, RECOVERY_QUERY_KIND],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         ).optional()?;
         if let Some((message, matches, kind)) = prior {
             if !matches {
                 return Err(Error::Conflict);
             }
-            let update = if kind == 0 {
-                "UPDATE messaging_deliveries SET pending = 1 WHERE sequence = ?1"
-            } else {
-                "UPDATE messaging_receipt_inbox SET pending = 1 WHERE sequence = ?1"
+            let update = match kind {
+                0 => "UPDATE messaging_deliveries SET pending = 1 WHERE sequence = ?1",
+                RECOVERY_QUERY_KIND => {
+                    "UPDATE messaging_recovery_query_inbox SET pending = 1 WHERE sequence = ?1"
+                }
+                _ => "UPDATE messaging_receipt_inbox SET pending = 1 WHERE sequence = ?1",
             };
             tx.execute(update, [sequence])?;
             let message = flow(message)?;
@@ -431,8 +442,9 @@ impl Messaging {
         Contacts::require_accepted(&tx, &self.service, self.local.account(), peer)?;
         let replay: Option<([u8; 16], i64)> = tx.query_row(
             "SELECT message, 0 FROM messaging_deliveries WHERE peer = ?1 AND digest = ?2
-             UNION ALL SELECT message, kind FROM messaging_receipt_inbox WHERE peer = ?1 AND digest = ?2 LIMIT 1",
-            params![peer.account().as_bytes(), digest], |row| Ok((row.get(0)?, row.get(1)?)),
+             UNION ALL SELECT message, kind FROM messaging_receipt_inbox WHERE peer = ?1 AND digest = ?2
+             UNION ALL SELECT message, ?3 FROM messaging_recovery_query_inbox WHERE peer = ?1 AND digest = ?2 LIMIT 1",
+            params![peer.account().as_bytes(), digest, RECOVERY_QUERY_KIND], |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional()?;
         let (message, kind, inserted) = if let Some((message, kind)) = replay {
             (flow(message)?, kind, false)
@@ -481,6 +493,12 @@ impl Messaging {
                         .await?,
                     )
                 }
+                Payload::RecoveryStatus(packet) => {
+                    packet
+                        .receive(records, &self.service, &self.local, peer, message, now)
+                        .await?;
+                    (message, RECOVERY_QUERY_KIND, false)
+                }
                 Payload::Receipt(kind) => {
                     receipts::apply(&tx, peer.account(), message, kind)?;
                     (message, kind as i64, false)
@@ -491,6 +509,11 @@ impl Messaging {
             tx.execute(
                 "INSERT INTO messaging_deliveries(sequence, peer, message, digest) VALUES (?1, ?2, ?3, ?4)",
                 params![sequence, peer.account().as_bytes(), message.as_bytes(), digest],
+            )?;
+        } else if kind == RECOVERY_QUERY_KIND {
+            tx.execute(
+                "INSERT INTO messaging_recovery_query_inbox(sequence, peer, message, digest, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![sequence, peer.account().as_bytes(), message.as_bytes(), digest, expires_at],
             )?;
         } else {
             tx.execute(
@@ -517,6 +540,7 @@ impl Messaging {
             "SELECT sequence, digest FROM messaging_deliveries WHERE pending = 1 AND sequence > ?1
              UNION ALL SELECT sequence, digest FROM messaging_receipt_inbox WHERE pending = 1 AND sequence > ?1
              UNION ALL SELECT sequence, digest FROM messaging_invite_inbox WHERE pending = 1 AND sequence > ?1
+             UNION ALL SELECT sequence, digest FROM messaging_recovery_query_inbox WHERE pending = 1 AND sequence > ?1
              ORDER BY sequence LIMIT ?2",
         )?;
         let rows = query.query_map(params![after, limit as i64], |row| {
@@ -533,6 +557,7 @@ impl Messaging {
             "UPDATE messaging_deliveries SET pending = 0 WHERE sequence = ?1 AND digest = ?2",
             "UPDATE messaging_receipt_inbox SET pending = 0 WHERE sequence = ?1 AND digest = ?2",
             "UPDATE messaging_invite_inbox SET pending = 0 WHERE sequence = ?1 AND digest = ?2",
+            "UPDATE messaging_recovery_query_inbox SET pending = 0 WHERE sequence = ?1 AND digest = ?2",
         ] {
             if self.db.execute(sql, params![sequence, ack.digest])? == 1 {
                 return Ok(());
@@ -681,6 +706,7 @@ enum Payload<'a> {
     Text(&'a str),
     Receipt(receipts::Kind),
     Recovery(recovery::RecoveredText<'a>),
+    RecoveryStatus(recovery_status::Packet),
 }
 
 fn decode_body(
@@ -701,6 +727,9 @@ fn decode_body(
         }
         tag if tag == receipts::DOMAIN => Payload::Receipt(receipts::Kind::decode(data)?),
         tag if tag == recovery::DOMAIN => Payload::Recovery(recovery::RecoveredText::decode(data)?),
+        tag if tag == recovery_status::DOMAIN => {
+            Payload::RecoveryStatus(recovery_status::Packet::decode(data)?)
+        }
         _ => return Err(Error::Malformed),
     };
     Ok((message, payload))
