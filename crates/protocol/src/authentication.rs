@@ -1,4 +1,5 @@
 use crate::account::{FlowId, OpaqueMessage, Username};
+use crate::directory::{DirectoryRequest, DirectoryResponse};
 use crate::error::ErrorCode;
 use crate::password_change::{PasswordBegin, PasswordCommit};
 use crate::recovery::{RecoveryRequest, RecoveryResponse};
@@ -68,6 +69,7 @@ pub struct DeviceReplacement {
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum AuthenticationRequest {
+    Directory(DirectoryRequest),
     Recovery(RecoveryRequest),
     Begin {
         username: Username,
@@ -102,6 +104,7 @@ pub enum AuthenticationRequest {
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum AuthenticationResponse {
+    Directory(DirectoryResponse),
     Recovery(RecoveryResponse),
     Challenge {
         account: FlowId,

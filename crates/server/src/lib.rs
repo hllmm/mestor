@@ -5,6 +5,8 @@ pub mod captcha;
 pub mod config;
 pub mod db;
 #[cfg(feature = "registration-qualification")]
+mod directory;
+#[cfg(feature = "registration-qualification")]
 mod login;
 #[cfg(feature = "registration-qualification")]
 pub mod registration;
@@ -291,6 +293,8 @@ async fn protocol_connection(
                 ErrorCode::CaptchaRejected
                 | ErrorCode::RegistrationRejected
                 | ErrorCode::AuthenticationRejected
+                | ErrorCode::DirectoryUnavailable
+                | ErrorCode::RevisionConflict
                 | ErrorCode::Busy,
             ) => {}
             ResponseMessage::Error(_) => report.protocol_errors += 1,

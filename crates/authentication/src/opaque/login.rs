@@ -7,6 +7,7 @@ use mestor_protocol::{
         AuthenticationRequest, AuthenticationResponse, DeviceReplacement, SessionAction,
         SessionScope, SessionToken, login_proof_message, session_proof_message,
     },
+    directory::{DirectoryAction, DirectoryRequest},
 };
 use mestor_service_channel::BoundContext;
 use opaque_ke::{
@@ -368,6 +369,50 @@ impl RecoveredOwnership {
 }
 
 impl ClientSession {
+    pub fn directory_request(
+        &self,
+        binding: BoundContext,
+        action: DirectoryAction,
+        seed: &[u8; 32],
+    ) -> Result<AuthenticationRequest, AuthError> {
+        self.verify_issuer(&binding)?;
+        self.sign_directory(&binding, action, seed)
+    }
+
+    #[cfg(feature = "device-storage")]
+    pub fn directory_request_with_device<P: DeviceProtector>(
+        &self,
+        binding: BoundContext,
+        action: DirectoryAction,
+        vault: &mut DeviceVault<P>,
+        slot: &DeviceSlot,
+    ) -> Result<AuthenticationRequest, AuthError> {
+        self.verify_issuer(&binding)?;
+        if !slot.matches(binding.service_identity(), self.account()) {
+            return Err(AuthError::Identity);
+        }
+        let seed = vault.load(slot).map_err(AuthError::DeviceStorage)?;
+        self.sign_directory(&binding, action, &seed)
+    }
+
+    fn sign_directory(
+        &self,
+        binding: &BoundContext,
+        action: DirectoryAction,
+        seed: &[u8; 32],
+    ) -> Result<AuthenticationRequest, AuthError> {
+        if self.scope != SessionScope::Device {
+            return Err(AuthError::Identity);
+        }
+        let key = password::signing_device(seed, &self.issuer.device_key)?;
+        let proof = sign(&key, &action.proof_message(binding.as_bytes(), &self.token))?;
+        Ok(AuthenticationRequest::Directory(DirectoryRequest {
+            token: self.token.clone(),
+            action,
+            proof,
+        }))
+    }
+
     /// Use the correlated backup response from the verified issuer. Consume the
     /// retained key even if this response fails validation.
     pub fn open_backup(

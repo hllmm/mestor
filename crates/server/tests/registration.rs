@@ -4,6 +4,8 @@
 mod account_changes;
 #[path = "support/capture.rs"]
 mod capture;
+#[path = "support/directory.rs"]
+mod directory;
 #[path = "support/recovery_key.rs"]
 mod recovery_key;
 #[allow(dead_code)]
@@ -492,8 +494,35 @@ async fn finishes_are_connection_scoped_and_verify_initial_device_authorization(
     server.finish().await;
 }
 
-#[tokio::test]
-async fn lost_reply_uses_a_bounded_receipt_and_canary_stays_out_of_artifacts() {
+#[test]
+fn lost_reply_uses_a_bounded_receipt_and_canary_stays_out_of_artifacts() {
+    const ISOLATED: &str = "MESTOR_REGISTRATION_CANARY_CHILD";
+    if std::env::var_os(ISOLATED).is_none() {
+        // Keep tracing's process-wide subscriber and callsite cache isolated.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "lost_reply_uses_a_bounded_receipt_and_canary_stays_out_of_artifacts",
+            ])
+            .env(ISOLATED, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(check_registration_artifacts());
+}
+
+async fn check_registration_artifacts() {
     let capture = Capture::default();
     tracing::subscriber::set_global_default(capture.clone()).unwrap();
     let server = Running::start().await;
@@ -581,7 +610,7 @@ async fn lost_reply_uses_a_bounded_receipt_and_canary_stays_out_of_artifacts() {
         .await;
     assert_eq!(receipt(&server, &prepared, None).await, grant_rejected);
     server.finish().await;
-    let logs = capture.0.lock().unwrap();
+    let logs = capture.0.lock().unwrap().clone();
     assert!(logs.contains("server shell started") && logs.contains("server shell stopped"));
     assert!(!logs.contains(PASSWORD) && !logs.contains("canary_user"));
 }
@@ -591,10 +620,14 @@ fn contains(bytes: &[u8], value: &[u8]) -> bool {
 }
 
 async fn enroll(server: &Running) -> PreparedEnrollment {
-    let scope = scope(1);
+    enroll_as(server, 1, "alice").await
+}
+
+async fn enroll_as(server: &Running, operation: u8, name: &str) -> PreparedEnrollment {
+    let scope = scope(operation);
     let grant = server.grant(&scope).await;
     let mut channel = server.connect().await;
-    let enrollment = begin(&mut channel, &scope, &grant, "alice");
+    let enrollment = begin(&mut channel, &scope, &grant, name);
     let prepared = prepare(&mut channel, enrollment).await;
     assert_eq!(commit(&mut channel, &prepared).await, committed(&prepared));
     prepared
@@ -624,8 +657,17 @@ async fn login_begin(
 }
 
 async fn login(server: &Running, seed: &[u8; 32], expected: SessionScope) -> ClientSession {
+    login_as(server, "alice", seed, expected).await
+}
+
+async fn login_as(
+    server: &Running,
+    name: &str,
+    seed: &[u8; 32],
+    expected: SessionScope,
+) -> ClientSession {
     let mut channel = server.connect().await;
-    let (exchange, challenge) = login_begin(&mut channel, "alice", PASSWORD).await;
+    let (exchange, challenge) = login_begin(&mut channel, name, PASSWORD).await;
     let ResponseMessage::Authentication(challenge) = challenge.message else {
         panic!("expected OPAQUE challenge");
     };

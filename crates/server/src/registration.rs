@@ -6,6 +6,7 @@ use crate::{
     },
     captcha::{CaptchaService, check_grant, consume_grant, unix_seconds},
     db::{Database, DbError},
+    directory::{DirectoryBudget, directory_action},
     login::{LoginAttempt, LoginBudget, session_action},
 };
 use mestor_authentication::opaque::{QualificationSetup, credential_record};
@@ -40,6 +41,7 @@ pub struct RegistrationService {
     database: Arc<Database>,
     setup: QualificationSetup,
     login_budget: LoginBudget,
+    directory_budget: Arc<DirectoryBudget>,
 }
 
 impl RegistrationService {
@@ -48,6 +50,7 @@ impl RegistrationService {
             database,
             setup,
             login_budget: LoginBudget::default(),
+            directory_budget: Arc::new(DirectoryBudget::default()),
         }
     }
 
@@ -189,6 +192,15 @@ impl QualificationSession {
     ) -> Result<AuthenticationResponse, ErrorCode> {
         let state = std::mem::replace(&mut self.state, State::Done);
         match (state, request) {
+            (State::Fresh(_, binding), AuthenticationRequest::Directory(request)) => {
+                directory_action(
+                    &self.service.database,
+                    Arc::clone(&self.service.directory_budget),
+                    binding,
+                    request,
+                )
+                .await
+            }
             (
                 State::Fresh(_, binding),
                 AuthenticationRequest::Recovery(RecoveryRequest::Install {

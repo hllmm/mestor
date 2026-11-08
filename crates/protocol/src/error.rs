@@ -25,6 +25,8 @@ pub enum ErrorCode {
     Busy = 19,
     RegistrationRejected = 20,
     AuthenticationRejected = 21,
+    DirectoryUnavailable = 22,
+    RevisionConflict = 23,
 }
 
 impl ErrorCode {
@@ -52,6 +54,8 @@ impl ErrorCode {
             19 => Busy,
             20 => RegistrationRejected,
             21 => AuthenticationRejected,
+            22 => DirectoryUnavailable,
+            23 => RevisionConflict,
             _ => return None,
         })
     }

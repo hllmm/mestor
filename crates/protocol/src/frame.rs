@@ -7,6 +7,10 @@ use crate::captcha::{
     CaptchaRequest, CaptchaResponse, ChallengeImages, GrantToken, IMAGE_BYTES, RegistrationScope,
     Turn,
 };
+use crate::directory::{
+    DirectoryAction, DirectoryEntry, DirectoryRequest, DirectoryResponse, DisplayName,
+    MAX_DISPLAY_NAME_BYTES,
+};
 use crate::error::ErrorCode;
 use crate::password_change::{PasswordBasis, PasswordBegin, PasswordCommit};
 use crate::recovery::{RecoveryRecord, RecoveryRequest, RecoveryResponse, ResetChallenge};
@@ -225,6 +229,30 @@ impl<'a> Cursor<'a> {
             std::str::from_utf8(self.take(length)?).map_err(|_| ErrorCode::InvalidUsername)?,
         )
     }
+    fn display_name(&mut self) -> Result<DisplayName, ErrorCode> {
+        let length = self.u8()? as usize;
+        if length > MAX_DISPLAY_NAME_BYTES {
+            return Err(ErrorCode::FieldTooLarge);
+        }
+        let name =
+            std::str::from_utf8(self.take(length)?).map_err(|_| ErrorCode::MalformedPayload)?;
+        DisplayName::new(name)
+    }
+    fn boolean(&mut self) -> Result<bool, ErrorCode> {
+        match self.u8()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(ErrorCode::MalformedPayload),
+        }
+    }
+    fn directory_entry(&mut self) -> Result<DirectoryEntry, ErrorCode> {
+        Ok(DirectoryEntry {
+            account: self.flow()?,
+            username: self.username()?,
+            display_name: self.display_name()?,
+            ownership_key: self.fixed()?,
+        })
+    }
     fn opaque(&mut self) -> Result<OpaqueMessage, ErrorCode> {
         let length = self.u16()? as usize;
         if length > MAX_OPAQUE_BYTES {
@@ -430,6 +458,24 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                     proof: reader.fixed()?,
                 },
             )),
+            0x150 => {
+                let token = SessionToken::new(reader.fixed()?)?;
+                let action = match reader.u8()? {
+                    1 => DirectoryAction::Lookup(reader.username()?),
+                    2 => DirectoryAction::Own,
+                    3 => DirectoryAction::Update {
+                        discoverable: reader.boolean()?,
+                        expected_revision: reader.positive_u64()?,
+                        display_name: reader.display_name()?,
+                    },
+                    _ => return Err(ErrorCode::MalformedPayload),
+                };
+                RequestMessage::Authentication(AuthenticationRequest::Directory(DirectoryRequest {
+                    token,
+                    action,
+                    proof: reader.fixed()?,
+                }))
+            }
             _ => return Err(ErrorCode::UnknownMessage),
         };
         reader.end()?;
@@ -545,6 +591,16 @@ pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
                     generation: reader.positive_u64()?,
                 },
             )),
+            0x8150 => ResponseMessage::Authentication(AuthenticationResponse::Directory(
+                DirectoryResponse::Found(reader.directory_entry()?),
+            )),
+            0x8151 => ResponseMessage::Authentication(AuthenticationResponse::Directory(
+                DirectoryResponse::Own {
+                    entry: reader.directory_entry()?,
+                    revision: reader.positive_u64()?,
+                    discoverable: reader.boolean()?,
+                },
+            )),
             0x80ff => ResponseMessage::Error(
                 ErrorCode::from_wire(reader.u16()?).ok_or(ErrorCode::MalformedPayload)?,
             ),
@@ -585,6 +641,11 @@ fn put_username(out: &mut Vec<u8>, username: &Username) {
     out.push(username.as_str().len() as u8);
     out.extend_from_slice(username.as_str().as_bytes());
 }
+fn put_display_name(out: &mut Vec<u8>, name: &DisplayName) {
+    let bytes = name.as_str().as_bytes();
+    out.push(bytes.len() as u8);
+    out.extend_from_slice(bytes);
+}
 fn put_opaque(out: &mut Vec<u8>, opaque: &OpaqueMessage) {
     out.extend_from_slice(&(opaque.as_bytes().len() as u16).to_be_bytes());
     out.extend_from_slice(opaque.as_bytes());
@@ -603,6 +664,7 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
         RequestMessage::Registration(RegistrationRequest::Finish(_)) => 0x121,
         RequestMessage::Registration(RegistrationRequest::Receipt(_)) => 0x122,
         RequestMessage::Authentication(request) => match request {
+            AuthenticationRequest::Directory(_) => 0x150,
             AuthenticationRequest::Recovery(request) => match request {
                 RecoveryRequest::Install { .. } => 0x140,
                 RecoveryRequest::Open { .. } => 0x141,
@@ -686,6 +748,29 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
             out.extend_from_slice(&query.request_digest);
         }
         RequestMessage::Authentication(request) => match request {
+            AuthenticationRequest::Directory(request) => {
+                out.extend_from_slice(request.token.as_bytes());
+                match &request.action {
+                    DirectoryAction::Lookup(username) => {
+                        out.push(1);
+                        put_username(&mut out, username);
+                    }
+                    DirectoryAction::Own => out.push(2),
+                    DirectoryAction::Update {
+                        expected_revision,
+                        display_name,
+                        discoverable,
+                    } => {
+                        if *expected_revision == 0 {
+                            return Err(ErrorCode::MalformedPayload);
+                        }
+                        out.extend_from_slice(&[3, u8::from(*discoverable)]);
+                        out.extend_from_slice(&expected_revision.to_be_bytes());
+                        put_display_name(&mut out, display_name);
+                    }
+                }
+                out.extend_from_slice(&request.proof);
+            }
             AuthenticationRequest::Recovery(RecoveryRequest::Install {
                 token,
                 record,
@@ -825,6 +910,8 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
         ResponseMessage::Registration(RegistrationResponse::Prepared(_)) => 0x8120,
         ResponseMessage::Registration(RegistrationResponse::Committed(_)) => 0x8121,
         ResponseMessage::Authentication(response) => match response {
+            AuthenticationResponse::Directory(DirectoryResponse::Found(_)) => 0x8150,
+            AuthenticationResponse::Directory(DirectoryResponse::Own { .. }) => 0x8151,
             AuthenticationResponse::Recovery(response) => match response {
                 RecoveryResponse::Installed => 0x8140,
                 RecoveryResponse::Challenge(_) => 0x8141,
@@ -880,6 +967,27 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
             out.extend_from_slice(account.as_bytes());
         }
         ResponseMessage::Authentication(response) => match response {
+            AuthenticationResponse::Directory(response) => {
+                let entry = match response {
+                    DirectoryResponse::Found(entry) | DirectoryResponse::Own { entry, .. } => entry,
+                };
+                out.extend_from_slice(entry.account.as_bytes());
+                put_username(&mut out, &entry.username);
+                put_display_name(&mut out, &entry.display_name);
+                out.extend_from_slice(&entry.ownership_key);
+                if let DirectoryResponse::Own {
+                    revision,
+                    discoverable,
+                    ..
+                } = response
+                {
+                    if *revision == 0 {
+                        return Err(ErrorCode::MalformedPayload);
+                    }
+                    out.extend_from_slice(&revision.to_be_bytes());
+                    out.push(u8::from(*discoverable));
+                }
+            }
             AuthenticationResponse::Recovery(RecoveryResponse::Installed) => {}
             AuthenticationResponse::Recovery(RecoveryResponse::Challenge(challenge)) => {
                 if [

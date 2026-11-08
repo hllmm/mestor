@@ -180,10 +180,12 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 ### A8 — Directory, privacy settings, and account maintenance
 
-- [ ] Implement canonical ASCII usernames, initially 3–32 characters, system reservations, separate display names, exact authenticated lookup, discovery visibility, and bounded account/resource-scoped quotas. Provide no list-all, bulk-export, prefix, or wildcard API.
+- [x] Qualify exact authenticated lookup with canonical ASCII usernames, system reservations, display names, discovery visibility, and bounded per-account and service quotas.
 - [ ] Implement authenticated username/display-name/password changes, privacy settings, account deletion, and mailbox-provider configuration storage with revision checks. Username changes preserve stable identity. Retired handles remain reserved during the alpha.
 - [ ] Account deletion revokes sessions/capabilities and enqueues bounded dependent-data cleanup. Document server backup/retention behavior; do not promise physical secure erasure from SSDs or operator backups.
 - [ ] Test hidden accounts, exact case matching, rename races, identity preservation, deleted-account access, and cleanup after interruption.
+
+**A8 directory increment, 2026-11-08.** Active device sessions can look up exact discoverable handles and update their own display name and discovery setting with an account revision check. Hidden and unknown targets return the same error. A8 is 1/4 in qualification. Rename, deletion, mailbox configuration, and their tests remain open. [Directory contract and evidence](../../protocol/directory.md).
 
 ### A9 — Native account screens and cross-target gate
 
