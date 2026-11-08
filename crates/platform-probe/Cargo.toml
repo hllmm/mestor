@@ -14,7 +14,8 @@ name = "mestor-platform-probe-ui"
 path = "src/main.rs"
 
 [features]
-account-qualification = ["network-qualification", "device-storage-qualification", "dep:zeroize"]
+messaging-qualification = ["account-qualification", "mestor-server/registration-qualification"]
+account-qualification = ["network-qualification", "device-storage-qualification", "dep:zeroize", "dep:mestor-contacts", "dep:mestor-messaging"]
 device-storage-qualification = ["dep:mestor-authentication", "dep:mestor-protocol", "dep:jni"]
 network-qualification = ["dep:getrandom", "dep:mestor-embedded-tor", "dep:mestor-service-channel", "dep:mestor-protocol", "dep:serde_json", "dep:windows-sys", "tokio/sync", "tokio/io-util", "tokio/macros"]
 
@@ -29,6 +30,8 @@ serde = { version = "=1.0.229", features = ["derive"] }
 postcard = { version = "=1.1.3", features = ["alloc"] }
 tracing = "=0.1.44"
 rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring", "tls12"] }
+mestor-contacts = { path = "../contacts", optional = true }
+mestor-messaging = { path = "../messaging", optional = true }
 mestor-embedded-tor = { path = "../embedded-tor", optional = true }
 mestor-service-channel = { path = "../service-channel", optional = true }
 mestor-protocol = { path = "../protocol", optional = true }
@@ -49,6 +52,9 @@ slint = { version = "=1.18.1", default-features = false, features = ["unstable-w
 windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+mestor-authentication = { path = "../authentication" }
+mestor-server = { path = "../server" }
+ring = "=0.17.14"
 tempfile = "=3.27.0"
 rand = "=0.10.3"
 sha2 = "=0.11.1"

@@ -4,7 +4,7 @@ mod client;
 mod exchange;
 
 use crate::network_qa::lifecycle::{Activity, Control, attempt};
-use client::{AccountClient, Command, Profile, View, hex};
+use client::{AccountClient, ChatCommand, ChatView, Command, Profile, View, delivery_label, hex};
 use exchange::Failure;
 use mestor_authentication::device_storage::DeviceProtector;
 use slint::ComponentHandle;
@@ -13,8 +13,8 @@ use tokio::sync::{mpsc, watch};
 use zeroize::Zeroizing;
 
 slint::slint! {
-    import { AccountWindow, Action, Page } from "../../ui/accounts.slint";
-    export { AccountWindow, Action, Page }
+    import { AccountWindow, Action, ChatMessage, ChatPeer, Page } from "../../ui/accounts.slint";
+    export { AccountWindow, Action, ChatMessage, ChatPeer, Page }
 }
 
 type AppResult = Result<(), Box<dyn std::error::Error>>;
@@ -78,7 +78,7 @@ fn run(
                 && view.upgrade().is_some_and(|window| {
                     matches!(
                         window.get_page(),
-                        Page::Settings | Page::Search | Page::Delete | Page::Replace
+                        Page::Settings | Page::Search | Page::Delete | Page::Replace | Page::Chat
                     )
                 })
             {
@@ -173,6 +173,7 @@ fn run(
                     }
                     let mut command = Command::Retry;
                     loop {
+                        let clear_draft = matches!(command, Command::Chat(ChatCommand::Send(_)));
                         let Some(result) = attempt(&mut lifecycle, client.execute(command)).await
                         else {
                             continue 'lifecycle;
@@ -180,18 +181,42 @@ fn run(
                         post(&weak, &events, activity, move |window| {
                             window.set_busy(false);
                             match result {
-                                Ok(view) => render(window, view),
+                                Ok(view) => {
+                                    if clear_draft { window.set_chat_text("".into()); }
+                                    render(window, view);
+                                }
                                 Err(error) => failure(window, error),
                             }
                         });
-                        tokio::select! { biased;
-                            _ = lifecycle.changed() => continue 'lifecycle,
-                            received = commands.recv() => {
-                                let Some(received) = received else { break 'lifecycle };
-                                command = received;
+                        loop {
+                            let delay = client.chat_delay();
+                            tokio::select! { biased;
+                                _ = lifecycle.changed() => continue 'lifecycle,
+                                received = commands.recv() => {
+                                    let Some(received) = received else { break 'lifecycle };
+                                    command = received;
+                                    break;
+                                }
+                                _ = tokio::time::sleep(delay.unwrap_or_default()), if delay.is_some() => {}
                             }
-                        }
-                    }
+                            tokio::select! { biased;
+                                _ = lifecycle.changed() => continue 'lifecycle,
+                                received = commands.recv() => {
+                                    let Some(received) = received else { break 'lifecycle };
+                                    command = received;
+                                    break;
+                                }
+                                result = client.chat_tick() => {
+                                    if let Some(view) = result {
+                                        post(&weak, &events, activity, move |window| {
+                                            if window.get_page() == Page::Chat {
+                                                render_chat(window, view);
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                        }                    }
                 }
                 client.lock();
                 client.tor.set_background(true);
@@ -258,6 +283,43 @@ fn command(window: &AccountWindow, action: Action) -> Command {
             Command::ChangePassword(password(), next)
         }
         Action::Delete => Command::Delete,
+        Action::ChatOpen => Command::Chat(ChatCommand::Open),
+        Action::ChatFromSearch => Command::Chat(ChatCommand::OpenFound),
+        Action::ChatRetry => Command::Chat(ChatCommand::Retry),
+        Action::ChatEnable => Command::Chat(ChatCommand::Enable(password())),
+        Action::ChatClose => Command::Chat(ChatCommand::Close),
+        Action::ChatSelect => {
+            Command::Chat(ChatCommand::Select(window.get_chat_peer().to_string()))
+        }
+        Action::ChatEarlier => Command::Chat(ChatCommand::Earlier),
+        Action::ChatLatest => Command::Chat(ChatCommand::Latest),
+        Action::ChatSend => Command::Chat(ChatCommand::Send(Zeroizing::new(
+            window.get_chat_text().to_string(),
+        ))),
+        Action::ChatErase => Command::Chat(ChatCommand::Erase(
+            window.get_chat_message().to_string(),
+            window.get_chat_message_outgoing(),
+        )),
+        Action::ChatRead => {
+            Command::Chat(ChatCommand::MarkRead(window.get_chat_message().to_string()))
+        }
+        Action::ChatReadPreference => {
+            Command::Chat(ChatCommand::ReadReceipts(window.get_chat_read_receipts()))
+        }
+        Action::ChatVerify => {
+            Command::Chat(ChatCommand::Verify(window.get_chat_check().to_string()))
+        }
+        Action::ChatBlock => Command::Chat(ChatCommand::Block),
+        Action::ChatRemove => Command::Chat(ChatCommand::Remove),
+        Action::ChatMakeLink => Command::Chat(ChatCommand::MakeLink(password())),
+        Action::ChatImportLink => {
+            let link = Zeroizing::new(window.get_chat_link_input().to_string());
+            window.set_chat_link_input("".into());
+            Command::Chat(ChatCommand::ImportLink(link))
+        }
+        Action::ChatRequest => Command::Chat(ChatCommand::Request),
+        Action::ChatAccept => Command::Chat(ChatCommand::Decide(true)),
+        Action::ChatReject => Command::Chat(ChatCommand::Decide(false)),
     }
 }
 
@@ -278,6 +340,7 @@ fn failure(window: &AccountWindow, error: Failure) {
 }
 
 fn clear_session(window: &AccountWindow) {
+    clear_chat(window);
     window.set_password("".into());
     window.set_next_password("".into());
     window.set_grant("".into());
@@ -306,6 +369,7 @@ fn profile(window: &AccountWindow, profile: Profile) {
 
 fn render(window: &AccountWindow, view: View) {
     match view {
+        View::Chat(view) => render_chat(window, view),
         View::Online => {
             window.set_ready(true);
             window.set_network("Tor connected · service verified".into());
@@ -354,6 +418,80 @@ fn render(window: &AccountWindow, view: View) {
             window.set_host(host.into());
             window.set_port(port.into());
             window.set_notice("Mailbox preference is up to date.".into());
+        }
+    }
+}
+
+fn clear_chat(window: &AccountWindow) {
+    window.set_chat_setup(false);
+    window.set_chat_peers(Default::default());
+    window.set_chat_history(Default::default());
+    window.set_chat_text("".into());
+    window.set_chat_peer("".into());
+    window.set_chat_check("".into());
+    window.set_chat_message("".into());
+    window.set_chat_fingerprint("".into());
+    window.set_chat_title("".into());
+    window.set_chat_network("".into());
+    window.set_chat_link_input("".into());
+    window.set_chat_share("".into());
+    window.set_chat_incoming(false);
+    window.set_chat_introduced(false);
+    window.set_chat_selected(false);
+    window.set_chat_writable(false);
+    window.set_chat_verified(false);
+    window.set_chat_read_receipts(false);
+}
+
+fn render_chat(window: &AccountWindow, view: ChatView) {
+    use slint::{ModelRc, VecModel};
+    use std::rc::Rc;
+
+    match view {
+        ChatView::Closed => {
+            clear_chat(window);
+            window.set_page(Page::Settings);
+        }
+        ChatView::Setup => {
+            clear_chat(window);
+            window.set_chat_setup(true);
+            window.set_chat_network("Chat setup uses the verified onion service.".into());
+            window.set_page(Page::Chat);
+        }
+        ChatView::Ready(snapshot) => {
+            window.set_chat_setup(false);
+            window.set_chat_title(snapshot.title.into());
+            window.set_chat_fingerprint(snapshot.fingerprint.into());
+            window.set_chat_network(snapshot.network.into());
+            window.set_chat_verified(snapshot.verified);
+            window.set_chat_selected(snapshot.selected);
+            window.set_chat_writable(snapshot.writable);
+            window.set_chat_read_receipts(snapshot.read_receipts);
+            window.set_chat_can_page(snapshot.can_page);
+            window.set_chat_incoming(snapshot.incoming);
+            window.set_chat_introduced(snapshot.introduced);
+            window.set_chat_share(snapshot.share.as_str().into());
+            let peers: Vec<ChatPeer> = snapshot
+                .peers
+                .into_iter()
+                .map(|(key, label)| ChatPeer {
+                    key: key.into(),
+                    label: label.into(),
+                })
+                .collect();
+            let history: Vec<ChatMessage> = snapshot
+                .history
+                .into_iter()
+                .map(|line| ChatMessage {
+                    key: hex(line.message.as_bytes()).into(),
+                    outgoing: line.outgoing,
+                    body: line.text.as_str().into(),
+                    state: line.status.map(delivery_label).unwrap_or_default().into(),
+                })
+                .collect();
+            window.set_chat_peers(ModelRc::from(Rc::new(VecModel::from(peers))));
+            window.set_chat_history(ModelRc::from(Rc::new(VecModel::from(history))));
+            window.set_page(Page::Chat);
         }
     }
 }

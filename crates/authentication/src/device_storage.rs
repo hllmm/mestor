@@ -168,6 +168,25 @@ impl<P: DeviceProtector> DeviceVault<P> {
         }
     }
 
+    /// Derive a separate storage key from the unlocked device credential.
+    /// The account signing seed never leaves the vault.
+    pub fn messaging_storage_key(
+        &mut self,
+        slot: &DeviceSlot,
+    ) -> Result<Zeroizing<[u8; 32]>, StoreError> {
+        use ring::hkdf::{HKDF_SHA256, Salt};
+        let seed = self.load(slot)?;
+        let salt = Salt::new(HKDF_SHA256, &slot.context());
+        let material = salt.extract(seed.as_ref());
+        let label: &[&[u8]] = &[b"Mestor/local-messaging-key/v1\0"];
+        let key = material
+            .expand(label, HKDF_SHA256)
+            .map_err(|_| StoreError::Invalid)?;
+        let mut storage = Zeroizing::new([0; 32]);
+        key.fill(storage.as_mut())
+            .map_err(|_| StoreError::Invalid)?;
+        Ok(storage)
+    }
     /// Validate a saved seed without returning it to the caller.
     pub fn verify(&mut self, slot: &DeviceSlot) -> Result<(), StoreError> {
         self.load(slot).map(|_| ())

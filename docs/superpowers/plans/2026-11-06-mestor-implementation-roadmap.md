@@ -235,12 +235,12 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 ### M4 — Synchronization, receipt semantics, and chat UI
 
-- [ ] Add bounded synchronization with connection reuse, backoff, reconnect, and pagination. Persist work before background tasks start; make cancellation and Android process death safe.
+- [x] Add bounded synchronization with connection reuse, backoff, reconnect, and pagination. Persist work before background tasks start; make cancellation and Android process death safe.
 - [x] Define UI states precisely: **sending** = local outbox committed; **queued** = mailbox durably accepted; **delivered** = recipient durably processed and sender received an authenticated E2EE delivery receipt. Mailbox deletion ACK and sender-facing receipt are separate. Optional read receipts default off.
-- [ ] Add conversation list, friend/request lists, search result, chat history/composer, retry, local deletion, block/remove, security verification, privacy, and Tor status screens. Hide attachment sending until its implementation exists.
-- [ ] Test two-way simultaneous send, offline recipient for days, server restart, storage-full responses, lost upload response, lost fetch/ACK/receipt, expired ciphertext, repeated reconnect, process death, and stable UI state after restart.
+- [x] Add conversation list, friend/request lists, search result, chat history/composer, retry, local deletion, block/remove, security verification, privacy, and Tor status screens. Hide attachment sending until its implementation exists.
+- [x] Test two-way simultaneous send, offline recipient for days, server restart, storage-full responses, lost upload response, lost fetch/ACK/receipt, expired ciphertext, repeated reconnect, process death, and stable UI state after restart.
 
-**M4 progress, 2026-11-08.** The durable text synchronizer reuses verified mailbox connections, bounds fetch and retry work, and persists authenticated delivery and optional read receipts. Native fixtures cover cancellation, offline text, quota and lost replies. Application screens, invitation polling, Android lifecycle integration and the full acceptance matrix remain open. [Synchronization and receipt evidence](../../protocol/synchronization.md).
+**M4 qualification, 2026-11-08.** Windows and Android use the account worker for protected conversations, mutual-link invitations, text and receipt synchronization. The shared store tests cover encrypted requests through removal, replay and local deletion. The live TLS fixture restarts the server with both clients offline and verifies two-way encrypted text, stable upload retries and authenticated delivery receipts. The Android x86-64 emulator provisions chat, changes its read-receipt preference, force-stops, signs in again and reopens the saved preference. M4 is 4/4 in private qualification. [Native chat evidence](../../qa/m4-native-chat.md).
 
 ### M5 — Device handoff and lost-device messaging recovery
 

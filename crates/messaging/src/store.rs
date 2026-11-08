@@ -14,7 +14,7 @@ use rand09::{
     Rng, SeedableRng,
     rngs::{OsRng, StdRng},
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::path::Path;
 use zeroize::Zeroizing;
 
@@ -22,6 +22,13 @@ use zeroize::Zeroizing;
 mod receipts;
 pub use receipts::DeliveryStatus;
 
+#[path = "chat.rs"]
+mod chat;
+#[path = "invites.rs"]
+pub(crate) mod invites;
+pub use chat::ChatLine;
+
+const CHAT_SCHEMA: &str = include_str!("../../../migrations/client/0005_chat.sql");
 const SYNC_SCHEMA: &str = include_str!("../../../migrations/client/0004_sync.sql");
 const SCHEMA: &str = include_str!("../../../migrations/client/0003_messaging.sql");
 const ENVELOPE_DOMAIN: &[u8; 4] = b"MSE\x01";
@@ -88,6 +95,14 @@ impl Messaging {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(SCHEMA)?;
         tx.execute_batch(SYNC_SCHEMA)?;
+        let migrated: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'messaging_certificate')",
+            [], |row| row.get(0),
+        )?;
+        if !migrated {
+            tx.execute_batch(CHAT_SCHEMA)?;
+        }
+        tx.execute_batch(include_str!("../../../migrations/client/0006_invites.sql"))?;
         let existing: Option<(bool, Vec<u8>)> = tx
             .query_row(
                 "SELECT service = ?1 AND account = ?2 AND generation = ?3, local_identity
@@ -126,6 +141,18 @@ impl Messaging {
                 ],
             )?;
         }
+        tx.execute(
+            "INSERT INTO messaging_certificate VALUES (1, ?1) ON CONFLICT(id) DO NOTHING",
+            [local.certificate().as_slice()],
+        )?;
+        let saved: bool = tx.query_row(
+            "SELECT certificate = ?1 FROM messaging_certificate WHERE id = 1",
+            [local.certificate().as_slice()],
+            |row| row.get(0),
+        )?;
+        if !saved {
+            return Err(Error::Identity);
+        }
         tx.commit()?;
         Ok(Self {
             db,
@@ -162,10 +189,23 @@ impl Messaging {
         bundle: &PreKeyBundle,
         now: u64,
     ) -> Result<(), Error> {
+        self.initiate_inner(None, peer, bundle, now).await
+    }
+
+    async fn initiate_inner(
+        &mut self,
+        contacts: Option<&Contacts>,
+        peer: &Identity,
+        bundle: &PreKeyBundle,
+        now: u64,
+    ) -> Result<(), Error> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        Contacts::require_accepted(&tx, &self.service, self.local.account(), peer)?;
+        match contacts {
+            Some(contacts) => contacts.check_invitation_peer(&tx, &self.local, peer)?,
+            None => Contacts::require_accepted(&tx, &self.service, self.local.account(), peer)?,
+        }
         let records = Records {
             tx: &tx,
             protection: &self.protection,
@@ -183,6 +223,10 @@ impl Messaging {
             .signal()
             .initiate(&self.service, &self.local, peer, bundle, now)
             .await?;
+        tx.execute(
+            "DELETE FROM messaging_chat_claims WHERE peer = ?1",
+            [peer.account().as_bytes()],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -216,7 +260,7 @@ impl Messaging {
             }
             let stored = history(&tx, &self.protection, peer.account(), message, OUT)?
                 .ok_or(Error::Storage)?;
-            if stored.as_slice() != text.as_bytes() {
+            if !stored.matches(text.as_bytes()) {
                 return Err(Error::Conflict);
             }
             return Ok(if expired {
@@ -328,6 +372,14 @@ impl Messaging {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let invite_sequence: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messaging_invite_inbox WHERE sequence = ?1)",
+            [sequence],
+            |row| row.get(0),
+        )?;
+        if invite_sequence {
+            return Err(Error::Conflict);
+        }
         let prior: Option<([u8; 16], bool, i64)> = tx.query_row(
             "SELECT message, peer = ?2 AND digest = ?3, 0 FROM messaging_deliveries WHERE sequence = ?1
              UNION ALL SELECT message, peer = ?2 AND digest = ?3, kind FROM messaging_receipt_inbox WHERE sequence = ?1",
@@ -377,7 +429,7 @@ impl Messaging {
                 Payload::Text(text) => {
                     let inserted =
                         match history(&tx, &self.protection, peer.account(), message, IN)? {
-                            Some(prior) if prior.as_slice() == text.as_bytes() => false,
+                            Some(prior) if prior.matches(text.as_bytes()) => false,
                             Some(_) => return Err(Error::Conflict),
                             None => {
                                 save_history(
@@ -438,6 +490,7 @@ impl Messaging {
         let mut query = self.db.prepare(
             "SELECT sequence, digest FROM messaging_deliveries WHERE pending = 1 AND sequence > ?1
              UNION ALL SELECT sequence, digest FROM messaging_receipt_inbox WHERE pending = 1 AND sequence > ?1
+             UNION ALL SELECT sequence, digest FROM messaging_invite_inbox WHERE pending = 1 AND sequence > ?1
              ORDER BY sequence LIMIT ?2",
         )?;
         let rows = query.query_map(params![after, limit as i64], |row| {
@@ -450,20 +503,16 @@ impl Messaging {
     }
     pub fn confirm_ack(&self, ack: Ack) -> Result<(), Error> {
         let sequence = positive(ack.sequence)?;
-        let changed = self.db.execute(
+        for sql in [
             "UPDATE messaging_deliveries SET pending = 0 WHERE sequence = ?1 AND digest = ?2",
-            params![sequence, ack.digest],
-        )?;
-        if changed == 0 {
-            let changed = self.db.execute(
-                "UPDATE messaging_receipt_inbox SET pending = 0 WHERE sequence = ?1 AND digest = ?2",
-                params![sequence, ack.digest],
-            )?;
-            if changed != 1 {
-                return Err(Error::Conflict);
+            "UPDATE messaging_receipt_inbox SET pending = 0 WHERE sequence = ?1 AND digest = ?2",
+            "UPDATE messaging_invite_inbox SET pending = 0 WHERE sequence = ?1 AND digest = ?2",
+        ] {
+            if self.db.execute(sql, params![sequence, ack.digest])? == 1 {
+                return Ok(());
             }
         }
-        Ok(())
+        Err(Error::Conflict)
     }
     pub fn text(
         &self,
@@ -478,11 +527,7 @@ impl Messaging {
             message,
             if outgoing { OUT } else { IN },
         )?
-        .map(|raw| {
-            std::str::from_utf8(&raw)
-                .map(|text| Zeroizing::new(text.to_owned()))
-                .map_err(|_| Error::Storage)
-        })
+        .and_then(HistoryRecord::text)
         .transpose()
     }
 }
@@ -646,7 +691,38 @@ fn save_history(
         "INSERT INTO messaging_history VALUES (?1, ?2, ?3, ?4)",
         params![peer.as_bytes(), direction, message.as_bytes(), protected],
     )?;
+    db.execute(
+        "INSERT INTO messaging_history_order(peer, direction, message) VALUES (?1, ?2, ?3)",
+        params![peer.as_bytes(), direction, message.as_bytes()],
+    )?;
     Ok(())
+}
+
+const ERASED_OFFSET: u8 = 3;
+
+enum HistoryRecord {
+    Text(Zeroizing<Vec<u8>>),
+    Erased([u8; 32]),
+}
+
+impl HistoryRecord {
+    fn matches(&self, text: &[u8]) -> bool {
+        match self {
+            Self::Text(raw) => raw.as_slice() == text,
+            Self::Erased(digest) => *digest == chat::digest(text),
+        }
+    }
+
+    fn text(self) -> Option<Result<Zeroizing<String>, Error>> {
+        match self {
+            Self::Text(raw) => Some(
+                std::str::from_utf8(&raw)
+                    .map(|text| Zeroizing::new(text.to_owned()))
+                    .map_err(|_| Error::Storage),
+            ),
+            Self::Erased(_) => None,
+        }
+    }
 }
 
 fn history(
@@ -655,16 +731,29 @@ fn history(
     peer: FlowId,
     message: FlowId,
     direction: i64,
-) -> Result<Option<Zeroizing<Vec<u8>>>, Error> {
-    let raw = db.query_row(
-        "SELECT content FROM messaging_history WHERE peer = ?1 AND direction = ?2 AND message = ?3",
-        params![peer.as_bytes(), direction, message.as_bytes()], |row| row.get(0),
-    ).optional()?;
+) -> Result<Option<HistoryRecord>, Error> {
+    let raw: Option<(bool, Vec<u8>)> = db
+        .query_row(
+            "SELECT o.hidden, h.content FROM messaging_history h JOIN messaging_history_order o
+            USING(peer, direction, message)
+         WHERE h.peer = ?1 AND h.direction = ?2 AND h.message = ?3",
+            params![peer.as_bytes(), direction, message.as_bytes()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
     let (kind, locator) = history_key(peer, message, direction);
-    raw.map(|bytes| protection.open(kind, &locator, bytes))
-        .transpose()
+    raw.map(|(hidden, bytes)| {
+        if hidden {
+            let raw = protection.open(kind + ERASED_OFFSET, &locator, bytes)?;
+            Ok(HistoryRecord::Erased(
+                raw.as_slice().try_into().map_err(|_| Error::Protection)?,
+            ))
+        } else {
+            Ok(HistoryRecord::Text(protection.open(kind, &locator, bytes)?))
+        }
+    })
+    .transpose()
 }
-
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod tests;

@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::fmt;
 
 const LINK_PREFIX: &str = "mestor://invite/v1/";
-const IDENTITY_BYTES: usize = 16 + 32 + 8 + MESSAGING_KEY_BYTES + 64;
+pub const IDENTITY_BYTES: usize = 16 + 32 + 8 + MESSAGING_KEY_BYTES + 64;
 const LINK_BYTES: usize = IDENTITY_BYTES + 16 + 32 + 8 + 64;
 const FINGERPRINT_VERSION: u32 = 1;
 const FINGERPRINT_ITERATIONS: u32 = 5200;
@@ -98,15 +98,19 @@ impl Identity {
         )
     }
 
-    fn encode(&self, bytes: &mut Vec<u8>) {
-        bytes.extend_from_slice(self.account.as_bytes());
-        bytes.extend_from_slice(&self.owner);
-        bytes.extend_from_slice(&self.generation.to_be_bytes());
-        bytes.extend_from_slice(&self.messaging.serialize());
-        bytes.extend_from_slice(&self.authorization);
+    pub fn certificate(&self) -> [u8; IDENTITY_BYTES] {
+        let mut bytes = [0; IDENTITY_BYTES];
+        bytes[..16].copy_from_slice(self.account.as_bytes());
+        bytes[16..48].copy_from_slice(&self.owner);
+        bytes[48..56].copy_from_slice(&self.generation.to_be_bytes());
+        bytes[56..89].copy_from_slice(&self.messaging.serialize());
+        bytes[89..].copy_from_slice(&self.authorization);
+        bytes
     }
-
-    fn decode(service: &[u8; 64], bytes: &[u8; IDENTITY_BYTES]) -> Result<Self, Error> {
+    pub fn from_certificate(
+        service: &[u8; 64],
+        bytes: &[u8; IDENTITY_BYTES],
+    ) -> Result<Self, Error> {
         Self::verify(
             service,
             flow(&bytes[..16])?,
@@ -184,7 +188,7 @@ impl InviteLink {
     }
     pub fn encode(&self) -> String {
         let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(LINK_BYTES));
-        self.identity.encode(&mut bytes);
+        bytes.extend_from_slice(&self.identity.certificate());
         bytes.extend_from_slice(self.route.as_bytes());
         bytes.extend_from_slice(self.capability.as_bytes());
         bytes.extend_from_slice(&self.expires_at.to_be_bytes());
@@ -208,7 +212,7 @@ impl InviteLink {
         let (identity, route) = bytes.split_at(IDENTITY_BYTES);
         Self::new(
             service,
-            Identity::decode(service, &field(identity)?)?,
+            Identity::from_certificate(service, &field(identity)?)?,
             flow(&route[..16])?,
             Capability::new(field(&route[16..48])?).map_err(|_| Error::Malformed)?,
             u64::from_be_bytes(field(&route[48..56])?),

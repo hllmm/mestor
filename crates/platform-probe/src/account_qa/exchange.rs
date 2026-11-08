@@ -3,7 +3,7 @@ use mestor_protocol::{
     error::ErrorCode,
     frame::{
         Request, RequestId, RequestMessage, ResponseMessage, decode_response, encode_request,
-        validate_body_length,
+        response_body_length,
     },
 };
 use mestor_service_channel::{BoundContext, ClientEndpoint, VerifiedChannel};
@@ -18,6 +18,7 @@ pub enum Failure {
     Protocol,
     Server(ErrorCode),
     Local,
+    Chat,
     Input(&'static str),
     Login,
     Backup,
@@ -32,6 +33,7 @@ impl Failure {
             Self::Trust => "The service identity could not be verified.",
             Self::Protocol => "The service returned an unexpected reply.",
             Self::Local => "Protected device storage is unavailable.",
+            Self::Chat => "Chat could not complete this action.",
             Self::Input(text) => text,
             Self::Login => "Sign-in failed. Check your username and password.",
             Self::Backup => {
@@ -110,14 +112,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Exchange<S> {
                 .await
                 .map_err(|_| Failure::Offline)?;
             self.channel.flush().await.map_err(|_| Failure::Offline)?;
-            let len = self
+            let prefix = self
                 .channel
                 .read_u32()
                 .await
-                .map_err(|_| Failure::Offline)? as usize;
-            validate_body_length(len).map_err(|_| Failure::Protocol)?;
+                .map_err(|_| Failure::Offline)?;
+            let len = response_body_length(prefix).map_err(|_| Failure::Protocol)?;
             let mut frame = Zeroizing::new(vec![0; len + 4]);
-            frame[..4].copy_from_slice(&(len as u32).to_be_bytes());
+            frame[..4].copy_from_slice(&prefix.to_be_bytes());
             self.channel
                 .read_exact(&mut frame[4..])
                 .await

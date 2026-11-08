@@ -3,9 +3,9 @@ mod invitation;
 mod secrets;
 mod state;
 
-pub use identity::{Fingerprint, Identity, InviteLink, contact_route};
+pub use identity::{Fingerprint, IDENTITY_BYTES, Identity, InviteLink, contact_route};
 pub use invitation::{Action, Invitation, OpenedInvitation, SignalStores};
-pub use state::{Contact, Direction, State, Store};
+pub use state::{Contact, Direction, PendingInvitation, State, Store};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {

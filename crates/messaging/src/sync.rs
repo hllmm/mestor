@@ -89,6 +89,7 @@ pub struct Synchronizer<T> {
     transport: T,
     access: MailboxAccess,
     fetch_after: u64,
+    invite_after: u64,
     ack_after: u64,
     peer_offset: usize,
 }
@@ -99,6 +100,7 @@ impl<T: MailboxTransport> Synchronizer<T> {
             transport,
             access,
             fetch_after: 0,
+            invite_after: 0,
             ack_after: 0,
             peer_offset: 0,
         }
@@ -175,15 +177,27 @@ impl<T: MailboxTransport> Synchronizer<T> {
                     return Err(MailboxFailure::Protocol.into());
                 }
                 if item.receipt.expires_at > now {
-                    let peer = message_route(&item.envelope).ok().and_then(|route| {
+                    let ordinary = message_route(&item.envelope);
+                    let removal = ordinary.is_err();
+                    let route = ordinary
+                        .or_else(|_| crate::store::invites::invitation_route(&item.envelope));
+                    let peer = route.ok().and_then(|route| {
                         peers
                             .iter()
                             .find(|(_, contact)| contact.conversation == route)
                             .map(|(peer, _)| peer)
                     });
                     if let Some(peer) = peer {
-                        match messaging.receive_at(peer, item, now).await {
-                            Ok(result) => progress.received += usize::from(result.inserted),
+                        let received = if removal {
+                            messaging.receive_removal(contacts, peer, item, now).await
+                        } else {
+                            messaging
+                                .receive_at(peer, item, now)
+                                .await
+                                .map(|result| result.inserted)
+                        };
+                        match received {
+                            Ok(inserted) => progress.received += usize::from(inserted),
                             Err(
                                 Error::Malformed
                                 | Error::Crypto
@@ -208,6 +222,77 @@ impl<T: MailboxTransport> Synchronizer<T> {
         Ok(progress)
     }
 
+    pub async fn cycle_invitations(
+        &mut self,
+        messaging: &mut Messaging,
+        contacts: &Contacts,
+        now: u64,
+    ) -> Result<SyncProgress, SyncError> {
+        let mut progress = SyncProgress::default();
+        for pending in messaging.pending_invitations(now)? {
+            let request = MailboxRequest::Submit {
+                capability: pending.capability,
+                submission: pending.submission,
+                created_at: pending.created_at,
+                envelope: pending.envelope,
+            };
+            match self.transport.request(request).await {
+                Ok(MailboxResponse::Submitted(receipt)) => {
+                    messaging.invitation_uploaded(pending.submission, &receipt)?;
+                    progress.uploaded += 1;
+                }
+                Err(MailboxFailure::Server(
+                    ErrorCode::MailboxQuota | ErrorCode::MailboxUnavailable | ErrorCode::Busy,
+                )) => {
+                    progress.deferred += 1;
+                }
+                Err(error) => return Err(error.into()),
+                Ok(_) => return Err(MailboxFailure::Protocol.into()),
+            }
+        }
+        let request = MailboxRequest::FetchInvitations {
+            capability: self.access.fetch.clone(),
+            after: self.invite_after,
+        };
+        let MailboxResponse::Page(page) = self.transport.request(request).await? else {
+            return Err(MailboxFailure::Protocol.into());
+        };
+        let mut peers = messaging.invitation_peers(now)?;
+        peers.extend(contacts.peers()?.into_iter().map(|(identity, _)| identity));
+        for item in page.items() {
+            let sequence = item.receipt.sequence;
+            if sequence <= self.invite_after {
+                self.invite_after = 0;
+                return Err(MailboxFailure::Protocol.into());
+            }
+            let peer = crate::store::invites::invitation_route(&item.envelope)
+                .ok()
+                .and_then(|route| {
+                    peers.iter().find(|identity| {
+                        messaging.invitation_route_for(identity.account()) == Ok(route)
+                    })
+                });
+            if let Some(peer) = peer.filter(|_| item.receipt.expires_at > now) {
+                match messaging
+                    .receive_invitation(contacts, peer, item, now)
+                    .await
+                {
+                    Ok(inserted) => progress.received += usize::from(inserted),
+                    Err(Error::Malformed | Error::Crypto | Error::Conflict | Error::Identity) => {
+                        progress.skipped += 1
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            } else {
+                progress.skipped += 1;
+            }
+            self.invite_after = sequence;
+        }
+        if !page.more() {
+            self.invite_after = 0;
+        }
+        Ok(progress)
+    }
     async fn acknowledge(
         &mut self,
         messaging: &Messaging,

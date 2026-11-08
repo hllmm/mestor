@@ -1,11 +1,17 @@
 import { Button, CheckBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
 import { RotationChallenge } from "rotation-challenge.slint";
 
-export enum Page { welcome, login, register, replace, settings, search, delete }
+export enum Page { welcome, login, register, replace, settings, search, delete, chat }
 export enum Action {
     retry, login, visual, operator, solve, register, replace, cancel, logout,
-    search, refresh, update, rename, mailbox, read-mailbox, password, delete
+    search, refresh, update, rename, mailbox, read-mailbox, password, delete,
+    chat-open, chat-from-search, chat-retry, chat-enable, chat-close, chat-select, chat-earlier, chat-latest,
+    chat-send, chat-erase, chat-read, chat-read-preference, chat-verify, chat-block,
+    chat-remove, chat-make-link, chat-import-link, chat-request, chat-accept, chat-reject
 }
+
+export struct ChatPeer { key: string, label: string }
+export struct ChatMessage { key: string, outgoing: bool, body: string, state: string }
 
 global AccountTheme {
     in-out property <bool> dark: true;
@@ -82,6 +88,26 @@ export component AccountWindow inherits Window {
     in-out property <string> port;
     in-out property <string> query;
     in property <string> found;
+    in property <bool> chat-setup;
+    in property <[ChatPeer]> chat-peers;
+    in property <[ChatMessage]> chat-history;
+    in property <string> chat-title;
+    in property <string> chat-network;
+    in property <string> chat-fingerprint;
+    in property <bool> chat-verified;
+    in property <bool> chat-selected;
+    in property <bool> chat-writable;
+    in property <bool> chat-can-page;
+    in property <bool> chat-incoming;
+    in property <bool> chat-introduced;
+    in property <string> chat-share;
+    in-out property <string> chat-link-input;
+    in-out property <bool> chat-read-receipts;
+    in-out property <string> chat-peer;
+    in-out property <string> chat-message;
+    in-out property <bool> chat-message-outgoing;
+    in-out property <string> chat-text;
+    in-out property <string> chat-check;
     callback action(Action);
     init => { Palette.color-scheme = ColorScheme.dark; }
     changed page => { scroll.content-y = 0px; }
@@ -215,6 +241,7 @@ export component AccountWindow inherits Window {
                     Heading { text: "Account settings"; }
                     Copy { text: "Signed in as @" + root.signed-name; color: AccountTheme.accent; }
                     Copy { text: "Account ID " + root.identity; }
+                    AccountButton { text: "Conversations"; enabled: !root.busy; clicked => { root.action(Action.chat-open); } }
                     AccountButton { text: "Find an account"; enabled: !root.busy; clicked => { root.page = Page.search; } }
                     Field { label: "Display name"; value <=> root.display-name; enabled: !root.busy; }
                     CheckBox {
@@ -257,9 +284,160 @@ export component AccountWindow inherits Window {
                     }
                     AccountButton { text: "Search"; enabled: root.ready && !root.busy; clicked => { root.action(Action.search); } }
                     if !root.found.is-empty: Copy { text: root.found; color: AccountTheme.ink; }
+                    if !root.found.is-empty: AccountButton {
+                        text: "Open conversation or exchange an invitation";
+                        enabled: !root.busy;
+                        clicked => { root.action(Action.chat-from-search); }
+                    }
                     AccountButton { text: "Back to settings"; enabled: !root.busy; clicked => { root.page = Page.settings; } }
                 }
-                if root.page == Page.delete: VerticalLayout {
+                if root.page == Page.chat: VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Heading { text: "Conversations"; }
+                    Copy {
+                        text: root.chat-network;
+                        accessible-live-region: polite;
+                    }
+                    if root.chat-setup: VerticalLayout {
+                        spacing: 8px;
+                        Copy { text: "Confirm your password once to create this device’s protected chat identity."; }
+                        Field { label: "Account password"; value <=> root.password; secret: true; enabled: !root.busy; }
+                        AccountButton {
+                            text: "Enable chat on this device";
+                            enabled: root.ready && !root.busy && !root.password.is-empty;
+                            clicked => { root.action(Action.chat-enable); }
+                        }
+                    }
+                    if !root.chat-setup: VerticalLayout {
+                        spacing: 10px;
+                        AccountButton { text: "Retry mailbox sync"; enabled: !root.busy; clicked => { root.action(Action.chat-retry); } }
+                        Copy { text: "Exchange signed invitation links with your contact. Each device saves the other’s link before processing requests."; }
+                        Field { label: "Password to create a signed link"; value <=> root.password; secret: true; enabled: !root.busy; }
+                        AccountButton {
+                            text: "Create my invitation link";
+                            enabled: root.ready && !root.busy && !root.password.is-empty;
+                            clicked => { root.action(Action.chat-make-link); }
+                        }
+                        if !root.chat-share.is-empty: LineEdit {
+                            min-height: 48px;
+                            read-only: true;
+                            text: root.chat-share;
+                            accessible-label: "Your invitation link";
+                            accessible-id: "account-secret";
+                        }
+                        Field { label: "Contact’s invitation link"; value <=> root.chat-link-input; secret: true; enabled: !root.busy; }
+                        AccountButton {
+                            text: "Save contact link";
+                            enabled: !root.busy && !root.chat-link-input.is-empty;
+                            clicked => { root.action(Action.chat-import-link); }
+                        }
+                        if root.chat-introduced: AccountButton {
+                            text: "Send contact request";
+                            enabled: !root.busy;
+                            clicked => { root.action(Action.chat-request); }
+                        }                        if root.chat-peers.length == 0: Copy {
+                            text: "No contacts saved on this device.";
+                        }
+                        for peer in root.chat-peers: AccountButton {
+                            text: peer.label;
+                            enabled: !root.busy;
+                            clicked => {
+                                if root.chat-peer != peer.key { root.chat-text = ""; root.chat-check = ""; }
+                                root.chat-peer = peer.key;
+                                root.action(Action.chat-select);
+                            }
+                        }
+                        CheckBox {
+                            text: "Send read receipts when I mark a message read";
+                            checked <=> root.chat-read-receipts;
+                            enabled: !root.busy;
+                            toggled => { root.action(Action.chat-read-preference); }
+                        }
+                        if root.chat-selected: VerticalLayout {
+                            spacing: 10px;
+                            Rectangle { height: 1px; background: AccountTheme.rule; }
+                            Heading { text: root.chat-title; }
+                            if root.chat-incoming: HorizontalLayout {
+                                spacing: 6px;
+                                AccountButton { text: "Accept request"; enabled: !root.busy; clicked => { root.action(Action.chat-accept); } }
+                                AccountButton { text: "Decline request"; enabled: !root.busy; clicked => { root.action(Action.chat-reject); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                AccountButton {
+                                    text: "Earlier messages";
+                                    enabled: root.chat-can-page && !root.busy;
+                                    clicked => { root.action(Action.chat-earlier); }
+                                }
+                                AccountButton {
+                                    text: "Latest";
+                                    enabled: !root.busy;
+                                    clicked => { root.action(Action.chat-latest); }
+                                }
+                            }
+                            for row in root.chat-history: VerticalLayout {
+                                spacing: 3px;
+                                Rectangle { height: 1px; background: AccountTheme.rule; }
+                                Copy {
+                                    text: row.outgoing ? "You · " + row.state : root.chat-title;
+                                    color: AccountTheme.accent;
+                                }
+                                Copy { text: row.body; color: AccountTheme.ink; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    AccountButton {
+                                        text: "Delete locally";
+                                        enabled: !root.busy;
+                                        clicked => {
+                                            root.chat-message = row.key;
+                                            root.chat-message-outgoing = row.outgoing;
+                                            root.action(Action.chat-erase);
+                                        }
+                                    }
+                                    if !row.outgoing && root.chat-writable && root.chat-read-receipts: AccountButton {
+                                        text: "Mark read";
+                                        enabled: !root.busy;
+                                        clicked => { root.chat-message = row.key; root.action(Action.chat-read); }
+                                    }
+                                }
+                            }
+                            if root.chat-writable: VerticalLayout {
+                                spacing: 8px;
+                                Field {
+                                    label: "Message";
+                                    value <=> root.chat-text;
+                                    enabled: !root.busy;
+                                    submitted => { if !root.busy && !root.chat-text.is-empty { root.action(Action.chat-send); } }
+                                }
+                                AccountButton {
+                                    text: "Send message";
+                                    enabled: !root.busy && !root.chat-text.is-empty;
+                                    clicked => { root.action(Action.chat-send); }
+                                }
+                            }
+                            Rectangle { height: 1px; background: AccountTheme.rule; }
+                            Copy { text: root.chat-verified ? "Contact fingerprint verified" : "Compare the fingerprint with your contact"; }
+                            Copy { text: root.chat-fingerprint; color: AccountTheme.ink; }
+                            Field { label: "Contact’s fingerprint"; value <=> root.chat-check; enabled: !root.busy; }
+                            AccountButton {
+                                text: "Verify fingerprint";
+                                enabled: !root.busy && !root.chat-check.is-empty;
+                                clicked => { root.action(Action.chat-verify); }
+                            }
+                            if root.chat-writable: AccountButton {
+                                text: "Remove contact";
+                                enabled: !root.busy;
+                                clicked => { root.action(Action.chat-remove); }
+                            }                            if root.chat-writable: AccountButton {
+                                text: "Block contact";
+                                enabled: !root.busy;
+                                clicked => { root.action(Action.chat-block); }
+                            }
+                        }
+                    }
+                    AccountButton { text: "Back to account settings"; enabled: !root.busy; clicked => { root.action(Action.chat-close); } }
+                }                if root.page == Page.delete: VerticalLayout {
                     alignment: start;
                     spacing: 12px;
                     Heading { text: "Delete your account"; }

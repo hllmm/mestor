@@ -71,6 +71,12 @@ pub struct Contact {
     pub pending_fence: bool,
 }
 
+pub struct PendingInvitation {
+    pub peer: FlowId,
+    pub request: FlowId,
+    pub expires_at: u64,
+}
+
 pub struct Store {
     connection: Connection,
     service: [u8; 64],
@@ -170,12 +176,18 @@ impl Store {
         Ok(())
     }
 
-    fn check_participants(&self, local: &Identity, peer: &Identity) -> Result<(), Error> {
-        if local.account() != self.account {
+    pub fn check_invitation_peer(
+        &self,
+        db: &Connection,
+        local: &Identity,
+        peer: &Identity,
+    ) -> Result<(), Error> {
+        let same = matches_context(db, &self.service, self.account)?;
+        if !same || local.account() != self.account || peer.account() == self.account {
             return Err(Error::IdentityChanged);
         }
         peer.check_service(&self.service)?;
-        if pinned(&self.connection, peer)?.is_some_and(State::terminal) {
+        if pinned(db, peer)?.is_some_and(State::terminal) {
             return Err(Error::InvalidTransition);
         }
         Ok(())
@@ -189,14 +201,22 @@ impl Store {
         now: u64,
         stores: &mut SignalStores<'_>,
     ) -> Result<Envelope, Error> {
-        self.check_participants(local, peer)?;
+        self.seal_invitation_in(&self.connection, local, peer, invite, now, stores)
+            .await
+    }
+
+    pub async fn seal_invitation_in(
+        &self,
+        db: &Connection,
+        local: &Identity,
+        peer: &Identity,
+        invite: &Invitation,
+        now: u64,
+        stores: &mut SignalStores<'_>,
+    ) -> Result<Envelope, Error> {
+        self.check_invitation_peer(db, local, peer)?;
         if matches!(invite.action, Action::Accept(_) | Action::Confirm(_))
-            && !is_duplicate(
-                &self.connection,
-                peer.account(),
-                Direction::Outgoing,
-                invite,
-            )?
+            && !is_duplicate(db, peer.account(), Direction::Outgoing, invite)?
         {
             return Err(Error::InvalidTransition);
         }
@@ -211,7 +231,20 @@ impl Store {
         now: u64,
         stores: &mut SignalStores<'_>,
     ) -> Result<OpenedInvitation, Error> {
-        self.check_participants(local, peer)?;
+        self.open_invitation_in(&self.connection, local, peer, envelope, now, stores)
+            .await
+    }
+
+    pub async fn open_invitation_in(
+        &self,
+        db: &Connection,
+        local: &Identity,
+        peer: &Identity,
+        envelope: &Envelope,
+        now: u64,
+        stores: &mut SignalStores<'_>,
+    ) -> Result<OpenedInvitation, Error> {
+        self.check_invitation_peer(db, local, peer)?;
         Invitation::open(envelope, &self.service, local, peer, now, stores)
             .await
             .map(|invite| OpenedInvitation(invite, peer.clone()))
@@ -249,7 +282,7 @@ impl Store {
         now: u64,
         stores: &mut SignalStores<'_>,
     ) -> Result<(), Error> {
-        self.check_participants(local, peer)?;
+        self.check_invitation_peer(&self.connection, local, peer)?;
         stores
             .initiate(&self.service, local, peer, bundle, now)
             .await
@@ -384,11 +417,7 @@ impl Store {
         now: u64,
         receipt: Option<&MailboxResponse>,
     ) -> Result<State, Error> {
-        if matches!(invite.action, Action::Accept(_) | Action::Confirm(_))
-            && receipt != Some(&MailboxResponse::Managed)
-        {
-            return Err(Error::InvalidTransition);
-        }
+        check_grant_receipt(invite, receipt)?;
         self.apply(peer, invite, Direction::Outgoing, now)
     }
 
@@ -404,6 +433,43 @@ impl Store {
         Ok(ManageAction::Block { contact: route })
     }
 
+    pub fn incoming_requests(&self, now: u64) -> Result<Vec<PendingInvitation>, Error> {
+        self.requests(now, 1, 0)
+    }
+
+    pub fn confirmations(&self, now: u64) -> Result<Vec<PendingInvitation>, Error> {
+        self.requests(now, 2, 1)
+    }
+
+    fn requests(
+        &self,
+        now: u64,
+        direction: i64,
+        decision: i64,
+    ) -> Result<Vec<PendingInvitation>, Error> {
+        let now = i64::try_from(now).map_err(|_| Error::Malformed)?;
+        let mut query = self.connection.prepare(
+            "SELECT r.peer, r.request, r.expires_at FROM contact_requests r JOIN contacts c USING(peer)
+             WHERE r.direction = ?1 AND r.decision = ?2 AND r.confirmed = 0 AND r.expires_at > ?3
+               AND c.state NOT IN (6, 7) ORDER BY r.expires_at, r.request LIMIT 32",
+        )?;
+        let rows = query.query_map(params![direction, decision, now], |row| {
+            Ok((
+                row.get::<_, [u8; 16]>(0)?,
+                row.get::<_, [u8; 16]>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (peer, request, expires_at) = row?;
+            Ok(PendingInvitation {
+                peer: FlowId::new(peer).map_err(|_| Error::Storage)?,
+                request: FlowId::new(request).map_err(|_| Error::Storage)?,
+                expires_at: expires_at as u64,
+            })
+        })
+        .collect()
+    }
     pub fn pending_fences(&self) -> Result<Vec<(FlowId, ManageAction)>, Error> {
         let mut query = self
             .connection
@@ -432,6 +498,49 @@ impl Store {
         Ok(())
     }
 
+    pub fn receive_in(
+        &self,
+        tx: &Transaction<'_>,
+        invite: &OpenedInvitation,
+        now: u64,
+    ) -> Result<State, Error> {
+        apply_contact(
+            tx,
+            ContactContext {
+                secrets: &self.secrets,
+                service: &self.service,
+                account: self.account,
+            },
+            &invite.1,
+            invite.invitation(),
+            Direction::Incoming,
+            now,
+        )
+    }
+
+    pub fn record_outgoing_in(
+        &self,
+        tx: &Transaction<'_>,
+        peer: &Identity,
+        invite: &Invitation,
+        now: u64,
+        receipt: Option<&MailboxResponse>,
+    ) -> Result<State, Error> {
+        check_grant_receipt(invite, receipt)?;
+        apply_contact(
+            tx,
+            ContactContext {
+                secrets: &self.secrets,
+                service: &self.service,
+                account: self.account,
+            },
+            peer,
+            invite,
+            Direction::Outgoing,
+            now,
+        )
+    }
+
     fn apply(
         &mut self,
         peer: &Identity,
@@ -439,76 +548,131 @@ impl Store {
         direction: Direction,
         now: u64,
     ) -> Result<State, Error> {
-        peer.check_service(&self.service)?;
-        let remote = peer.account();
-        match direction {
-            Direction::Incoming => invite.check(remote, self.account, now)?,
-            Direction::Outgoing => invite.check(self.account, remote, now)?,
-        }
-        let now = i64::try_from(now).map_err(|_| Error::Malformed)?;
-        let expires_at = i64::try_from(invite.expires_at).map_err(|_| Error::Malformed)?;
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let current = pinned(&tx, peer)?;
-        if let Some(current) = current {
-            if is_duplicate(&tx, remote, direction, invite)? {
-                return Ok(current);
-            }
-            if current.terminal() {
-                return Err(Error::InvalidTransition);
-            }
-        }
-        prune(&tx, remote, now)?;
-        check_budget(&tx, remote)?;
-        let state = if matches!(invite.action, Action::Request(_)) {
-            if current == Some(State::Accepted) {
-                return Err(Error::InvalidTransition);
-            }
-            ensure_contact(&tx, peer, pending_state(direction))?;
-            record_request(&tx, remote, direction, invite.request, expires_at, now)?
-        } else {
-            let state = current.ok_or(Error::InvalidTransition)?;
-            transition(&tx, remote, direction, invite, now, state)?
-        };
-        tx.execute(
-            "INSERT INTO contact_events(peer, request, direction, action, digest, expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                remote.as_bytes(),
-                invite.request.as_bytes(),
-                direction as i64,
-                invite.action.selector(),
-                invite.digest(),
-                expires_at
-            ],
-        )?;
-        if direction == Direction::Incoming {
-            match &invite.action {
-                Action::Request(cap) => {
-                    let sealed = self.secrets.seal(remote, Some(invite.request), cap)?;
-                    tx.execute("UPDATE contact_requests SET remote_reply_cap = ?1 WHERE peer = ?2 AND request = ?3",
-                        params![sealed, remote.as_bytes(), invite.request.as_bytes()])?;
-                }
-                Action::Accept(cap) | Action::Confirm(cap) => {
-                    let sealed = self.secrets.seal(remote, None, cap)?;
-                    tx.execute(
-                        "UPDATE contacts SET remote_contact_cap = ?1 WHERE peer = ?2",
-                        params![sealed, remote.as_bytes()],
-                    )?;
-                }
-                Action::Reject | Action::Remove => {}
-            }
-        }
-        tx.execute(
-            "UPDATE contacts SET state = ?1 WHERE peer = ?2",
-            params![state as i64, remote.as_bytes()],
+        let state = apply_contact(
+            &tx,
+            ContactContext {
+                secrets: &self.secrets,
+                service: &self.service,
+                account: self.account,
+            },
+            peer,
+            invite,
+            direction,
+            now,
         )?;
         tx.commit()?;
         Ok(state)
     }
 }
 
+fn matches_context(db: &Connection, service: &[u8; 64], account: FlowId) -> Result<bool, Error> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM contacts_context WHERE id = 1 AND service = ?1 AND local_account = ?2)",
+        params![service, account.as_bytes()], |row| row.get(0),
+    )?)
+}
+
+fn check_grant_receipt(
+    invite: &Invitation,
+    receipt: Option<&MailboxResponse>,
+) -> Result<(), Error> {
+    if matches!(invite.action, Action::Accept(_) | Action::Confirm(_))
+        && receipt != Some(&MailboxResponse::Managed)
+    {
+        return Err(Error::InvalidTransition);
+    }
+    Ok(())
+}
+
+struct ContactContext<'a> {
+    secrets: &'a Secrets,
+    service: &'a [u8; 64],
+    account: FlowId,
+}
+
+fn apply_contact(
+    tx: &Transaction<'_>,
+    context: ContactContext<'_>,
+    peer: &Identity,
+    invite: &Invitation,
+    direction: Direction,
+    now: u64,
+) -> Result<State, Error> {
+    let ContactContext {
+        secrets,
+        service,
+        account,
+    } = context;
+    if !matches_context(tx, service, account)? {
+        return Err(Error::IdentityChanged);
+    }
+    peer.check_service(service)?;
+    let remote = peer.account();
+    match direction {
+        Direction::Incoming => invite.check(remote, account, now)?,
+        Direction::Outgoing => invite.check(account, remote, now)?,
+    }
+    let now = i64::try_from(now).map_err(|_| Error::Malformed)?;
+    let expires_at = i64::try_from(invite.expires_at).map_err(|_| Error::Malformed)?;
+    let current = pinned(tx, peer)?;
+    if let Some(current) = current {
+        if is_duplicate(tx, remote, direction, invite)? {
+            return Ok(current);
+        }
+        if current.terminal() {
+            return Err(Error::InvalidTransition);
+        }
+    }
+    prune(tx, remote, now)?;
+    check_budget(tx, remote)?;
+    let state = if matches!(invite.action, Action::Request(_)) {
+        if current == Some(State::Accepted) {
+            return Err(Error::InvalidTransition);
+        }
+        ensure_contact(tx, peer, pending_state(direction))?;
+        record_request(tx, remote, direction, invite.request, expires_at, now)?
+    } else {
+        let state = current.ok_or(Error::InvalidTransition)?;
+        transition(tx, remote, direction, invite, now, state)?
+    };
+    tx.execute(
+        "INSERT INTO contact_events(peer, request, direction, action, digest, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            remote.as_bytes(),
+            invite.request.as_bytes(),
+            direction as i64,
+            invite.action.selector(),
+            invite.digest(),
+            expires_at
+        ],
+    )?;
+    if direction == Direction::Incoming {
+        match &invite.action {
+            Action::Request(cap) => {
+                let sealed = secrets.seal(remote, Some(invite.request), cap)?;
+                tx.execute("UPDATE contact_requests SET remote_reply_cap = ?1 WHERE peer = ?2 AND request = ?3",
+                        params![sealed, remote.as_bytes(), invite.request.as_bytes()])?;
+            }
+            Action::Accept(cap) | Action::Confirm(cap) => {
+                let sealed = secrets.seal(remote, None, cap)?;
+                tx.execute(
+                    "UPDATE contacts SET remote_contact_cap = ?1 WHERE peer = ?2",
+                    params![sealed, remote.as_bytes()],
+                )?;
+            }
+            Action::Reject | Action::Remove => {}
+        }
+    }
+    tx.execute(
+        "UPDATE contacts SET state = ?1 WHERE peer = ?2",
+        params![state as i64, remote.as_bytes()],
+    )?;
+    Ok(state)
+}
 fn pinned(connection: &Connection, peer: &Identity) -> Result<Option<State>, Error> {
     let raw = connection.query_row(
         "SELECT state, ownership_key = ?2 AND messaging_key = ?3 AND generation = ?4 FROM contacts WHERE peer = ?1",

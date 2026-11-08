@@ -36,7 +36,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub(crate) fn selector(&self) -> u8 {
+    pub fn selector(&self) -> u8 {
         match self {
             Self::Request(_) => 1,
             Self::Accept(_) => 2,

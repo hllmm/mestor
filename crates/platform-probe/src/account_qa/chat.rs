@@ -1,0 +1,918 @@
+use super::{AccountClient, Failure, View, connect, flow, hex, random};
+use libsignal_protocol::{IdentityKeyPair, PrivateKey};
+use mestor_authentication::{device_storage::DeviceProtector, opaque::RecoveredOwnership};
+use mestor_contacts::{
+    Action, Contact, Fingerprint, Identity, Invitation, InviteLink, PendingInvitation, State,
+    Store as Contacts, contact_route,
+};
+use mestor_embedded_tor::{EmbeddedTor, TorMailboxConnector};
+use mestor_messaging::{
+    ChatLine, DeliveryStatus, InvitationSubmit, Messaging, claimed_bundle,
+    sync::{MailboxAccess, SyncError, Synchronizer},
+};
+use mestor_protocol::{
+    account::FlowId,
+    authentication::{SessionAction, SessionScope},
+    directory::DirectoryAction,
+    frame::{RequestMessage, ResponseMessage},
+    mailbox::{Capability, MailboxRequest, MailboxResponse, ManageAction, Scope},
+};
+use mestor_service_channel::{
+    ClientEndpoint, MailboxConnection, MailboxConnector, MailboxFailure, VerifiedChannel,
+};
+use std::{
+    path::PathBuf,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use zeroize::Zeroizing;
+
+pub enum ChatCommand {
+    Open,
+    OpenFound,
+    Retry,
+    Enable(Zeroizing<String>),
+    Close,
+    Select(String),
+    Earlier,
+    Latest,
+    Send(Zeroizing<String>),
+    Erase(String, bool),
+    MarkRead(String),
+    ReadReceipts(bool),
+    Verify(String),
+    Block,
+    Remove,
+    MakeLink(Zeroizing<String>),
+    ImportLink(Zeroizing<String>),
+    Request,
+    Decide(bool),
+}
+
+pub enum ChatView {
+    Setup,
+    Ready(ChatSnapshot),
+    Closed,
+}
+
+pub struct ChatSnapshot {
+    pub peers: Vec<(String, String)>,
+    pub history: Vec<ChatLine>,
+    pub title: String,
+    pub fingerprint: String,
+    pub verified: bool,
+    pub selected: bool,
+    pub writable: bool,
+    pub read_receipts: bool,
+    pub can_page: bool,
+    pub network: &'static str,
+    pub share: Zeroizing<String>,
+    pub introduced: bool,
+    pub incoming: bool,
+}
+
+struct Connector {
+    tor: EmbeddedTor,
+    endpoint: ClientEndpoint,
+}
+
+impl MailboxConnector for Connector {
+    type Stream = arti_client::DataStream;
+
+    async fn connect(&self) -> Result<VerifiedChannel<Self::Stream>, MailboxFailure> {
+        TorMailboxConnector {
+            tor: &self.tor,
+            endpoint: &self.endpoint,
+        }
+        .connect()
+        .await
+    }
+}
+
+pub(super) struct Chat {
+    messages: Messaging,
+    local: Identity,
+    service: [u8; 64],
+    contacts: Contacts,
+    sync: Synchronizer<MailboxConnection<Connector>>,
+    access: MailboxAccess,
+    selected: Option<FlowId>,
+    before: Option<u64>,
+    ready: bool,
+    prekeys_day: Option<u64>,
+    failures: u32,
+    network: &'static str,
+    share: Zeroizing<String>,
+    introduced: Option<FlowId>,
+}
+
+impl Chat {
+    fn new(
+        mut messages: Messaging,
+        contacts: Contacts,
+        local: Identity,
+        service: [u8; 64],
+        tor: EmbeddedTor,
+        endpoint: ClientEndpoint,
+    ) -> Result<Self, Failure> {
+        let access = messages.mailbox_access().map_err(|_| Failure::Chat)?;
+        Ok(Self {
+            messages,
+            contacts,
+            local,
+            service,
+            sync: Synchronizer::new(
+                MailboxConnection::new(Connector { tor, endpoint }),
+                access.clone(),
+            ),
+            access,
+            selected: None,
+            before: None,
+            ready: false,
+            prekeys_day: None,
+            failures: 0,
+            network: "Chat is waiting for mailbox sync",
+            share: Zeroizing::new(String::new()),
+            introduced: None,
+        })
+    }
+
+    fn peer(&self) -> Result<(Identity, Contact), Failure> {
+        let peer = self
+            .selected
+            .ok_or(Failure::Input("Choose a conversation."))?;
+        let identity = self
+            .contacts
+            .peer_identity(peer)
+            .map_err(local)?
+            .ok_or(Failure::Chat)?;
+        let contact = self
+            .contacts
+            .contact(peer)
+            .map_err(local)?
+            .ok_or(Failure::Chat)?;
+        Ok((identity, contact))
+    }
+
+    fn snapshot(&self) -> Result<ChatView, Failure> {
+        let peers = self
+            .contacts
+            .peers()
+            .map_err(local)?
+            .into_iter()
+            .map(|(peer, contact)| {
+                let name = contact_name(peer.account(), &contact);
+                let status = match contact.state {
+                    State::IncomingPending => "Incoming request",
+                    State::OutgoingPending => "Outgoing request",
+                    State::ReciprocalPending => "Requests crossed",
+                    State::Accepted => "Contact",
+                    State::Rejected => "Declined",
+                    State::Removed => "Removed",
+                    State::Blocked => "Blocked",
+                };
+                (hex(peer.account().as_bytes()), format!("{name} · {status}"))
+            })
+            .collect();
+        let mut view = ChatSnapshot {
+            peers,
+            history: Vec::new(),
+            title: "Choose a conversation".into(),
+            fingerprint: String::new(),
+            verified: false,
+            selected: self.selected.is_some(),
+            writable: false,
+            read_receipts: self.messages.read_receipts().map_err(local)?,
+            can_page: false,
+            network: self.network,
+            share: self.share.clone(),
+            introduced: self.introduced.is_some(),
+            incoming: false,
+        };
+        if self.selected.is_some() {
+            let (peer, contact) = self.peer()?;
+            view.title = contact_name(peer.account(), &contact);
+            view.incoming = self
+                .contacts
+                .incoming_requests(unix_now()?)
+                .map_err(local)?
+                .iter()
+                .any(|request| request.peer == peer.account());
+            view.writable = contact.state == State::Accepted;
+            view.verified = contact.verified;
+            view.fingerprint = Fingerprint::new(&self.service, &self.local, &peer)
+                .and_then(|fingerprint| fingerprint.display())
+                .map_err(local)?;
+            view.history = self
+                .messages
+                .history_page(peer.account(), self.before)
+                .map_err(local)?;
+            view.can_page = view.history.len() == 30;
+            view.history.reverse();
+        }
+        Ok(ChatView::Ready(view))
+    }
+}
+
+fn contact_name(peer: FlowId, contact: &Contact) -> String {
+    contact
+        .username
+        .as_ref()
+        .map(|name| format!("@{}", name.as_str()))
+        .unwrap_or_else(|| format!("Contact {}", hex(&peer.as_bytes()[..4])))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Decision {
+    Accept,
+    Reject,
+    Confirm,
+}
+
+impl<P: DeviceProtector> AccountClient<P> {
+    fn chat_path(&self) -> Result<PathBuf, Failure> {
+        let signed = self.session.as_ref().ok_or(Failure::Login)?;
+        if signed.session.scope() != SessionScope::Device {
+            return Err(Failure::Login);
+        }
+        Ok(self.root.join(format!(
+            "chat-{}-{}.sqlite",
+            hex(signed.session.account().as_bytes()),
+            hex(&signed.device_key)
+        )))
+    }
+
+    fn chat_view(&self) -> Result<ChatView, Failure> {
+        let chat = self.chat.as_ref().ok_or(Failure::Chat)?;
+        chat.snapshot()
+    }
+
+    async fn chat_owner(&mut self, password: &str) -> Result<RecoveredOwnership, Failure> {
+        let name = self
+            .profile
+            .as_ref()
+            .ok_or(Failure::Login)?
+            .entry
+            .username
+            .as_str()
+            .to_owned();
+        let mut fresh = self.login_exchange(&name, password, true).await?;
+        let current = self.session.as_ref().ok_or(Failure::Login)?;
+        if fresh.session.scope() != SessionScope::Device
+            || fresh.session.account() != current.session.account()
+            || fresh.device_key != current.device_key
+        {
+            return Err(Failure::Login);
+        }
+        let (mut exchange, binding) = connect(&self.tor, &self.endpoint).await?;
+        let request = fresh
+            .session
+            .request_with_device(
+                binding,
+                SessionAction::PasswordBackup,
+                &mut self.vault,
+                &fresh.slot,
+            )
+            .map_err(|_| Failure::Local)?;
+        fresh
+            .session
+            .open_backup(exchange.auth(request).await?)
+            .map_err(|_| Failure::Backup)
+    }
+
+    async fn open_chat(&mut self, password: Option<&str>) -> Result<ChatView, Failure> {
+        if self.chat.is_some() {
+            return self.chat_view();
+        }
+        let path = self.chat_path()?;
+        let signed = self.session.as_ref().ok_or(Failure::Login)?;
+        let (service, account, slot) = (
+            signed.service,
+            signed.session.account(),
+            signed.slot.clone(),
+        );
+        let saved = Messaging::saved_identity(&path, &service, account).map_err(local)?;
+        let (identity, provision) = if let Some(identity) = saved {
+            (identity, None)
+        } else {
+            let Some(password) = password else {
+                return Ok(ChatView::Setup);
+            };
+            let owner = self.chat_owner(password).await?;
+            let seed = Zeroizing::new(random::<32>()?);
+            let pair =
+                IdentityKeyPair::try_from(PrivateKey::deserialize(seed.as_ref()).map_err(local)?)
+                    .map_err(local)?;
+            let public = pair.identity_key().serialize();
+            let key = public.as_ref().try_into().map_err(local)?;
+            let signature = owner
+                .authorize_messaging_key(&key)
+                .map_err(|_| Failure::Backup)?;
+            let identity = Identity::verify(
+                &service,
+                account,
+                owner.public_key().map_err(|_| Failure::Backup)?,
+                owner.device_generation(),
+                key,
+                signature,
+            )
+            .map_err(local)?;
+            (identity, Some(pair))
+        };
+        if let Some(profile) = &self.profile {
+            identity.check_directory(&profile.entry).map_err(local)?;
+        }
+        let storage = self
+            .vault
+            .messaging_storage_key(&slot)
+            .map_err(|_| Failure::Local)?;
+        let contacts = Contacts::open(&path, service, account, &storage).map_err(local)?;
+        let messages = Messaging::open(&path, service, identity.clone(), &storage, provision)
+            .map_err(local)?;
+        self.chat = Some(Chat::new(
+            messages,
+            contacts,
+            identity,
+            service,
+            self.tor.clone(),
+            self.endpoint.clone(),
+        )?);
+        self.chat_view()
+    }
+
+    async fn manage_chat(&mut self, action: ManageAction) -> Result<MailboxResponse, Failure> {
+        let signed = self.session.as_ref().ok_or(Failure::Login)?;
+        let (mut exchange, binding) = connect(&self.tor, &self.endpoint).await?;
+        let request = signed
+            .session
+            .mailbox_request_with_device(binding, action, &mut self.vault, &signed.slot)
+            .map_err(|_| Failure::Local)?;
+        let ResponseMessage::Mailbox(reply) =
+            exchange.send(RequestMessage::Mailbox(request)).await?
+        else {
+            return Err(Failure::Protocol);
+        };
+        if reply != MailboxResponse::Managed {
+            return Err(Failure::Protocol);
+        }
+        Ok(reply)
+    }
+
+    async fn ensure_chat_ready(&mut self, now: u64) -> Result<(), Failure> {
+        let day = now / 86_400;
+        let chat = self.chat.as_ref().ok_or(Failure::Chat)?;
+        if !chat.ready {
+            let actions = chat.access.install_actions();
+            let View::Mailbox(host, port) = self.directory(DirectoryAction::Mailbox).await? else {
+                return Err(Failure::Protocol);
+            };
+            if !host.is_empty() || !port.is_empty() {
+                return Err(Failure::Input(
+                    "Chat synchronization requires the built-in mailbox.",
+                ));
+            }
+            for action in actions {
+                self.manage_chat(action).await?;
+            }
+            self.chat.as_mut().ok_or(Failure::Chat)?.ready = true;
+        }
+        if self.chat.as_ref().ok_or(Failure::Chat)?.prekeys_day != Some(day) {
+            for index in 1..=4 {
+                let mut publication = [0; 16];
+                publication[..4].copy_from_slice(b"CPK1");
+                publication[4..12].copy_from_slice(&day.to_be_bytes());
+                publication[15] = index;
+                let id = FlowId::new(publication).map_err(local)?;
+                let messages = &mut self.chat.as_mut().ok_or(Failure::Chat)?.messages;
+                match messages.reserve_publication(id, now).await {
+                    Ok(publication) => {
+                        self.manage_chat(publication.action()).await?;
+                    }
+                    Err(mestor_messaging::Error::PrekeyUsed) => {}
+                    Err(_) => return Err(Failure::Chat),
+                }
+            }
+            self.chat.as_mut().ok_or(Failure::Chat)?.prekeys_day = Some(day);
+        }
+        Ok(())
+    }
+
+    pub(in crate::account_qa) fn chat_delay(&self) -> Option<Duration> {
+        self.chat.as_ref().map(|chat| {
+            if chat.failures == 0 {
+                Duration::from_secs(3)
+            } else {
+                Duration::from_secs(1 << (chat.failures - 1))
+            }
+        })
+    }
+
+    pub(in crate::account_qa) async fn chat_tick(&mut self) -> Option<ChatView> {
+        self.chat.as_ref()?;
+        let result = self.sync_chat().await;
+        let chat = self.chat.as_mut()?;
+        if result.is_ok() {
+            chat.failures = 0;
+            chat.network = "Tor connected · mailbox synchronized";
+        } else {
+            chat.failures = (chat.failures + 1).min(6);
+            chat.network = match result {
+                Err(Failure::Trust) => "Mailbox service verification failed",
+                Err(Failure::Input(_)) => "Chat needs the built-in mailbox",
+                _ => "Mailbox unavailable · committed work will retry",
+            };
+        }
+        self.chat_view().ok()
+    }
+
+    async fn sync_chat(&mut self) -> Result<(), Failure> {
+        let now = unix_now()?;
+        self.ensure_chat_ready(now).await?;
+        let fences = self
+            .chat
+            .as_ref()
+            .ok_or(Failure::Chat)?
+            .contacts
+            .pending_fences()
+            .map_err(local)?;
+        for (peer, action) in fences.into_iter().take(4) {
+            let receipt = self.manage_chat(action).await?;
+            self.chat
+                .as_ref()
+                .ok_or(Failure::Chat)?
+                .contacts
+                .confirm_fence(peer, &receipt)
+                .map_err(local)?;
+        }
+        let chat = self.chat.as_mut().ok_or(Failure::Chat)?;
+        let text = chat
+            .sync
+            .cycle(&mut chat.messages, &chat.contacts, now)
+            .await
+            .map_err(sync_error)?;
+        let invitations = chat
+            .sync
+            .cycle_invitations(&mut chat.messages, &chat.contacts, now)
+            .await
+            .map_err(sync_error)?;
+        let confirms = chat.contacts.confirmations(now).map_err(local)?;
+        for request in confirms.into_iter().take(2) {
+            self.respond(request, Decision::Confirm, now).await?;
+        }
+        if text.deferred + invitations.deferred > 0 {
+            return Err(Failure::Offline);
+        }
+        Ok(())
+    }
+
+    async fn make_link(&mut self, password: &str) -> Result<(), Failure> {
+        let owner = self.chat_owner(password).await?;
+        let now = unix_now()?;
+        self.ensure_chat_ready(now).await?;
+        let chat = self.chat.as_ref().ok_or(Failure::Chat)?;
+        let identity = chat.local.clone();
+        let service = chat.service;
+        if owner.public_key().map_err(|_| Failure::Backup)? != *identity.owner_key()
+            || owner.device_generation() != identity.generation()
+        {
+            return Err(Failure::Trust);
+        }
+        let route = flow()?;
+        let capability = Capability::new(random()?).map_err(local)?;
+        let expires_at = now + mestor_protocol::mailbox::RETRY_SECONDS;
+        let key = identity.messaging_key().serialize();
+        let signature = owner
+            .authorize_invitation_link(
+                key.as_ref().try_into().map_err(local)?,
+                route,
+                &capability,
+                expires_at,
+            )
+            .map_err(|_| Failure::Backup)?;
+        let link = InviteLink::new(
+            &service,
+            identity,
+            route,
+            capability.clone(),
+            expires_at,
+            signature,
+            now,
+        )
+        .map_err(local)?;
+        self.manage_chat(ManageAction::Install {
+            scope: Scope::Invitation(route),
+            digest: capability.digest(),
+        })
+        .await?;
+        self.chat.as_mut().ok_or(Failure::Chat)?.share = Zeroizing::new(link.encode());
+        Ok(())
+    }
+
+    async fn send_request(&mut self) -> Result<(), Failure> {
+        let now = unix_now()?;
+        self.ensure_chat_ready(now).await?;
+        let chat = self.chat.as_mut().ok_or(Failure::Chat)?;
+        let target = chat
+            .introduced
+            .ok_or(Failure::Input("Save your contact’s invitation link first."))?;
+        let link = chat
+            .messages
+            .introduction(target, now)
+            .map_err(local)?
+            .ok_or(Failure::Input(
+                "Ask your contact for a current invitation link.",
+            ))?;
+        if chat
+            .contacts
+            .contact(target)
+            .map_err(local)?
+            .is_some_and(|contact| {
+                !matches!(contact.state, State::IncomingPending | State::Rejected)
+            })
+        {
+            return Err(Failure::Input(
+                "This contact already has a request or a conversation.",
+            ));
+        }
+        let peer = link.identity().clone();
+        let claim = chat
+            .messages
+            .prepare_invitation_claim(&chat.contacts, &peer, flow()?)
+            .await
+            .map_err(local)?;
+        if let Some(claim) = claim {
+            let mut transport = MailboxConnection::new(Connector {
+                tor: self.tor.clone(),
+                endpoint: self.endpoint.clone(),
+            });
+            let MailboxResponse::ClaimedPrekey(public) = transport
+                .request(MailboxRequest::ClaimPrekey {
+                    capability: link.capability().clone(),
+                    claim,
+                })
+                .await
+                .map_err(transport_error)?
+            else {
+                return Err(Failure::Protocol);
+            };
+            let bundle = claimed_bundle(&public, &peer).map_err(local)?;
+            chat.messages
+                .initiate_invitation(&chat.contacts, &peer, &bundle, now)
+                .await
+                .map_err(local)?;
+        }
+        let (request, expires_at) = chat
+            .messages
+            .invitation_draft(target, flow()?, link.expires_at(), now)
+            .map_err(local)?;
+        let reply = chat
+            .messages
+            .invitation_capability(target, request, 1)
+            .map_err(local)?;
+        let invite = Invitation {
+            request,
+            sender: chat.local.account(),
+            recipient: target,
+            expires_at,
+            action: Action::Request(reply.clone()),
+        };
+        let route = contact_route(&chat.service, chat.local.account(), target).map_err(local)?;
+        let managed = self
+            .manage_chat(ManageAction::Install {
+                scope: Scope::Invitation(route),
+                digest: reply.digest(),
+            })
+            .await?;
+        let chat = self.chat.as_mut().ok_or(Failure::Chat)?;
+        chat.messages
+            .queue_invitation(
+                &chat.contacts,
+                &peer,
+                &invite,
+                InvitationSubmit {
+                    submission: flow()?,
+                    capability: link.capability(),
+                    now,
+                    managed: Some(&managed),
+                },
+            )
+            .await
+            .map_err(local)?;
+        chat.selected = Some(target);
+        chat.before = None;
+        chat.introduced = None;
+        Ok(())
+    }
+
+    async fn respond(
+        &mut self,
+        request: PendingInvitation,
+        decision: Decision,
+        now: u64,
+    ) -> Result<(), Failure> {
+        let chat = self.chat.as_mut().ok_or(Failure::Chat)?;
+        let peer = chat
+            .contacts
+            .peer_identity(request.peer)
+            .map_err(local)?
+            .ok_or(Failure::Chat)?;
+        let capability = if decision == Decision::Confirm {
+            chat.messages
+                .introduction(request.peer, now)
+                .map_err(local)?
+                .map(|link| link.capability().clone())
+        } else {
+            chat.contacts
+                .reply_capability(request.peer, request.request, now)
+                .map_err(local)?
+        }
+        .ok_or(Failure::Input("This request’s reply grant is unavailable."))?;
+        let action = match decision {
+            Decision::Accept => Action::Accept(
+                chat.messages
+                    .invitation_capability(request.peer, request.request, 2)
+                    .map_err(local)?,
+            ),
+            Decision::Confirm => Action::Confirm(
+                chat.messages
+                    .invitation_capability(request.peer, request.request, 3)
+                    .map_err(local)?,
+            ),
+            Decision::Reject => Action::Reject,
+        };
+        let invite = Invitation {
+            request: request.request,
+            sender: chat.local.account(),
+            recipient: request.peer,
+            expires_at: request.expires_at,
+            action,
+        };
+        let managed = if decision == Decision::Reject {
+            None
+        } else {
+            let grant = chat
+                .contacts
+                .grant_action(&peer, &invite, now)
+                .map_err(local)?;
+            Some(self.manage_chat(grant).await?)
+        };
+        let chat = self.chat.as_mut().ok_or(Failure::Chat)?;
+        chat.messages
+            .queue_invitation(
+                &chat.contacts,
+                &peer,
+                &invite,
+                InvitationSubmit {
+                    submission: flow()?,
+                    capability: &capability,
+                    now,
+                    managed: managed.as_ref(),
+                },
+            )
+            .await
+            .map_err(local)?;
+        Ok(())
+    }
+    async fn chat_send(&mut self, text: &str) -> Result<(), Failure> {
+        let chat = self.chat.as_mut().ok_or(Failure::Chat)?;
+        let (peer, _) = chat.peer()?;
+        let now = unix_now()?;
+        if text.trim().is_empty() || text.len() > mestor_messaging::MAX_TEXT_BYTES {
+            return Err(Failure::Input("Write a message up to 16 KiB."));
+        }
+        if let Some(claim) = chat
+            .messages
+            .prepare_claim(&peer, flow()?)
+            .await
+            .map_err(local)?
+        {
+            let capability = chat
+                .contacts
+                .submission_capability(peer.account())
+                .map_err(local)?
+                .ok_or(Failure::Input(
+                    "This contact has not granted message submission.",
+                ))?;
+            let mut transport = MailboxConnection::new(Connector {
+                tor: self.tor.clone(),
+                endpoint: self.endpoint.clone(),
+            });
+            let MailboxResponse::ClaimedPrekey(public) = transport
+                .request(MailboxRequest::ClaimPrekey { capability, claim })
+                .await
+                .map_err(transport_error)?
+            else {
+                return Err(Failure::Protocol);
+            };
+            let bundle = claimed_bundle(&public, &peer).map_err(local)?;
+            chat.messages
+                .initiate(&peer, &bundle, now)
+                .await
+                .map_err(local)?;
+        }
+        chat.messages
+            .queue_text(&peer, flow()?, text, now)
+            .await
+            .map_err(local)?;
+        chat.before = None;
+        Ok(())
+    }
+
+    pub(super) async fn chat_command(&mut self, command: ChatCommand) -> Result<ChatView, Failure> {
+        match command {
+            ChatCommand::Open => return self.open_chat(None).await,
+            ChatCommand::OpenFound => {
+                let entry = self.found.clone().ok_or(Failure::Chat)?;
+                let view = self.open_chat(None).await?;
+                if let Some(chat) = self.chat.as_mut()
+                    && let Some(peer) = chat.contacts.peer_identity(entry.account).map_err(local)?
+                {
+                    chat.contacts
+                        .refresh_directory(&peer, &entry)
+                        .map_err(|_| Failure::Trust)?;
+                    chat.selected = Some(entry.account);
+                    chat.before = None;
+                    return self.chat_view();
+                }
+                return Ok(view);
+            }
+            ChatCommand::Retry => return self.chat_tick().await.ok_or(Failure::Chat),
+            ChatCommand::Enable(password) => return self.open_chat(Some(&password)).await,
+            ChatCommand::Close => {
+                self.chat = None;
+                return Ok(ChatView::Closed);
+            }
+            ChatCommand::Send(text) => self.chat_send(&text).await?,
+            ChatCommand::MakeLink(password) => self.make_link(&password).await?,
+            ChatCommand::Request => self.send_request().await?,
+            ChatCommand::Decide(accepted) => {
+                let chat = self.chat.as_ref().ok_or(Failure::Chat)?;
+                let peer = chat.selected.ok_or(Failure::Chat)?;
+                let now = unix_now()?;
+                let request = chat
+                    .contacts
+                    .incoming_requests(now)
+                    .map_err(local)?
+                    .into_iter()
+                    .find(|request| request.peer == peer)
+                    .ok_or(Failure::Input("This request is no longer pending."))?;
+                self.respond(
+                    request,
+                    if accepted {
+                        Decision::Accept
+                    } else {
+                        Decision::Reject
+                    },
+                    now,
+                )
+                .await?;
+            }
+            command => {
+                let chat = self.chat.as_mut().ok_or(Failure::Chat)?;
+                match command {
+                    ChatCommand::Select(id) => {
+                        let id = parse_id(&id)?;
+                        chat.contacts
+                            .peer_identity(id)
+                            .map_err(local)?
+                            .ok_or(Failure::Chat)?;
+                        chat.selected = Some(id);
+                        chat.before = None;
+                    }
+                    ChatCommand::Latest => chat.before = None,
+                    ChatCommand::Earlier => {
+                        let (peer, _) = chat.peer()?;
+                        if let Some(line) = chat
+                            .messages
+                            .history_page(peer.account(), chat.before)
+                            .map_err(local)?
+                            .last()
+                        {
+                            chat.before = Some(line.ordinal);
+                        }
+                    }
+                    ChatCommand::Erase(message, outgoing) => {
+                        let (peer, _) = chat.peer()?;
+                        chat.messages
+                            .erase_text(peer.account(), parse_id(&message)?, outgoing)
+                            .map_err(local)?;
+                    }
+                    ChatCommand::MarkRead(message) => {
+                        let (peer, _) = chat.peer()?;
+                        chat.messages
+                            .mark_read(&peer, parse_id(&message)?, unix_now()?)
+                            .await
+                            .map_err(local)?;
+                    }
+                    ChatCommand::ReadReceipts(enabled) => {
+                        chat.messages.set_read_receipts(enabled).map_err(local)?
+                    }
+                    ChatCommand::Verify(digits) => {
+                        let (peer, _) = chat.peer()?;
+                        if !chat
+                            .contacts
+                            .verify_fingerprint(&chat.local, &peer, &digits)
+                            .map_err(local)?
+                        {
+                            return Err(Failure::Input(
+                                "The fingerprint differs from your contact’s.",
+                            ));
+                        }
+                    }
+                    ChatCommand::ImportLink(link) => {
+                        let peer = chat
+                            .messages
+                            .remember_introduction(&chat.contacts, link.trim(), unix_now()?)
+                            .map_err(local)?;
+                        chat.introduced = Some(peer.account());
+                    }
+                    ChatCommand::Remove => {
+                        let (peer, _) = chat.peer()?;
+                        let now = unix_now()?;
+                        let capability = chat
+                            .contacts
+                            .submission_capability(peer.account())
+                            .map_err(local)?
+                            .ok_or(Failure::Input(
+                                "This contact has not granted message submission.",
+                            ))?;
+                        let invite = Invitation {
+                            request: flow()?,
+                            sender: chat.local.account(),
+                            recipient: peer.account(),
+                            expires_at: now + mestor_protocol::mailbox::RETRY_SECONDS,
+                            action: Action::Remove,
+                        };
+                        chat.messages
+                            .queue_invitation(
+                                &chat.contacts,
+                                &peer,
+                                &invite,
+                                InvitationSubmit {
+                                    submission: flow()?,
+                                    capability: &capability,
+                                    now,
+                                    managed: None,
+                                },
+                            )
+                            .await
+                            .map_err(local)?;
+                    }
+                    ChatCommand::Block => {
+                        let (peer, _) = chat.peer()?;
+                        chat.contacts.block(&peer).map_err(local)?;
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+        self.chat_view()
+    }
+}
+
+pub fn delivery_label(status: DeliveryStatus) -> &'static str {
+    match status {
+        DeliveryStatus::Sending => "Sending",
+        DeliveryStatus::Queued => "Queued",
+        DeliveryStatus::Delivered => "Delivered",
+        DeliveryStatus::Read => "Read",
+        DeliveryStatus::Expired => "Expired",
+    }
+}
+
+fn parse_id(value: &str) -> Result<FlowId, Failure> {
+    if value.len() != 32 || !value.is_ascii() {
+        return Err(Failure::Chat);
+    }
+    let mut id = [0; 16];
+    for (index, slot) in id.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).map_err(local)?;
+    }
+    FlowId::new(id).map_err(local)
+}
+
+fn unix_now() -> Result<u64, Failure> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(local)?
+        .as_secs())
+}
+
+fn local<T>(_: T) -> Failure {
+    Failure::Chat
+}
+
+fn transport_error(error: MailboxFailure) -> Failure {
+    match error {
+        MailboxFailure::Offline => Failure::Offline,
+        MailboxFailure::Trust => Failure::Trust,
+        MailboxFailure::Protocol => Failure::Protocol,
+        MailboxFailure::Server(code) => Failure::Server(code),
+    }
+}
+
+fn sync_error(error: SyncError) -> Failure {
+    match error {
+        SyncError::Store(_) => Failure::Chat,
+        SyncError::Transport(error) => transport_error(error),
+    }
+}

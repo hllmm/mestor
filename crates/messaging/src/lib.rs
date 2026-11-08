@@ -5,7 +5,10 @@ mod store;
 pub mod sync;
 
 pub use prekeys::{Publication, claimed_bundle};
-pub use store::{Ack, DeliveryStatus, Messaging, PendingSend, Receive, SendState, message_route};
+pub use store::invites::InvitationSubmit;
+pub use store::{
+    Ack, ChatLine, DeliveryStatus, Messaging, PendingSend, Receive, SendState, message_route,
+};
 
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 

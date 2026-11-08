@@ -1,5 +1,8 @@
+#[path = "chat.rs"]
+mod chat;
 use super::exchange::{Failure, connect};
 use crate::network_qa::{BUNDLE, check_creation_policy, revision};
+pub(super) use chat::{ChatCommand, ChatView, delivery_label};
 use mestor_authentication::{
     device_storage::{DeviceProtector, DeviceSlot, DeviceVault},
     opaque::{AuthError, ClientEnrollment, ClientLoginExchange, ClientSession, PasswordChange},
@@ -43,6 +46,7 @@ pub enum Command {
     ReadMailbox,
     ChangePassword(Zeroizing<String>, Zeroizing<String>),
     Delete,
+    Chat(ChatCommand),
 }
 
 pub enum View {
@@ -56,6 +60,7 @@ pub enum View {
     Profile(Profile),
     Found(DirectoryEntry),
     Mailbox(String, String),
+    Chat(ChatView),
 }
 
 pub struct Profile {
@@ -68,6 +73,7 @@ struct SignedIn {
     session: ClientSession,
     slot: DeviceSlot,
     service: [u8; 64],
+    device_key: [u8; 32],
 }
 
 struct Registration {
@@ -79,12 +85,15 @@ struct Registration {
 pub struct AccountClient<P> {
     pub tor: EmbeddedTor,
     endpoint: ClientEndpoint,
+    root: std::path::PathBuf,
+    chat: Option<chat::Chat>,
     vault: DeviceVault<P>,
     slots: Connection,
     registration: Option<Registration>,
     session: Option<SignedIn>,
     replacement: Option<DeviceReplacement>,
     profile: Option<Profile>,
+    found: Option<DirectoryEntry>,
 }
 
 impl<P: DeviceProtector> AccountClient<P> {
@@ -113,31 +122,38 @@ impl<P: DeviceProtector> AccountClient<P> {
         ) STRICT, WITHOUT ROWID;",
             )
             .map_err(|_| Failure::Local)?;
-        let tor = EmbeddedTor::new(TorConfig::new(onion, root).map_err(|_| Failure::Local)?)
-            .await
-            .map_err(|_| Failure::Local)?;
+        let tor =
+            EmbeddedTor::new(TorConfig::new(onion, root.clone()).map_err(|_| Failure::Local)?)
+                .await
+                .map_err(|_| Failure::Local)?;
         Ok(Self {
             tor,
             endpoint,
+            root,
+            chat: None,
             vault,
             slots,
             registration: None,
             session: None,
             replacement: None,
             profile: None,
+            found: None,
         })
     }
 
     pub fn lock(&mut self) {
+        self.chat = None;
         self.vault.lock();
         self.session = None;
         self.replacement = None;
         self.profile = None;
+        self.found = None;
         self.registration = None;
     }
 
     pub async fn execute(&mut self, command: Command) -> Result<View, Failure> {
         match command {
+            Command::Chat(command) => self.chat_command(command).await.map(View::Chat),
             Command::Retry => {
                 let (mut exchange, _) = connect(&self.tor, &self.endpoint).await?;
                 match exchange.send(RequestMessage::Ping { nonce: 1 }).await? {
@@ -170,7 +186,10 @@ impl<P: DeviceProtector> AccountClient<P> {
                     _ => Ok(View::SignedOut("Signed out on this device.")),
                 }
             }
-            Command::Search(name) => self.directory(DirectoryAction::Lookup(username(&name)?)).await,
+            Command::Search(name) => {
+                self.found = None;
+                self.directory(DirectoryAction::Lookup(username(&name)?)).await
+            }
             Command::Refresh => self.directory(DirectoryAction::Own).await,
             Command::Update(name, discoverable) => self.directory(DirectoryAction::Update {
                 expected_revision: self.revision()?,
@@ -396,6 +415,7 @@ impl<P: DeviceProtector> AccountClient<P> {
             session,
             slot,
             service,
+            device_key,
         })
     }
 
@@ -551,7 +571,10 @@ impl<P: DeviceProtector> AccountClient<P> {
                     discoverable,
                 }))
             }
-            DirectoryResponse::Found(entry) => Ok(View::Found(entry)),
+            DirectoryResponse::Found(entry) => {
+                self.found = Some(entry.clone());
+                Ok(View::Found(entry))
+            }
             DirectoryResponse::Mailbox { provider, revision } => {
                 if mailbox_write && let Some(profile) = &mut self.profile {
                     profile.revision = revision;

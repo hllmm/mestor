@@ -561,3 +561,269 @@ async fn expired_outbox_stops_retries_without_losing_history() {
 
 #[path = "sync_tests.rs"]
 mod sync_tests;
+
+#[tokio::test]
+async fn exchanged_links_drive_durable_invitation_and_chat_removal() {
+    use crate::InvitationSubmit;
+    use mestor_contacts::{Action, Invitation, InviteLink, State};
+    use mestor_protocol::{
+        contact::invitation_link_proof,
+        mailbox::{Capability, MailboxResponse},
+    };
+
+    fn link(who: &Fixture, secret: u8) -> InviteLink {
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[who.number; 32]).unwrap();
+        let key = who.identity.messaging_key().serialize();
+        let capability = Capability::new([secret; 32]).unwrap();
+        let route = id(secret);
+        let expires = NOW + 3600;
+        let message = invitation_link_proof(
+            &SERVICE,
+            who.identity.account(),
+            1,
+            key.as_ref().try_into().unwrap(),
+            route,
+            &capability,
+            expires,
+        );
+        InviteLink::new(
+            &SERVICE,
+            who.identity.clone(),
+            route,
+            capability,
+            expires,
+            signer.sign(&message).as_ref().try_into().unwrap(),
+            NOW,
+        )
+        .unwrap()
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let (a, b) = (Fixture::new(1), Fixture::new(2));
+    let contacts_a = Contacts::open(&a.path(root.path()), SERVICE, id(1), &[1; 32]).unwrap();
+    let contacts_b = Contacts::open(&b.path(root.path()), SERVICE, id(2), &[2; 32]).unwrap();
+    let mut alice = Messaging::open(
+        &a.path(root.path()),
+        SERVICE,
+        a.identity.clone(),
+        &[1; 32],
+        Some(a.pair),
+    )
+    .unwrap();
+    let mut bob = Messaging::open(
+        &b.path(root.path()),
+        SERVICE,
+        b.identity.clone(),
+        &[2; 32],
+        Some(b.pair),
+    )
+    .unwrap();
+    let (alice_link, bob_link) = (link(&a, 20), link(&b, 21));
+    alice
+        .remember_introduction(&contacts_a, &bob_link.encode(), NOW)
+        .unwrap();
+    bob.remember_introduction(&contacts_b, &alice_link.encode(), NOW)
+        .unwrap();
+
+    let claim = alice
+        .prepare_invitation_claim(&contacts_a, &b.identity, id(30))
+        .await
+        .unwrap();
+    drop(alice);
+    alice = a.reopen(root.path());
+    assert_eq!(
+        Messaging::saved_identity(&a.path(root.path()), &SERVICE, id(1)).unwrap(),
+        Some(a.identity.clone())
+    );
+    assert_eq!(
+        alice
+            .prepare_invitation_claim(&contacts_a, &b.identity, id(31))
+            .await
+            .unwrap(),
+        claim
+    );
+    let publication = bob.reserve_publication(id(40), NOW).await.unwrap();
+    let bundle = crate::claimed_bundle(&publication.bundle, &b.identity).unwrap();
+    alice
+        .initiate_invitation(&contacts_a, &b.identity, &bundle, NOW)
+        .await
+        .unwrap();
+    let request = id(50);
+    let reply = alice.invitation_capability(id(2), request, 1).unwrap();
+    let invite = |sender, recipient, action| Invitation {
+        request,
+        sender: id(sender),
+        recipient: id(recipient),
+        expires_at: NOW + 3000,
+        action,
+    };
+    let submit = |submission, capability| InvitationSubmit {
+        submission: id(submission),
+        capability,
+        now: NOW,
+        managed: Some(&MailboxResponse::Managed),
+    };
+    let outbound = invite(1, 2, Action::Request(reply.clone()));
+    alice
+        .queue_invitation(
+            &contacts_a,
+            &b.identity,
+            &outbound,
+            submit(51, bob_link.capability()),
+        )
+        .await
+        .unwrap();
+    let pending = alice.pending_invitations(NOW).unwrap().remove(0);
+    drop(alice);
+    alice = a.reopen(root.path());
+    assert_eq!(
+        alice.pending_invitations(NOW).unwrap()[0].envelope,
+        pending.envelope
+    );
+    let request_packet = delivery(1, pending.envelope);
+    assert!(
+        bob.receive_invitation(&contacts_b, &a.identity, &request_packet, NOW)
+            .await
+            .unwrap()
+    );
+    drop(bob);
+    bob = b.reopen(root.path());
+    assert!(
+        !bob.receive_invitation(&contacts_b, &a.identity, &request_packet, NOW)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        contacts_b.incoming_requests(NOW).unwrap()[0].request,
+        request
+    );
+    assert_eq!(bob.pending_acks().unwrap()[0].sequence, 1);
+    bob.confirm_ack(bob.pending_acks().unwrap()[0]).unwrap();
+    assert_eq!(
+        contacts_b.reply_capability(id(1), request, NOW).unwrap(),
+        Some(reply.clone())
+    );
+
+    let to_b = bob.invitation_capability(id(1), request, 2).unwrap();
+    bob.queue_invitation(
+        &contacts_b,
+        &a.identity,
+        &invite(2, 1, Action::Accept(to_b.clone())),
+        submit(52, &reply),
+    )
+    .await
+    .unwrap();
+    let accepted = bob.pending_invitations(NOW).unwrap().remove(0);
+    let accept_packet = delivery(2, accepted.envelope);
+    bob.invitation_uploaded(accepted.submission, &accept_packet.receipt)
+        .unwrap();
+    alice
+        .receive_invitation(&contacts_a, &b.identity, &accept_packet, NOW)
+        .await
+        .unwrap();
+    assert_eq!(contacts_a.confirmations(NOW).unwrap()[0].request, request);
+    let to_a = alice.invitation_capability(id(2), request, 3).unwrap();
+    alice
+        .queue_invitation(
+            &contacts_a,
+            &b.identity,
+            &invite(1, 2, Action::Confirm(to_a.clone())),
+            submit(53, bob_link.capability()),
+        )
+        .await
+        .unwrap();
+    let confirmed = alice
+        .pending_invitations(NOW)
+        .unwrap()
+        .into_iter()
+        .find(|item| item.submission == id(53))
+        .unwrap();
+    bob.receive_invitation(
+        &contacts_b,
+        &a.identity,
+        &delivery(3, confirmed.envelope),
+        NOW,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        contacts_a.submission_capability(id(2)).unwrap(),
+        Some(to_b.clone())
+    );
+    assert_eq!(contacts_b.submission_capability(id(1)).unwrap(), Some(to_a));
+
+    alice
+        .queue_text(&b.identity, id(55), "hello from the chat store", NOW)
+        .await
+        .unwrap();
+    let text = alice.pending_sends(&b.identity).unwrap().remove(0);
+    let text_packet = delivery(4, text.envelope);
+    assert!(
+        bob.receive_at(&a.identity, &text_packet, NOW)
+            .await
+            .unwrap()
+            .inserted
+    );
+    assert_eq!(
+        bob.history_page(id(1), None).unwrap()[0].text.as_str(),
+        "hello from the chat store"
+    );
+    assert!(bob.erase_text(id(1), id(55), false).unwrap());
+    drop(bob);
+    bob = b.reopen(root.path());
+    assert!(
+        !bob.receive_at(&a.identity, &text_packet, NOW)
+            .await
+            .unwrap()
+            .inserted
+    );
+    assert!(bob.history_page(id(1), None).unwrap().is_empty());
+    assert!(bob.text(id(1), id(55), false).unwrap().is_none());
+
+    let remove = Invitation {
+        request: id(56),
+        sender: id(1),
+        recipient: id(2),
+        expires_at: NOW + 3600,
+        action: Action::Remove,
+    };
+    alice
+        .queue_invitation(
+            &contacts_a,
+            &b.identity,
+            &remove,
+            InvitationSubmit {
+                submission: id(57),
+                capability: &to_b,
+                now: NOW,
+                managed: None,
+            },
+        )
+        .await
+        .unwrap();
+    let pending = alice
+        .pending_invitations(NOW)
+        .unwrap()
+        .into_iter()
+        .find(|item| item.submission == id(57))
+        .unwrap();
+    assert!(
+        bob.receive_removal(
+            &contacts_b,
+            &a.identity,
+            &delivery(5, pending.envelope),
+            NOW
+        )
+        .await
+        .unwrap()
+    );
+    assert_eq!(
+        contacts_b.contact(id(1)).unwrap().unwrap().state,
+        State::Removed
+    );
+    assert_eq!(
+        contacts_a.contact(id(2)).unwrap().unwrap().state,
+        State::Removed
+    );
+    assert_eq!(contacts_b.pending_fences().unwrap().len(), 1);
+}

@@ -22,10 +22,15 @@ public final class AccountAccessibilityQualification extends Instrumentation {
     private static final String PASSWORD = "A9 Accessibilité 🔐 valid";
     private UiAutomation automation;
     private boolean smoke;
+    private boolean chatSetup;
+    private boolean chatReopen;
 
     @Override
     public void onCreate(Bundle args) {
-        smoke = "smoke".equals(args.getString("mode"));
+        String mode = args.getString("mode");
+        smoke = "smoke".equals(mode);
+        chatSetup = "chat".equals(mode);
+        chatReopen = "chat-reopen".equals(mode);
         start();
     }
 
@@ -37,7 +42,8 @@ public final class AccountAccessibilityQualification extends Instrumentation {
             Intent intent = new Intent(getTargetContext(), android.app.NativeActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
             startActivitySync(intent);
-            verify();
+            if (chatReopen) verifyChatReopen();
+            else verify();
             report.putString("mestor_account_accessibility", "passed");
             finish(Activity.RESULT_OK, report);
         } catch (Exception | AssertionError failure) {
@@ -47,6 +53,7 @@ public final class AccountAccessibilityQualification extends Instrumentation {
     }
 
     private void verify() throws Exception {
+        if (chatSetup) waitForChatConnection();
         AccessibilityNodeInfo signIn = waitFor("Sign in", true);
         require(signIn.isAccessibilityFocused() || signIn.performAction(ACTION_ACCESSIBILITY_FOCUS),
                 "Cannot focus Sign in for reading");
@@ -98,6 +105,10 @@ public final class AccountAccessibilityQualification extends Instrumentation {
         setText("Password", PASSWORD);
         click("Sign in to account");
         waitFor("Account settings", true);
+        if (chatSetup) {
+            verifyChatSetup(username);
+            return;
+        }
 
         setText("Display name", "Accessibility qualification");
         click("Allow exact username discovery");
@@ -110,18 +121,78 @@ public final class AccountAccessibilityQualification extends Instrumentation {
         click("Search");
         waitFor("Accessibility qualification · @" + username, true);
         click("Back to settings");
-        for (int i = 0; i < 5 && find(node -> labeled(node, "Delete account…")) == null; i++) {
-            AccessibilityNodeInfo scroll = waitForNode(AccessibilityNodeInfo::isScrollable,
-                    "Settings cannot be scrolled with accessibility");
+        deleteAccount();
+    }
+
+    private void verifyChatSetup(String username) throws Exception {
+        click("Conversations");
+        waitFor("Enable chat on this device", false);
+        setText("Account password", PASSWORD);
+        click("Enable chat on this device");
+        waitFor("Retry mailbox sync", true);
+        scrollTo("Send read receipts when I mark a message read");
+        AccessibilityNodeInfo preference = waitFor("Send read receipts when I mark a message read", true);
+        require(!preference.isChecked(), "Read receipts are enabled on first setup");
+        click("Send read receipts when I mark a message read");
+        waitForNode(node -> labeled(node, "Send read receipts when I mark a message read") && node.isChecked(),
+                "Read receipt preference did not change");
+        waitFor("Tor connected · mailbox synchronized", true);
+        Files.write(chatUser().toPath(), username.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private void verifyChatReopen() throws Exception {
+        File saved = chatUser();
+        String username = new String(Files.readAllBytes(saved.toPath()), StandardCharsets.US_ASCII).trim();
+        require(username.matches("a9access_[0-9a-f]{8}"), "Invalid synthetic chat account");
+        waitForChatConnection();
+        click("Sign in");
+        setText("Username", username);
+        setText("Password", PASSWORD);
+        click("Sign in to account");
+        waitFor("Account settings", true);
+        click("Conversations");
+        waitFor("Retry mailbox sync", true);
+        scrollTo("Send read receipts when I mark a message read");
+        waitForNode(node -> labeled(node, "Send read receipts when I mark a message read") && node.isChecked(),
+                "Protected chat state did not survive process restart");
+        scrollTo("Back to account settings");
+        click("Back to account settings");
+        deleteAccount();
+        Files.delete(saved.toPath());
+    }
+
+    private void waitForChatConnection() {
+        long until = SystemClock.uptimeMillis() + 180000;
+        while (SystemClock.uptimeMillis() < until) {
+            if (find(node -> labeled(node, "Tor connected · service verified")) != null) return;
+            AccessibilityNodeInfo retry = find(node -> labeled(node, "Retry Tor")
+                    && node.isEnabled() && node.isClickable());
+            if (retry != null) retry.performAction(ACTION_CLICK);
+            SystemClock.sleep(500);
+        }
+        throw new AssertionError("Tor did not verify the service for chat qualification");
+    }
+    private File chatUser() {
+        return new File(getTargetContext().getFilesDir(), "m4-chat-qualification-user");
+    }
+
+    private void scrollTo(String label) {
+        for (int i = 0; i < 8 && find(node -> labeled(node, label)) == null; i++) {
+            AccessibilityNodeInfo scroll = waitForNode(node -> labeled(node, label) || node.isScrollable(),
+                    "Page cannot be scrolled with accessibility");
+            if (labeled(scroll, label)) return;
             require(scroll.performAction(ACTION_SCROLL_FORWARD), "Accessible scroll was rejected");
             SystemClock.sleep(450);
         }
+    }
+
+    private void deleteAccount() {
+        scrollTo("Delete account…");
         click("Delete account…");
         waitFor("Delete your account", true);
         click("Permanently delete account");
         waitFor("Account deleted.", true);
     }
-
     private String receiveGrant() throws Exception {
         File file = new File(getTargetContext().getFilesDir(), "a9-accessibility-grant");
         long until = SystemClock.uptimeMillis() + 90000;

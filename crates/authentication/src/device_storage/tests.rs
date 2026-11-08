@@ -36,6 +36,8 @@ fn dpapi_reopens_and_rejects_context_swaps_and_tampering() {
     vault.unlock();
     assert_eq!(vault.persist(&first, &[8; 32]), Err(StoreError::Invalid));
     vault.persist(&first, &SEED).unwrap();
+    let chat_key = vault.messaging_storage_key(&first).unwrap();
+    assert_ne!(*chat_key, SEED);
     let path = vault.path(&first);
     let bytes = std::fs::read(&path).unwrap();
     assert!(!bytes.windows(SEED.len()).any(|value| value == SEED));
@@ -43,9 +45,14 @@ fn dpapi_reopens_and_rejects_context_swaps_and_tampering() {
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     vault.lock();
     assert_eq!(vault.verify(&first), Err(StoreError::Locked));
+    assert_eq!(
+        vault.messaging_storage_key(&first).err(),
+        Some(StoreError::Locked)
+    );
     let mut reopened = DeviceVault::new(root.path().into(), DpapiProtector).unwrap();
     reopened.unlock();
     assert_eq!(*reopened.load(&first).unwrap(), SEED);
+    assert_eq!(*reopened.messaging_storage_key(&first).unwrap(), *chat_key);
     let different = slot(2);
     std::fs::copy(&path, reopened.path(&different)).unwrap();
     assert_eq!(reopened.verify(&different), Err(StoreError::Invalid));

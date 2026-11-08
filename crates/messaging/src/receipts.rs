@@ -199,6 +199,11 @@ impl Messaging {
             [now],
         )?;
         tx.execute(
+            "UPDATE messaging_invite_inbox SET pending = 0 WHERE pending = 1 AND sequence IN (
+            SELECT sequence FROM messaging_ack_deadlines WHERE expires_at <= ?1)",
+            [now],
+        )?;
+        tx.execute(
             "DELETE FROM messaging_ack_deadlines WHERE expires_at <= ?1",
             [now],
         )?;

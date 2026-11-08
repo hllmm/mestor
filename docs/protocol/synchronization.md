@@ -66,10 +66,8 @@ stream reuse, extended pages, explicit reconnect, revocation on an
 already open stream, and rejection of signed management on a
 bearer stream.
 
-The remaining M4 qualification includes the application screens,
-invitation polling and the Android lifecycle connection. The
-transport and SQLite tests cover these components separately from
-the full Android and server-restart acceptance matrix.
+The native app connects this worker to the account lifecycle and
+adds a separate invitation polling pass. [Native chat](../qa/m4-native-chat.md).
 
 The final Windows serial qualification passed 156 tests. The selected
 Linux qualification passed 123 tests and the native release server

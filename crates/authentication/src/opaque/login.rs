@@ -333,6 +333,10 @@ pub struct RecoveredOwnership {
 }
 
 impl RecoveredOwnership {
+    pub fn device_generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn authorize_messaging_key(
         &self,
         key: &[u8; MESSAGING_KEY_BYTES],
