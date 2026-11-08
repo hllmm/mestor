@@ -44,6 +44,12 @@ fn fetch(capability: &Capability, after: u64) -> MailboxRequest {
     }
 }
 
+fn fetch_invitations(capability: &Capability, after: u64) -> MailboxRequest {
+    MailboxRequest::FetchInvitations {
+        capability: capability.clone(),
+        after,
+    }
+}
 fn ack(capability: &Capability, receipt: &Receipt) -> MailboxRequest {
     MailboxRequest::Ack {
         capability: capability.clone(),
@@ -150,6 +156,7 @@ async fn scopes_are_disjoint_and_ack_is_scoped_to_owner_sequence_and_digest() {
         submit(&acker, 8, time, vec![1]),
         fetch(&contact, 0),
         fetch(&invitation, 0),
+        fetch_invitations(&invitation, 0),
         fetch(&acker, 0),
         ack(&reader, &message),
         ack(&b_acker, &message),
@@ -160,11 +167,14 @@ async fn scopes_are_disjoint_and_ack_is_scoped_to_owner_sequence_and_digest() {
     let mut wrong = message.clone();
     wrong.digest = invite.digest;
     assert_eq!(run(&server, ack(&acker, &wrong)).await, DENIED);
-    assert_eq!(page(run(&server, fetch(&reader, 0)).await).items().len(), 2);
+    assert_eq!(
+        page(run(&server, fetch(&reader, 0)).await).items()[0].receipt,
+        message
+    );
     assert_eq!(run(&server, ack(&acker, &message)).await, ACKED);
     assert_eq!(run(&server, ack(&acker, &message)).await, ACKED);
     assert_eq!(
-        page(run(&server, fetch(&reader, 0)).await).items()[0].receipt,
+        page(run(&server, fetch_invitations(&reader, 0)).await).items()[0].receipt,
         invite
     );
 
@@ -242,6 +252,17 @@ async fn dropped_upload_and_ack_replies_survive_server_restarts() {
     install(&server, &owner, seed, Scope::Fetch, &reader).await;
     install(&server, &owner, seed, Scope::Ack, &acker).await;
     let time = now();
+    let invite_writer = capability(14);
+    install(
+        &server,
+        &owner,
+        seed,
+        Scope::Invitation(id(2)),
+        &invite_writer,
+    )
+    .await;
+    let invite_upload = submit(&invite_writer, 1, time, vec![3; 128]);
+    let queued_invite = receipt(run(&server, invite_upload.clone()).await);
     let upload = submit(&writer, 1, time, vec![7; 4096]);
     let mut channel = server.connect().await;
     send(
@@ -269,6 +290,11 @@ async fn dropped_upload_and_ack_replies_survive_server_restarts() {
     )
     .await;
     assert_eq!(receipt(run(&server, upload.clone()).await), original);
+    assert_eq!(receipt(run(&server, invite_upload).await), queued_invite);
+    let offline = page(run(&server, fetch_invitations(&reader, 0)).await);
+    assert_eq!(offline.items()[0].receipt, queued_invite);
+    assert_eq!(offline.items()[0].envelope.as_bytes(), &[3; 128]);
+    assert_eq!(run(&server, ack(&acker, &queued_invite)).await, ACKED);
     assert_eq!(
         run(&server, submit(&writer, 1, time, vec![8])).await,
         ResponseMessage::Error(ErrorCode::SubmissionConflict)
@@ -644,5 +670,64 @@ async fn account_deletion_revokes_mailbox_and_drains_its_bytes() {
     })
     .await
     .unwrap();
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn invitation_queue_is_bounded_without_using_the_contact_queue_budget() {
+    let config = Config {
+        mailbox_limits: Limits {
+            queue_items: 1,
+            ..Limits::default()
+        },
+        ..Config::default()
+    };
+    let server = Running::start_with(
+        QualificationSetup::generate().unwrap(),
+        tempfile::tempdir().unwrap(),
+        config,
+    )
+    .await;
+    let enrolled = enroll(&server).await;
+    let (_, seed) = enrolled.private_seeds();
+    let owner = login(&server, seed, SessionScope::Device).await;
+    let (invite, contact, reader, acker) = (
+        capability(51),
+        capability(52),
+        capability(53),
+        capability(54),
+    );
+    for (scope, cap) in [
+        (Scope::Invitation(id(1)), &invite),
+        (Scope::Contact(id(2)), &contact),
+        (Scope::Fetch, &reader),
+        (Scope::Ack, &acker),
+    ] {
+        install(&server, &owner, seed, scope, cap).await;
+    }
+    let time = now();
+    assert_eq!(
+        run(&server, submit(&invite, 1, time, vec![7; 16 * 1024 + 1])).await,
+        FULL
+    );
+    for n in 1..=20 {
+        receipt(run(&server, submit(&invite, n, time, vec![7])).await);
+    }
+    assert_eq!(run(&server, submit(&invite, 21, time, vec![7])).await, FULL);
+    let text = receipt(run(&server, submit(&contact, 21, time, vec![8])).await);
+    assert_eq!(
+        run(&server, submit(&contact, 22, time, vec![8])).await,
+        FULL
+    );
+    let invites = page(run(&server, fetch_invitations(&reader, 0)).await);
+    assert_eq!(invites.items().len(), 20);
+    let texts = page(run(&server, fetch(&reader, 0)).await);
+    assert_eq!(texts.items().len(), 1);
+    assert_eq!(texts.items()[0].receipt, text);
+    assert_eq!(
+        run(&server, ack(&acker, &invites.items()[0].receipt)).await,
+        ACKED
+    );
+    receipt(run(&server, submit(&invite, 21, time, vec![7])).await);
     server.finish().await;
 }

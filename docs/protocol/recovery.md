@@ -151,7 +151,7 @@ after the verifier has been removed. CAPTCHA and operator grants only
 authorize new enrollment.
 
 Database schema version 2 added the recovery table. The account
-maintenance and mailbox migrations now take older databases to version 4.
+maintenance and mailbox migrations now take older databases to version 5.
 [Schema and backup compatibility](directory.md#deletion-and-retention).
 The client vault can remove a confirmed
 retired device slot and retry that removal safely. The new slot remains

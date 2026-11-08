@@ -3,12 +3,13 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use std::path::Path;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"MSTR");
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 const ACCOUNTS: &str = include_str!("../../../../migrations/server/0001_accounts.sql");
 const RECOVERY_KEYS: &str = include_str!("../../../../migrations/server/0002_recovery_keys.sql");
 const MAINTENANCE: &str =
     include_str!("../../../../migrations/server/0003_account_maintenance.sql");
 const MAILBOXES: &str = include_str!("../../../../migrations/server/0004_mailboxes.sql");
+const INVITATIONS: &str = include_str!("../../../../migrations/server/0005_invitation_queue.sql");
 
 pub(super) fn validate_path(path: &Path) -> Result<(), DbError> {
     if !path.is_absolute() || path.file_name().is_none() {
@@ -73,6 +74,9 @@ pub(super) fn open_writer(path: &Path) -> Result<Connection, DbError> {
     }
     if version < 4 {
         transaction.execute_batch(MAILBOXES)?;
+    }
+    if version < 5 {
+        transaction.execute_batch(INVITATIONS)?;
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     transaction.commit()?;

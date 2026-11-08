@@ -615,6 +615,10 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                 sequence: reader.positive_u64()?,
                 digest: reader.fixed()?,
             }),
+            0x164 => RequestMessage::Mailbox(MailboxRequest::FetchInvitations {
+                capability: Capability::new(reader.fixed()?)?,
+                after: reader.u64()?,
+            }),
             _ => return Err(ErrorCode::UnknownMessage),
         };
         reader.end()?;
@@ -875,6 +879,7 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
             MailboxRequest::Submit { .. } => SUBMIT_TAG,
             MailboxRequest::Fetch { .. } => 0x162,
             MailboxRequest::Ack { .. } => 0x163,
+            MailboxRequest::FetchInvitations { .. } => 0x164,
         },
         RequestMessage::Authentication(request) => match request {
             AuthenticationRequest::Directory(_) => 0x150,
@@ -1129,7 +1134,8 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
                 put_positive_u64(&mut out, *created_at)?;
                 put_envelope(&mut out, envelope);
             }
-            MailboxRequest::Fetch { capability, after } => {
+            MailboxRequest::Fetch { capability, after }
+            | MailboxRequest::FetchInvitations { capability, after } => {
                 out.extend_from_slice(capability.as_bytes());
                 out.extend_from_slice(&after.to_be_bytes());
             }

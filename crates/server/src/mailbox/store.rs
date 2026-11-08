@@ -51,7 +51,13 @@ pub(super) fn submit(
             Err(ErrorCode::SubmissionConflict)
         });
     }
-    if !quota::available(tx, &grant.owner, envelope.as_bytes().len() as i64, limits)? {
+    if !quota::available(
+        tx,
+        &grant.owner,
+        grant.scope,
+        envelope.as_bytes().len() as i64,
+        limits,
+    )? {
         return Ok(Err(ErrorCode::MailboxQuota));
     }
     let expires_at = now
@@ -74,6 +80,7 @@ pub(super) fn submit(
 pub(super) fn fetch(
     tx: &Transaction<'_>,
     owner: &[u8; 16],
+    scope: i64,
     after: u64,
     now: i64,
     limits: Limits,
@@ -82,10 +89,10 @@ pub(super) fn fetch(
     let mut statement = tx.prepare(
         "SELECT sequence, digest, expires_at, length(ciphertext), ciphertext
          FROM mailbox_entries
-         WHERE owner = ?1 AND sequence > ?2 AND expires_at > ?3 AND ciphertext IS NOT NULL
-         ORDER BY sequence LIMIT ?4",
+         WHERE owner = ?1 AND scope = ?2 AND sequence > ?3 AND expires_at > ?4 AND ciphertext IS NOT NULL
+         ORDER BY sequence LIMIT ?5",
     )?;
-    let mut rows = statement.query(params![owner, after, now, limits.fetch_items + 1])?;
+    let mut rows = statement.query(params![owner, scope, after, now, limits.fetch_items + 1])?;
     let mut items = Vec::new();
     let mut bytes = 0;
     let mut more = false;

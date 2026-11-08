@@ -77,28 +77,38 @@ impl std::str::FromStr for Limits {
 pub(super) fn available(
     tx: &rusqlite::Transaction<'_>,
     owner: &[u8; 16],
+    scope: i64,
     added: i64,
     limits: Limits,
 ) -> Result<bool, crate::db::DbError> {
     if added > limits.envelope_bytes {
         return Ok(false);
     }
-    let (bytes, receipts): (i64, i64) = tx.query_row(
-        "SELECT queued_bytes, receipts FROM mailbox_totals WHERE id = 1",
+    let (bytes, receipts, invitation_bytes, invitation_receipts): (i64, i64, i64, i64) = tx.query_row(
+        "SELECT queued_bytes, receipts, invitation_bytes, invitation_receipts FROM mailbox_totals WHERE id = 1",
         [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     if added > limits.global_bytes.saturating_sub(bytes) || receipts >= MAX_GLOBAL_RECEIPTS {
         return Ok(false);
     }
+    let (item_limit, byte_limit, receipt_limit) = if scope == 1 {
+        if added > 16 * 1024
+            || added > (4_i64 * 1024 * 1024).saturating_sub(invitation_bytes)
+            || invitation_receipts >= 4096
+        {
+            return Ok(false);
+        }
+        (20, 256 * 1024, 256)
+    } else {
+        (limits.queue_items, limits.mailbox_bytes, MAX_OWNER_RECEIPTS)
+    };
     let (items, bytes, receipts): (i64, i64, i64) = tx.query_row(
         "SELECT count(*), coalesce(sum(length(ciphertext)), 0),
-                (SELECT count(*) FROM mailbox_entries WHERE owner = ?1)
-         FROM mailbox_entries WHERE owner = ?1 AND ciphertext IS NOT NULL",
-        [owner],
+                (SELECT count(*) FROM mailbox_entries WHERE owner = ?1 AND scope = ?2)
+         FROM mailbox_entries WHERE owner = ?1 AND scope = ?2 AND ciphertext IS NOT NULL",
+        rusqlite::params![owner, scope],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
-    Ok(items < limits.queue_items
-        && added <= limits.mailbox_bytes.saturating_sub(bytes)
-        && receipts < MAX_OWNER_RECEIPTS)
+    Ok(items < item_limit && added <= byte_limit.saturating_sub(bytes) && receipts < receipt_limit)
 }

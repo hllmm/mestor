@@ -215,10 +215,12 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 ### M2 — Invitations and contact trust
 
-- [ ] Create `crates/contacts` and `migrations/client/0002_contacts.sql`. Persist incoming/outgoing pending, accepted, rejected, removed, and blocked states. Encrypt/authenticate invitations with the selected established session mechanism; bind request ID, sender, recipient, expiry, and intended action.
-- [ ] Give invitations their own bounded queue and quotas. Accept grants ordinary submission permission; reject grants none; block revokes permission and prevents old requests from reopening the relationship. Reciprocal requests converge to one contact/conversation.
-- [ ] Implement fingerprint/QR verification and invitation links. Pin account keys and authorized messaging keys. Unexpected identity substitution stops automatic trust; a matching username is insufficient.
-- [ ] Test offline invitations across restart, duplicates, replay, accept/reject/block, reciprocal requests, contact removal, username rename, revoked capabilities, and a malicious directory returning changed keys for an existing contact.
+- [x] Create `crates/contacts` and `migrations/client/0002_contacts.sql`. Persist incoming/outgoing pending, accepted, rejected, removed, and blocked states. Encrypt/authenticate invitations with the selected established session mechanism; bind request ID, sender, recipient, expiry, and intended action.
+- [x] Give invitations their own bounded queue and quotas. Accept grants ordinary submission permission; reject grants none; block revokes permission and prevents old requests from reopening the relationship. Reciprocal requests converge to one contact/conversation.
+- [x] Implement fingerprint/QR verification and invitation links. Pin account keys and authorized messaging keys. Unexpected identity substitution stops automatic trust; a matching username is insufficient.
+- [x] Test offline invitations across restart, duplicates, replay, accept/reject/block, reciprocal requests, contact removal, username rename, revoked capabilities, and a malicious directory returning changed keys for an existing contact.
+
+**M2 qualification, 2026-11-08.** The client applies authenticated invitation actions against persisted account and Signal key pins. Synthetic tests cover encrypted handshakes, durable contact state, queue restart, replay, reciprocal acceptance, removal and directory key substitution. The queue runs through the private TLS qualification service. The invitation client takes provisioned peer certificates and Signal stores. Prekey discovery and atomic session state are M3 work. [Invitation and contact contract](../../protocol/contacts.md).
 
 ### M3 — E2EE adapter and atomic client stores
 
@@ -272,7 +274,7 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 **Entry:** core text release gate passes. **Output:** bounded, resumable encrypted binary transfer through Tor.
 
-- [ ] Add `crates/attachments/src/{manifest,encrypt,upload,download,resume}.rs`, `migrations/server/0005_attachments.sql`, and file-transfer UI state.
+- [ ] Add `crates/attachments/src/{manifest,encrypt,upload,download,resume}.rs`, `migrations/server/0006_attachments.sql`, and file-transfer UI state.
 - [ ] Select an established authenticated chunk/stream encryption construction; authenticate file identity, chunk index/order, total size, and final completeness. Deliver keys and authenticated manifest inside an E2EE message.
 - [ ] Persist exact encrypted chunks and upload state before transmission. Resume saved ciphertext; never reuse a nonce with different plaintext. Keep original names, MIME metadata, and thumbnails inside encrypted data where practical.
 - [ ] Start with a configurable 10-MiB file cap, bounded 256-KiB transfer chunks, two concurrent transfers/client, mailbox/global attachment quotas, abandoned-upload cleanup, and seven-day expiry. These are proposed limits requiring measurements on target devices.

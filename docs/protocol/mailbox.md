@@ -5,8 +5,8 @@ verified stream after Hello. Each account has one built-in mailbox
 identified internally by its stable account ID. The mailbox stores
 opaque ciphertext and the metadata needed for authorization, ordering,
 deduplication and expiry. The default TLS shell returns
-OperationUnavailable. Contact acceptance, capability distribution and
-envelope encryption belong to the contact and E2EE phases.
+OperationUnavailable. The contact client controls acceptance, capability
+distribution and encryption. [Contacts](contacts.md).
 
 ## Wire messages
 
@@ -14,8 +14,9 @@ envelope encryption belong to the contact and E2EE phases.
 | --- | --- | --- |
 | `0160` | Manage | device session token (32), action, signature (64) |
 | `0161` | Submit | capability (32), submission ID (16), client creation time (u64), envelope |
-| `0162` | Fetch | capability (32), exclusive sequence cursor (u64) |
+| `0162` | Fetch ordinary envelopes | capability (32), exclusive sequence cursor (u64) |
 | `0163` | ACK | capability (32), sequence (u64), ciphertext digest (32) |
+| `0164` | Fetch invitation envelopes | capability (32), exclusive sequence cursor (u64) |
 | `8160` | Managed | empty |
 | `8161` | Submitted | receipt |
 | `8162` | Page | count (u8), more (u8, 0 or 1), then receipt and envelope for each item |
@@ -26,7 +27,9 @@ SHA-256 of the ciphertext (32), and positive expiry time (u64). An
 envelope is a u32 length followed by 1 to 65,536 opaque bytes. A fetch
 cursor of zero starts from the beginning. A nonempty page with
 `more=1` continues from its last sequence. Page contents are ordered
-by increasing sequence. Pages are live views of outstanding
+by increasing sequence. The two fetch operations share owner
+authorization and use separate cursors. ACK works in either queue.
+Pages are live views of outstanding
 ciphertext. A new synchronization pass starts at zero to revisit any
 unacknowledged earlier items. The extended length prefix is used only
 for oversized Submit and Page frames. [Framing](framing.md).
@@ -70,8 +73,11 @@ batches.
 
 | Limit | Default |
 | --- | --- |
-| Envelope | 64 KiB |
-| Live queue per mailbox | 1,000 items or 16 MiB of ciphertext |
+| Ordinary envelope | 64 KiB |
+| Invitation envelope | 16 KiB |
+| Ordinary queue per mailbox | 1,000 items or 16 MiB of ciphertext |
+| Invitation queue per mailbox | 20 items or 256 KiB of ciphertext |
+| Global invitation ciphertext | 4 MiB |
 | Global queued ciphertext | 1 GiB |
 | Fetch | 50 items or 512 KiB of ciphertext per page |
 | Ciphertext retention | 7 days from acceptance |
@@ -82,8 +88,10 @@ budgets using
 `--mailbox-limits envelope,items,mailbox-bytes,global-bytes,page-items,page-bytes,ttl-seconds,batch`.
 The fetch byte budget stays at least 64 KiB so the owner can still
 retrieve a previously accepted maximum-size envelope after lowering
-limits. Receipt metadata is capped at 4,096 rows per mailbox and
-65,536 globally. Capabilities and routes each have ceilings of 256
+limits. The global physical ciphertext limit applies to both queues.
+Receipt metadata is capped at 4,096 ordinary rows and 256 invitation
+rows per mailbox. At most 4,096 invitation receipts are retained
+globally within the combined ceiling of 65,536 receipts. Capabilities and routes each have ceilings of 256
 per mailbox and 65,536 globally. These are qualification limits.
 
 The deduplication key is the mailbox, submission scope, route ID and
@@ -104,8 +112,9 @@ of sender-facing delivery or read status.
 
 Expired ciphertext disappears from fetch immediately. It may still
 count against physical queue quotas until the bounded expiry worker
-releases it. Schema version 4 migrates prior account databases and
-tracks the global queued-byte and receipt totals transactionally.
+releases it. Schema version 5 backfills existing invitation bytes.
+Queued ciphertext, invitation ciphertext and receipt totals are maintained
+transactionally.
 The offline backup utility still has its 64-MiB source size bound.
 Storage pages and older snapshots follow the existing retention
 behavior. [Database and backups](../build/a3-database.md).
@@ -127,7 +136,10 @@ the remaining item. Block and replacement races check the committed
 queue and reject stale capabilities on streams opened before the fence.
 Expiry tests verify that fetch hides expired payloads before physical
 cleanup and that retained receipts do not requeue them. Migration tests
-upgrade backups from schema versions 1, 2 and 3.
+upgrade backups from schema versions 1 through 4, including a v4
+mailbox with invitations and ordinary ciphertext. The invitation
+queue tests cover its separate fetch operation, saturation and retrieval
+after server restart.
 
 The 2026-11-08 run passed 99 default and 141 qualification tests on
 Windows and 71 default and 108 qualification tests on Linux. Clippy

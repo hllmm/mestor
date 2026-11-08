@@ -31,7 +31,7 @@ Unknown major/minor formats, tags, flags, zero request IDs, malformed fields, an
 | `0135`–`0139` | Client | Qualification device replacement and password rotation requests |
 | `0140`–`0143` | Client | Qualification recovery key install and lost-password reset |
 | `0150` | Client | Qualification exact directory lookup or profile action |
-| `0160`–`0163` | Client | Qualification mailbox manage, submit, fetch, and ACK |
+| `0160`–`0164` | Client | Qualification mailbox manage, submit, ordinary fetch, ACK, and invitation fetch |
 | `8001` | Server | Hello: selected minor u16, frame-body limit u32, OPAQUE limit u16 |
 | `8002` | Server | Pong: nonce u64 |
 | `8110` / `8111` | Server | Fixed rotation rasters or a registration grant |

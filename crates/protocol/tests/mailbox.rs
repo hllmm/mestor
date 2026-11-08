@@ -140,3 +140,14 @@ fn management_signature_covers_scope_contact_and_channel() {
         );
     }
 }
+
+#[test]
+fn invitation_fetch_has_a_distinct_bounded_wire_tag() {
+    let fetch = request(MailboxRequest::FetchInvitations {
+        capability: Capability::new([42; 32]).unwrap(),
+        after: 123,
+    });
+    let frame = encode_request(&fetch).unwrap();
+    assert_eq!(&frame[20..22], &0x0164u16.to_be_bytes());
+    assert_eq!(decode_request(&frame).unwrap(), fetch);
+}

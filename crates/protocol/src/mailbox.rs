@@ -148,6 +148,10 @@ pub enum MailboxRequest {
         capability: Capability,
         after: u64,
     },
+    FetchInvitations {
+        capability: Capability,
+        after: u64,
+    },
     Ack {
         capability: Capability,
         sequence: u64,

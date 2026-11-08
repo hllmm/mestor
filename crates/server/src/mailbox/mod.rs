@@ -50,7 +50,11 @@ pub(crate) async fn handle(
                 }
                 MailboxRequest::Fetch { capability, after } => {
                     let grant = capability::authorize(tx, &capability.digest(), Some(3))?;
-                    Ok(Ok(store::fetch(tx, &grant.owner, after, now, limits)?))
+                    Ok(Ok(store::fetch(tx, &grant.owner, 2, after, now, limits)?))
+                }
+                MailboxRequest::FetchInvitations { capability, after } => {
+                    let grant = capability::authorize(tx, &capability.digest(), Some(3))?;
+                    Ok(Ok(store::fetch(tx, &grant.owner, 1, after, now, limits)?))
                 }
                 MailboxRequest::Ack {
                     capability,

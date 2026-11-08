@@ -784,6 +784,35 @@ async fn recovery_proof_fetches_the_backup_without_replacing_the_active_device()
         ownership.public_key().unwrap(),
         enrolled.finish_request().ownership_key
     );
+    let mut proof_channel = server.connect().await;
+    let proof_context = proof_channel.take_context().unwrap();
+    let service = proof_context.service_identity().try_into().unwrap();
+    let key = [42; mestor_protocol::contact::MESSAGING_KEY_BYTES];
+    let public = ownership.public_key().unwrap();
+    let expected = mestor_protocol::contact::messaging_key_proof(
+        service,
+        recovery.account(),
+        backup.device_generation,
+        &key,
+    );
+    let signed = ownership.authorize_messaging_key(&key).unwrap();
+    mestor_authentication::opaque::verify_device(&public, &expected, &signed).unwrap();
+    let route = FlowId::new([17; 16]).unwrap();
+    let cap = mestor_protocol::mailbox::Capability::new([18; 32]).unwrap();
+    let expected = mestor_protocol::contact::invitation_link_proof(
+        service,
+        recovery.account(),
+        backup.device_generation,
+        &key,
+        route,
+        &cap,
+        42,
+    );
+    let signed = ownership
+        .authorize_invitation_link(&key, route, &cap, 42)
+        .unwrap();
+    mestor_authentication::opaque::verify_device(&public, &expected, &signed).unwrap();
+    proof_channel.close().await.unwrap();
     assert!(matches!(
         recovery.open_backup(AuthenticationResponse::Backup(backup)),
         Err(AuthError::Backup)

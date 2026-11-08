@@ -36,7 +36,7 @@ async fn new_database_migrates_once_and_rejects_foreign_keys() {
             assert_eq!(table_count, 16);
             for (pragma, expected) in [
                 ("application_id", i32::from_be_bytes(*b"MSTR")),
-                ("user_version", 4),
+                ("user_version", 5),
                 ("foreign_keys", 1),
                 ("synchronous", 2),
                 ("busy_timeout", 250),
@@ -89,7 +89,7 @@ fn unrelated_or_future_databases_are_rejected() {
     Database::open(future.clone(), 1).unwrap().close().unwrap();
     {
         let connection = Connection::open(&future).unwrap();
-        connection.pragma_update(None, "user_version", 5).unwrap();
+        connection.pragma_update(None, "user_version", 6).unwrap();
     }
     assert!(matches!(
         Database::open(future, 1),
@@ -100,7 +100,7 @@ fn unrelated_or_future_databases_are_rejected() {
 #[test]
 fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
     let directory = tempfile::tempdir().unwrap();
-    for version in [1, 2, 3] {
+    for version in [1, 2, 3, 4] {
         let old = directory.path().join(format!("old-{version}.sqlite"));
         let copy = directory.path().join(format!("copy-{version}.sqlite"));
         let connection = Connection::open(&old).unwrap();
@@ -131,12 +131,25 @@ fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
                 [ACCOUNT],
             ).unwrap();
         }
-        if version == 3 {
+        if version >= 3 {
             connection
                 .execute_batch(include_str!(
                     "../../../migrations/server/0003_account_maintenance.sql"
                 ))
                 .unwrap();
+        }
+        if version >= 4 {
+            connection
+                .execute_batch(include_str!(
+                    "../../../migrations/server/0004_mailboxes.sql"
+                ))
+                .unwrap();
+            connection.execute_batch("INSERT INTO mailbox_entries
+              (owner, scope, contact, submission, digest, accepted_at, expires_at, purge_at, ciphertext)
+              SELECT account_id, 1, account_id, zeroblob(16), zeroblob(32), 10, 11, 12, x'010203' FROM accounts;
+              INSERT INTO mailbox_entries
+              (owner, scope, contact, submission, digest, accepted_at, expires_at, purge_at, ciphertext)
+              SELECT account_id, 2, account_id, zeroblob(16), zeroblob(32), 10, 11, 12, x'01020304' FROM accounts;").unwrap();
         }
         drop(connection);
         backup(&old, &copy).unwrap();
@@ -147,11 +160,16 @@ fn older_backups_upgrade_without_losing_accounts_or_recovery_records() {
             [ACCOUNT], |row| Ok((row.get(0)?, row.get(1)?)),
         ).unwrap();
         assert_eq!(state, (1, i64::from(version >= 2)));
+        let totals: (i64, i64, i64) = connection.query_row(
+            "SELECT invitation_bytes, queued_bytes, invitation_receipts FROM mailbox_totals WHERE id = 1", [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(totals, if version >= 4 { (3, 7, 1) } else { (0, 0, 0) });
         assert_eq!(
             connection
                 .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            4
+            5
         );
     }
 }

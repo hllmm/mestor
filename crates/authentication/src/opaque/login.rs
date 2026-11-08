@@ -7,8 +7,9 @@ use mestor_protocol::{
         AuthenticationRequest, AuthenticationResponse, DeviceReplacement, SessionAction,
         SessionScope, SessionToken, login_proof_message, session_proof_message,
     },
+    contact::{MESSAGING_KEY_BYTES, invitation_link_proof, messaging_key_proof},
     directory::{DirectoryAction, DirectoryRequest},
-    mailbox::{MailboxRequest, ManageAction},
+    mailbox::{Capability, MailboxRequest, ManageAction},
 };
 use mestor_service_channel::BoundContext;
 use opaque_ke::{
@@ -332,6 +333,41 @@ pub struct RecoveredOwnership {
 }
 
 impl RecoveredOwnership {
+    pub fn authorize_messaging_key(
+        &self,
+        key: &[u8; MESSAGING_KEY_BYTES],
+    ) -> Result<[u8; 64], AuthError> {
+        let owner = Ed25519KeyPair::from_seed_unchecked(self.seed.as_ref())
+            .map_err(|_| AuthError::Identity)?;
+        sign(
+            &owner,
+            &messaging_key_proof(&self.service, self.account, self.generation, key),
+        )
+    }
+
+    pub fn authorize_invitation_link(
+        &self,
+        key: &[u8; MESSAGING_KEY_BYTES],
+        route: FlowId,
+        capability: &Capability,
+        expires_at: u64,
+    ) -> Result<[u8; 64], AuthError> {
+        let owner = Ed25519KeyPair::from_seed_unchecked(self.seed.as_ref())
+            .map_err(|_| AuthError::Identity)?;
+        sign(
+            &owner,
+            &invitation_link_proof(
+                &self.service,
+                self.account,
+                self.generation,
+                key,
+                route,
+                capability,
+                expires_at,
+            ),
+        )
+    }
+
     pub fn public_key(&self) -> Result<[u8; 32], AuthError> {
         let key = Ed25519KeyPair::from_seed_unchecked(self.seed.as_ref())
             .map_err(|_| AuthError::Identity)?;

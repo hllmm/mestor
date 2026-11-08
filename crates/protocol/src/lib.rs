@@ -2,6 +2,7 @@
 pub mod account;
 pub mod authentication;
 pub mod captcha;
+pub mod contact;
 pub mod directory;
 pub mod error;
 pub mod frame;
