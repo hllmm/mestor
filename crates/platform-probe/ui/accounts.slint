@@ -6,12 +6,12 @@ export enum Action {
     retry, login, visual, operator, solve, register, replace, cancel, logout,
     search, refresh, update, rename, mailbox, read-mailbox, password, delete,
     chat-open, chat-from-search, chat-retry, chat-enable, chat-close, chat-select, chat-earlier, chat-latest,
-    chat-send, chat-erase, chat-read, chat-read-preference, chat-verify, chat-block,
-    chat-remove, chat-make-link, chat-import-link, chat-request, chat-accept, chat-reject
+    chat-send, chat-erase, chat-resend, chat-recovery-preference, chat-read, chat-read-preference, chat-verify, chat-block,
+    chat-remove, chat-check-device, chat-make-link, chat-import-link, chat-request, chat-accept, chat-reject
 }
 
 export struct ChatPeer { key: string, label: string }
-export struct ChatMessage { key: string, outgoing: bool, body: string, state: string }
+export struct ChatMessage { key: string, outgoing: bool, recoverable: bool, body: string, state: string }
 
 global AccountTheme {
     in-out property <bool> dark: true;
@@ -99,10 +99,14 @@ export component AccountWindow inherits Window {
     in property <bool> chat-writable;
     in property <bool> chat-can-page;
     in property <bool> chat-incoming;
+    in property <bool> chat-reconnect-required;
     in property <bool> chat-introduced;
     in property <string> chat-share;
     in-out property <string> chat-link-input;
     in-out property <bool> chat-read-receipts;
+    in-out property <bool> chat-recovery-enabled;
+    in property <bool> chat-replacement-device;
+    in property <string> chat-recovery-notice;
     in-out property <string> chat-peer;
     in-out property <string> chat-message;
     in-out property <bool> chat-message-outgoing;
@@ -354,10 +358,28 @@ export component AccountWindow inherits Window {
                             enabled: !root.busy;
                             toggled => { root.action(Action.chat-read-preference); }
                         }
+                        CheckBox {
+                            text: "Allow manual resend from retained messages";
+                            checked <=> root.chat-recovery-enabled;
+                            enabled: !root.busy;
+                            toggled => { root.action(Action.chat-recovery-preference); }
+                        }
+                        if root.chat-replacement-device: Copy {
+                            text: "Earlier messages are available only if a contact can resend a retained copy.";
+                        }
                         if root.chat-selected: VerticalLayout {
                             spacing: 10px;
                             Rectangle { height: 1px; background: AccountTheme.rule; }
                             Heading { text: root.chat-title; }
+                            if !root.chat-recovery-notice.is-empty: Copy { text: root.chat-recovery-notice; }
+                            if root.chat-reconnect-required: Copy {
+                                text: "This contact has a verified replacement device. Exchange fresh invitation links before sending.";
+                            }
+                            AccountButton {
+                                text: "Check for a device change";
+                                enabled: root.ready && !root.busy;
+                                clicked => { root.action(Action.chat-check-device); }
+                            }
                             if root.chat-incoming: HorizontalLayout {
                                 spacing: 6px;
                                 AccountButton { text: "Accept request"; enabled: !root.busy; clicked => { root.action(Action.chat-accept); } }
@@ -384,6 +406,11 @@ export component AccountWindow inherits Window {
                                     color: AccountTheme.accent;
                                 }
                                 Copy { text: row.body; color: AccountTheme.ink; }
+                                if row.recoverable: AccountButton {
+                                    text: "Resend to replacement device";
+                                    enabled: root.ready && !root.busy;
+                                    clicked => { root.chat-message = row.key; root.action(Action.chat-resend); }
+                                }
                                 HorizontalLayout {
                                     spacing: 6px;
                                     AccountButton {

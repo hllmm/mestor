@@ -7,13 +7,14 @@ use mestor_contacts::{
 };
 use mestor_embedded_tor::{EmbeddedTor, TorMailboxConnector};
 use mestor_messaging::{
-    ChatLine, DeliveryStatus, InvitationSubmit, Messaging, claimed_bundle,
+    ChatLine, DeliveryStatus, InvitationSubmit, Messaging, RecoveryOutcome, claimed_bundle,
     sync::{MailboxAccess, SyncError, Synchronizer},
 };
 use mestor_protocol::{
     account::FlowId,
     authentication::{SessionAction, SessionScope},
-    directory::DirectoryAction,
+    contact::MessagingCertificate,
+    directory::{DirectoryAction, DirectoryResponse},
     frame::{RequestMessage, ResponseMessage},
     mailbox::{Capability, MailboxRequest, MailboxResponse, ManageAction, Scope},
 };
@@ -37,11 +38,14 @@ pub enum ChatCommand {
     Latest,
     Send(Zeroizing<String>),
     Erase(String, bool),
+    Resend(String),
+    RecoveryPreference(bool),
     MarkRead(String),
     ReadReceipts(bool),
     Verify(String),
     Block,
     Remove,
+    CheckDevice,
     MakeLink(Zeroizing<String>),
     ImportLink(Zeroizing<String>),
     Request,
@@ -63,11 +67,16 @@ pub struct ChatSnapshot {
     pub selected: bool,
     pub writable: bool,
     pub read_receipts: bool,
+    pub recovery_enabled: bool,
+    pub recovery_candidates: Vec<FlowId>,
+    pub replacement_device: bool,
+    pub recovery_notice: &'static str,
     pub can_page: bool,
     pub network: &'static str,
     pub share: Zeroizing<String>,
     pub introduced: bool,
     pub incoming: bool,
+    pub reconnect_required: bool,
 }
 
 struct Connector {
@@ -103,6 +112,7 @@ pub(super) struct Chat {
     network: &'static str,
     share: Zeroizing<String>,
     introduced: Option<FlowId>,
+    recovery_notice: &'static str,
 }
 
 impl Chat {
@@ -133,6 +143,7 @@ impl Chat {
             network: "Chat is waiting for mailbox sync",
             share: Zeroizing::new(String::new()),
             introduced: None,
+            recovery_notice: "",
         })
     }
 
@@ -166,6 +177,7 @@ impl Chat {
                     State::OutgoingPending => "Outgoing request",
                     State::ReciprocalPending => "Requests crossed",
                     State::Accepted => "Contact",
+                    State::Rejected if contact.reconnect_required => "Device changed · reconnect",
                     State::Rejected => "Declined",
                     State::Removed => "Removed",
                     State::Blocked => "Blocked",
@@ -182,11 +194,16 @@ impl Chat {
             selected: self.selected.is_some(),
             writable: false,
             read_receipts: self.messages.read_receipts().map_err(local)?,
+            recovery_enabled: self.messages.recovery_enabled().map_err(local)?,
+            recovery_candidates: Vec::new(),
+            replacement_device: self.local.generation() > 1,
+            recovery_notice: self.recovery_notice,
             can_page: false,
             network: self.network,
             share: self.share.clone(),
             introduced: self.introduced.is_some(),
             incoming: false,
+            reconnect_required: false,
         };
         if self.selected.is_some() {
             let (peer, contact) = self.peer()?;
@@ -198,6 +215,7 @@ impl Chat {
                 .iter()
                 .any(|request| request.peer == peer.account());
             view.writable = contact.state == State::Accepted;
+            view.reconnect_required = contact.reconnect_required;
             view.verified = contact.verified;
             view.fingerprint = Fingerprint::new(&self.service, &self.local, &peer)
                 .and_then(|fingerprint| fingerprint.display())
@@ -206,6 +224,12 @@ impl Chat {
                 .messages
                 .history_page(peer.account(), self.before)
                 .map_err(local)?;
+            if view.writable && view.recovery_enabled {
+                view.recovery_candidates = self
+                    .messages
+                    .recovery_candidates(peer.account(), self.before, unix_now()?)
+                    .map_err(local)?;
+            }
             view.can_page = view.history.len() == 30;
             view.history.reverse();
         }
@@ -357,11 +381,65 @@ impl<P: DeviceProtector> AccountClient<P> {
         Ok(reply)
     }
 
+    async fn messaging_directory(
+        &mut self,
+        action: DirectoryAction,
+    ) -> Result<MessagingCertificate, Failure> {
+        let signed = self.session.as_ref().ok_or(Failure::Login)?;
+        let (mut exchange, binding) = connect(&self.tor, &self.endpoint).await?;
+        let request = signed
+            .session
+            .directory_request_with_device(binding, action, &mut self.vault, &signed.slot)
+            .map_err(|_| Failure::Local)?;
+        match exchange.auth(request).await? {
+            mestor_protocol::authentication::AuthenticationResponse::Directory(
+                DirectoryResponse::MessagingIdentity(certificate),
+            ) => Ok(certificate),
+            _ => Err(Failure::Protocol),
+        }
+    }
+
+    async fn check_peer_device(&mut self) -> Result<(), Failure> {
+        let chat = self.chat.as_ref().ok_or(Failure::Chat)?;
+        let (prior, _) = chat.peer()?;
+        let action = DirectoryAction::LookupMessaging {
+            account: prior.account(),
+            ownership_key: *prior.owner_key(),
+        };
+        let certificate = match self.messaging_directory(action).await {
+            Err(Failure::Server(mestor_protocol::error::ErrorCode::DirectoryUnavailable)) => {
+                return Err(Failure::Input(
+                    "This contact has no current messaging certificate.",
+                ));
+            }
+            reply => reply?,
+        };
+        let chat = self.chat.as_mut().ok_or(Failure::Chat)?;
+        let replacement = Identity::from_certificate(&chat.service, certificate.as_bytes())
+            .map_err(|_| Failure::Trust)?;
+        let adopted = chat
+            .messages
+            .adopt_recovered_peer(&chat.contacts, prior.account(), &replacement, unix_now()?)
+            .map_err(|error| {
+                if error == mestor_messaging::Error::Identity {
+                    Failure::Trust
+                } else {
+                    Failure::Chat
+                }
+            })?;
+        if adopted {
+            chat.network = "Verified device change · exchange new invitation links";
+        } else {
+            chat.network = "Contact is on the current verified device";
+        }
+        Ok(())
+    }
     async fn ensure_chat_ready(&mut self, now: u64) -> Result<(), Failure> {
         let day = now / 86_400;
         let chat = self.chat.as_ref().ok_or(Failure::Chat)?;
         if !chat.ready {
             let actions = chat.access.install_actions();
+            let certificate = MessagingCertificate::new(chat.local.certificate()).map_err(local)?;
             let View::Mailbox(host, port) = self.directory(DirectoryAction::Mailbox).await? else {
                 return Err(Failure::Protocol);
             };
@@ -372,6 +450,12 @@ impl<P: DeviceProtector> AccountClient<P> {
             }
             for action in actions {
                 self.manage_chat(action).await?;
+            }
+            let published = self
+                .messaging_directory(DirectoryAction::PublishMessaging(certificate.clone()))
+                .await?;
+            if published != certificate {
+                return Err(Failure::Trust);
             }
             self.chat.as_mut().ok_or(Failure::Chat)?.ready = true;
         }
@@ -673,15 +757,47 @@ impl<P: DeviceProtector> AccountClient<P> {
         Ok(())
     }
     async fn chat_send(&mut self, text: &str) -> Result<(), Failure> {
-        let chat = self.chat.as_mut().ok_or(Failure::Chat)?;
-        let (peer, _) = chat.peer()?;
-        let now = unix_now()?;
         if text.trim().is_empty() || text.len() > mestor_messaging::MAX_TEXT_BYTES {
             return Err(Failure::Input("Write a message up to 16 KiB."));
         }
+        let now = unix_now()?;
+        let (peer, _) = self.chat.as_ref().ok_or(Failure::Chat)?.peer()?;
+        self.ensure_peer_session(&peer, now).await?;
+        let chat = self.chat.as_mut().ok_or(Failure::Chat)?;
+        chat.messages
+            .queue_text(&peer, flow()?, text, now)
+            .await
+            .map_err(local)?;
+        chat.before = None;
+        chat.recovery_notice = "";
+        Ok(())
+    }
+
+    async fn resend_recovered_text(&mut self, message: FlowId) -> Result<(), Failure> {
+        let now = unix_now()?;
+        let (peer, _) = self.chat.as_ref().ok_or(Failure::Chat)?.peer()?;
+        self.ensure_peer_session(&peer, now).await?;
+        let chat = self.chat.as_mut().ok_or(Failure::Chat)?;
+        chat.recovery_notice = match chat
+            .messages
+            .resend_after_recovery(&peer, message, flow()?, now)
+            .await
+            .map_err(local)?
+        {
+            RecoveryOutcome::Queued(_) => "Resend scheduled for this contact’s replacement device.",
+            RecoveryOutcome::AlreadyQueued(_) => "A resend was already scheduled for this device.",
+            RecoveryOutcome::HistoryUnavailable => "A retained copy is unavailable for resend.",
+            RecoveryOutcome::Expired => "The original message’s retry period has expired.",
+            RecoveryOutcome::Disabled => "Resending retained messages is disabled.",
+        };
+        Ok(())
+    }
+
+    async fn ensure_peer_session(&mut self, peer: &Identity, now: u64) -> Result<(), Failure> {
+        let chat = self.chat.as_mut().ok_or(Failure::Chat)?;
         if let Some(claim) = chat
             .messages
-            .prepare_claim(&peer, flow()?)
+            .prepare_claim(peer, flow()?)
             .await
             .map_err(local)?
         {
@@ -703,17 +819,12 @@ impl<P: DeviceProtector> AccountClient<P> {
             else {
                 return Err(Failure::Protocol);
             };
-            let bundle = claimed_bundle(&public, &peer).map_err(local)?;
+            let bundle = claimed_bundle(&public, peer).map_err(local)?;
             chat.messages
-                .initiate(&peer, &bundle, now)
+                .initiate(peer, &bundle, now)
                 .await
                 .map_err(local)?;
         }
-        chat.messages
-            .queue_text(&peer, flow()?, text, now)
-            .await
-            .map_err(local)?;
-        chat.before = None;
         Ok(())
     }
 
@@ -742,8 +853,10 @@ impl<P: DeviceProtector> AccountClient<P> {
                 return Ok(ChatView::Closed);
             }
             ChatCommand::Send(text) => self.chat_send(&text).await?,
+            ChatCommand::Resend(message) => self.resend_recovered_text(parse_id(&message)?).await?,
             ChatCommand::MakeLink(password) => self.make_link(&password).await?,
             ChatCommand::Request => self.send_request().await?,
+            ChatCommand::CheckDevice => self.check_peer_device().await?,
             ChatCommand::Decide(accepted) => {
                 let chat = self.chat.as_ref().ok_or(Failure::Chat)?;
                 let peer = chat.selected.ok_or(Failure::Chat)?;
@@ -776,6 +889,7 @@ impl<P: DeviceProtector> AccountClient<P> {
                             .map_err(local)?
                             .ok_or(Failure::Chat)?;
                         chat.selected = Some(id);
+                        chat.recovery_notice = "";
                         chat.before = None;
                     }
                     ChatCommand::Latest => chat.before = None,
@@ -802,6 +916,10 @@ impl<P: DeviceProtector> AccountClient<P> {
                             .mark_read(&peer, parse_id(&message)?, unix_now()?)
                             .await
                             .map_err(local)?;
+                    }
+                    ChatCommand::RecoveryPreference(enabled) => {
+                        chat.messages.set_recovery_enabled(enabled).map_err(local)?;
+                        chat.recovery_notice = "";
                     }
                     ChatCommand::ReadReceipts(enabled) => {
                         chat.messages.set_read_receipts(enabled).map_err(local)?

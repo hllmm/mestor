@@ -587,6 +587,7 @@ impl<P: DeviceProtector> AccountClient<P> {
                 };
                 Ok(View::Mailbox(host, port))
             }
+            DirectoryResponse::MessagingIdentity(_) => Err(Failure::Protocol),
             DirectoryResponse::Deleted => {
                 let slot = signed.slot.clone();
                 let account = signed.session.account();

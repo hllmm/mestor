@@ -486,3 +486,167 @@ async fn directory_proofs_require_current_device_scope_and_share_an_account_quot
     ));
     server.finish().await;
 }
+
+#[tokio::test]
+async fn messaging_directory_authenticates_the_owner_and_fences_replaced_generations() {
+    use mestor_protocol::contact::MessagingCertificate;
+
+    async fn certificate(
+        server: &Running,
+        seed: &[u8; 32],
+        key_number: u8,
+    ) -> (ClientSession, MessagingCertificate) {
+        let mut channel = server.connect().await;
+        let binding = channel.take_context().unwrap();
+        let (login, begin) =
+            ClientLoginExchange::start(binding, Username::new("alice").unwrap(), PASSWORD).unwrap();
+        let ResponseMessage::Authentication(challenge) = auth(&mut channel, 2, begin).await.message
+        else {
+            panic!("expected challenge");
+        };
+        let (finish, completion) = login.finish_for_password_change(challenge, seed).unwrap();
+        let ResponseMessage::Authentication(reply) = auth(&mut channel, 3, finish).await.message
+        else {
+            panic!("expected login");
+        };
+        let mut device = completion.accept(reply).unwrap();
+        let ResponseMessage::Authentication(reply) =
+            session(server, SessionAction::PasswordBackup, &device, seed).await
+        else {
+            panic!("expected ownership backup");
+        };
+        let owner = device.open_backup(reply).unwrap();
+        let mut key = [key_number; 33];
+        key[0] = 5;
+        let mut raw = [0; 153];
+        raw[..16].copy_from_slice(device.account().as_bytes());
+        raw[16..48].copy_from_slice(&owner.public_key().unwrap());
+        raw[48..56].copy_from_slice(&owner.device_generation().to_be_bytes());
+        raw[56..89].copy_from_slice(&key);
+        raw[89..].copy_from_slice(&owner.authorize_messaging_key(&key).unwrap());
+        (device, MessagingCertificate::new(raw).unwrap())
+    }
+
+    let server = Running::start().await;
+    let alice = enroll(&server).await;
+    let bob = enroll_as(&server, 9, "bob").await;
+    let (_, seed_a) = alice.private_seeds();
+    let (_, seed_b) = bob.private_seeds();
+    let bob = login_as(&server, "bob", seed_b, SessionScope::Device).await;
+    let (old, first) = certificate(&server, seed_a, 7).await;
+    let lookup = DirectoryAction::LookupMessaging {
+        account: old.account(),
+        ownership_key: *first.owner_key(),
+    };
+    let first_reply = ResponseMessage::Authentication(AuthenticationResponse::Directory(
+        DirectoryResponse::MessagingIdentity(first.clone()),
+    ));
+    let mut bad = *first.as_bytes();
+    bad[100] ^= 1;
+    assert_eq!(
+        call(
+            &server,
+            &old,
+            seed_a,
+            DirectoryAction::PublishMessaging(MessagingCertificate::new(bad).unwrap())
+        )
+        .await,
+        AUTH_REJECTED
+    );
+    assert_eq!(
+        call(
+            &server,
+            &old,
+            seed_a,
+            DirectoryAction::PublishMessaging(first.clone())
+        )
+        .await,
+        first_reply
+    );
+    assert_eq!(
+        call(
+            &server,
+            &old,
+            seed_a,
+            DirectoryAction::PublishMessaging(first.clone())
+        )
+        .await,
+        first_reply
+    );
+    assert_eq!(
+        call(&server, &bob, seed_b, lookup.clone()).await,
+        first_reply
+    );
+    let missing = ResponseMessage::Error(ErrorCode::DirectoryUnavailable);
+    assert_eq!(
+        call(
+            &server,
+            &bob,
+            seed_b,
+            DirectoryAction::LookupMessaging {
+                account: old.account(),
+                ownership_key: [8; 32],
+            }
+        )
+        .await,
+        missing
+    );
+    let (same_device, other_key) = certificate(&server, seed_a, 9).await;
+    assert_eq!(
+        call(
+            &server,
+            &same_device,
+            seed_a,
+            DirectoryAction::PublishMessaging(other_key)
+        )
+        .await,
+        ResponseMessage::Error(ErrorCode::RevisionConflict)
+    );
+
+    let next_seed = &[73; 32];
+    let (recovery, change) = account_changes::recovery_authorization(&server, next_seed, 75).await;
+    assert_eq!(
+        account_changes::replacement(&server, &recovery, next_seed, change).await,
+        ResponseMessage::Authentication(AuthenticationResponse::DeviceReplaced(2))
+    );
+    assert_eq!(call(&server, &bob, seed_b, lookup.clone()).await, missing);
+    assert_eq!(
+        call(
+            &server,
+            &old,
+            seed_a,
+            DirectoryAction::PublishMessaging(first.clone())
+        )
+        .await,
+        AUTH_REJECTED
+    );
+
+    let (new, next) = certificate(&server, next_seed, 10).await;
+    assert_eq!(next.generation(), 2);
+    assert_eq!(next.owner_key(), first.owner_key());
+    assert_eq!(
+        call(
+            &server,
+            &new,
+            next_seed,
+            DirectoryAction::PublishMessaging(first)
+        )
+        .await,
+        AUTH_REJECTED
+    );
+    let fresh_reply = ResponseMessage::Authentication(AuthenticationResponse::Directory(
+        DirectoryResponse::MessagingIdentity(next.clone()),
+    ));
+    assert_eq!(
+        call(
+            &server,
+            &new,
+            next_seed,
+            DirectoryAction::PublishMessaging(next)
+        )
+        .await,
+        fresh_reply
+    );
+    assert_eq!(call(&server, &bob, seed_b, lookup).await, fresh_reply);
+    server.finish().await;
+}

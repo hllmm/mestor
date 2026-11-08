@@ -71,6 +71,10 @@ impl Records<'_, '_> {
         Ok(())
     }
 
+    pub(crate) fn forget_session(self, address: &ProtocolAddress) -> SignalResult<()> {
+        self.remove(SESSION, address.to_string().as_bytes())
+    }
+
     pub(crate) fn retire(self, id: u32) -> SignalResult<()> {
         self.remove(KYBER, &id.to_be_bytes())?;
         self.remove(EC, &id.to_be_bytes())

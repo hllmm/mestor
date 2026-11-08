@@ -10,6 +10,7 @@ use mestor_protocol::{
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::path::Path;
 
+const GENERATIONS: &str = include_str!("../../../migrations/client/0007_contact_generation.sql");
 const SCHEMA: &str = include_str!("../../../migrations/client/0002_contacts.sql");
 const MAX_CONTACTS: i64 = 256;
 const MAX_EVENTS: i64 = 8192;
@@ -69,6 +70,7 @@ pub struct Contact {
     pub username: Option<Username>,
     pub verified: bool,
     pub pending_fence: bool,
+    pub reconnect_required: bool,
 }
 
 pub struct PendingInvitation {
@@ -98,6 +100,7 @@ impl Store {
         )?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(SCHEMA)?;
+        tx.execute_batch(GENERATIONS)?;
         tx.execute(
             "INSERT INTO contacts_context VALUES (1, ?1, ?2) ON CONFLICT(id) DO NOTHING",
             params![service, account.as_bytes()],
@@ -123,7 +126,9 @@ impl Store {
         let raw = self
             .connection
             .query_row(
-                "SELECT state, username, verified, pending_fence FROM contacts WHERE peer = ?1",
+                "SELECT state, username, verified, pending_fence,
+                    state = 5 AND EXISTS(SELECT 1 FROM contact_generation_changes WHERE peer = ?1)
+                 FROM contacts WHERE peer = ?1",
                 [peer.as_bytes()],
                 |row| {
                     Ok((
@@ -131,22 +136,26 @@ impl Store {
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, bool>(2)?,
                         row.get::<_, bool>(3)?,
+                        row.get::<_, bool>(4)?,
                     ))
                 },
             )
             .optional()?;
-        raw.map(|(state, name, verified, pending_fence)| {
-            Ok(Contact {
-                state: State::decode(state)?,
-                conversation: contact_route(&self.service, self.account, peer)?,
-                username: name
-                    .map(|value| Username::new(&value))
-                    .transpose()
-                    .map_err(|_| Error::Storage)?,
-                verified,
-                pending_fence,
-            })
-        })
+        raw.map(
+            |(state, name, verified, pending_fence, reconnect_required)| {
+                Ok(Contact {
+                    state: State::decode(state)?,
+                    conversation: contact_route(&self.service, self.account, peer)?,
+                    username: name
+                        .map(|value| Username::new(&value))
+                        .transpose()
+                        .map_err(|_| Error::Storage)?,
+                    verified,
+                    pending_fence,
+                    reconnect_required,
+                })
+            },
+        )
         .transpose()
     }
 
@@ -169,6 +178,66 @@ impl Store {
             return Err(Error::InvalidTransition);
         }
         Ok(())
+    }
+    /// Fence the old contact generation inside the caller's messaging transaction.
+    /// Only a newer key signed by the already pinned owner can change the pin.
+    pub fn adopt_recovery_in(
+        &self,
+        tx: &Transaction<'_>,
+        prior: &Identity,
+        replacement: &Identity,
+    ) -> Result<bool, Error> {
+        if !matches_context(tx, &self.service, self.account)?
+            || prior.account() != replacement.account()
+            || prior.owner_key() != replacement.owner_key()
+        {
+            return Err(Error::IdentityChanged);
+        }
+        replacement.check_service(&self.service)?;
+        let state = pinned(tx, prior)?.ok_or(Error::IdentityChanged)?;
+        if prior == replacement {
+            return Ok(false);
+        }
+        if replacement.generation() <= prior.generation()
+            || replacement.messaging_key() == prior.messaging_key()
+        {
+            return Err(Error::IdentityChanged);
+        }
+        let recovering: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM contact_generation_changes WHERE peer = ?1)",
+            [prior.account().as_bytes()],
+            |row| row.get(0),
+        )?;
+        if state != State::Accepted && !(recovering && state == State::Rejected) {
+            return Err(Error::InvalidTransition);
+        }
+        let peer = prior.account();
+        let key = replacement.messaging_key().serialize();
+        tx.execute(
+            "UPDATE contacts SET messaging_key = ?2, generation = ?3, authorization = ?4,
+                 state = 5, verified = 0, remote_contact_cap = NULL WHERE peer = ?1",
+            params![
+                peer.as_bytes(),
+                key.as_ref(),
+                replacement.generation() as i64,
+                replacement.authorization()
+            ],
+        )?;
+        tx.execute(
+            "DELETE FROM contact_requests WHERE peer = ?1",
+            [peer.as_bytes()],
+        )?;
+        tx.execute(
+            "INSERT INTO contact_generation_changes VALUES (?1, ?2, ?3)
+             ON CONFLICT(peer) DO UPDATE SET prior_generation = excluded.prior_generation,
+                 generation = excluded.generation",
+            params![
+                peer.as_bytes(),
+                prior.generation() as i64,
+                replacement.generation() as i64
+            ],
+        )?;
+        Ok(true)
     }
     pub fn check_pin(&self, peer: &Identity) -> Result<(), Error> {
         peer.check_service(&self.service)?;

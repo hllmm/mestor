@@ -296,6 +296,12 @@ fn command(window: &AccountWindow, action: Action) -> Command {
         Action::ChatSend => Command::Chat(ChatCommand::Send(Zeroizing::new(
             window.get_chat_text().to_string(),
         ))),
+        Action::ChatResend => {
+            Command::Chat(ChatCommand::Resend(window.get_chat_message().to_string()))
+        }
+        Action::ChatRecoveryPreference => Command::Chat(ChatCommand::RecoveryPreference(
+            window.get_chat_recovery_enabled(),
+        )),
         Action::ChatErase => Command::Chat(ChatCommand::Erase(
             window.get_chat_message().to_string(),
             window.get_chat_message_outgoing(),
@@ -311,6 +317,7 @@ fn command(window: &AccountWindow, action: Action) -> Command {
         }
         Action::ChatBlock => Command::Chat(ChatCommand::Block),
         Action::ChatRemove => Command::Chat(ChatCommand::Remove),
+        Action::ChatCheckDevice => Command::Chat(ChatCommand::CheckDevice),
         Action::ChatMakeLink => Command::Chat(ChatCommand::MakeLink(password())),
         Action::ChatImportLink => {
             let link = Zeroizing::new(window.get_chat_link_input().to_string());
@@ -436,11 +443,15 @@ fn clear_chat(window: &AccountWindow) {
     window.set_chat_link_input("".into());
     window.set_chat_share("".into());
     window.set_chat_incoming(false);
+    window.set_chat_reconnect_required(false);
     window.set_chat_introduced(false);
     window.set_chat_selected(false);
     window.set_chat_writable(false);
     window.set_chat_verified(false);
     window.set_chat_read_receipts(false);
+    window.set_chat_recovery_enabled(false);
+    window.set_chat_replacement_device(false);
+    window.set_chat_recovery_notice("".into());
 }
 
 fn render_chat(window: &AccountWindow, view: ChatView) {
@@ -467,8 +478,12 @@ fn render_chat(window: &AccountWindow, view: ChatView) {
             window.set_chat_selected(snapshot.selected);
             window.set_chat_writable(snapshot.writable);
             window.set_chat_read_receipts(snapshot.read_receipts);
+            window.set_chat_recovery_enabled(snapshot.recovery_enabled);
+            window.set_chat_replacement_device(snapshot.replacement_device);
+            window.set_chat_recovery_notice(snapshot.recovery_notice.into());
             window.set_chat_can_page(snapshot.can_page);
             window.set_chat_incoming(snapshot.incoming);
+            window.set_chat_reconnect_required(snapshot.reconnect_required);
             window.set_chat_introduced(snapshot.introduced);
             window.set_chat_share(snapshot.share.as_str().into());
             let peers: Vec<ChatPeer> = snapshot
@@ -485,6 +500,8 @@ fn render_chat(window: &AccountWindow, view: ChatView) {
                 .map(|line| ChatMessage {
                     key: hex(line.message.as_bytes()).into(),
                     outgoing: line.outgoing,
+                    recoverable: line.outgoing
+                        && snapshot.recovery_candidates.contains(&line.message),
                     body: line.text.as_str().into(),
                     state: line.status.map(delivery_label).unwrap_or_default().into(),
                 })

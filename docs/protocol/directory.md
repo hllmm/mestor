@@ -13,6 +13,7 @@ receive the generic authentication rejection.
 | `8151` | Own profile | directory entry, account revision (u64), discovery flag (u8) |
 | `8152` | Mailbox preference | account revision (u64), provider |
 | `8153` | Deleted | empty |
+| `8154` | Messaging identity | owner-signed messaging certificate (153) |
 
 An action starts with selector 1 for Lookup, 2 for Own, or 3 for Update.
 Lookup appends a canonical username. Own has no additional fields. Update
@@ -45,6 +46,21 @@ Update compares the account revision and changes the display name and
 discovery flag together. It returns the committed profile and its new
 revision. A stale revision returns RevisionConflict (23). After a lost
 update reply, Own retrieves the current profile.
+
+## Messaging certificates
+
+Selector 8 publishes a messaging certificate for the caller's current device
+generation. The server checks the session, current generation, and ownership
+signature. Repeating the same publication returns the certificate. Publishing a
+different certificate for the same generation returns RevisionConflict (23).
+Revoking the device removes the publication.
+
+Selector 9 reads one current certificate by stable account ID (16) and the
+known ownership public key (32). The lookup requires a signed device request
+and works for hidden accounts. Missing, revoked, deleted, and root-mismatched
+entries all return DirectoryUnavailable (22). Peers check the signature and
+their local pins before adopting an update.
+[Certificate format and recovery behavior](messaging-recovery.md).
 
 ## Rename and mailbox preferences
 
@@ -84,8 +100,10 @@ removes the account row. Failed batches roll back and retry from the
 persistent marker. Retired handles stay reserved during alpha.
 
 Schema version 3 added the preference table and cleanup index. Version
-4 adds the built-in mailbox. Existing versions 1 through 3 migrate
-transactionally. The offline backup command accepts versions 1 through 4.
+4 adds the built-in mailbox, versions 5 and 6 extend mailbox and prekey
+storage, and version 7 adds messaging certificates. Existing versions 1
+through 6 migrate transactionally. The offline backup command accepts
+versions 1 through 7.
 Cleanup removes live rows. Older
 backups and storage pages follow operator retention and platform storage
 behavior. Restoring an older snapshot may restore earlier access and

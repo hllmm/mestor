@@ -18,6 +18,10 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use std::path::Path;
 use zeroize::Zeroizing;
 
+#[path = "recovery.rs"]
+mod recovery;
+pub use recovery::RecoveryOutcome;
+
 #[path = "receipts.rs"]
 mod receipts;
 pub use receipts::DeliveryStatus;
@@ -103,6 +107,9 @@ impl Messaging {
             tx.execute_batch(CHAT_SCHEMA)?;
         }
         tx.execute_batch(include_str!("../../../migrations/client/0006_invites.sql"))?;
+        tx.execute_batch(include_str!(
+            "../../../migrations/client/0008_message_recovery.sql"
+        ))?;
         let existing: Option<(bool, Vec<u8>)> = tx
             .query_row(
                 "SELECT service = ?1 AND account = ?2 AND generation = ?3, local_identity
@@ -271,6 +278,14 @@ impl Messaging {
                 SendState::Submitted
             });
         }
+        let reserved: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messaging_recovery_attempts WHERE attempt = ?1)",
+            [message.as_bytes()],
+            |row| row.get(0),
+        )?;
+        if reserved {
+            return Err(Error::Conflict);
+        }
         let count: i64 = tx.query_row(
             "SELECT count(*) FROM messaging_outbox WHERE ciphertext IS NOT NULL",
             [],
@@ -313,8 +328,9 @@ impl Messaging {
         read_pending(
             &self.db,
             peer.account(),
-            "SELECT message, created_at, ciphertext FROM messaging_outbox
-             WHERE peer = ?1 AND ciphertext IS NOT NULL ORDER BY created_at, message LIMIT ?2",
+            "SELECT coalesce(r.attempt, o.message), o.created_at, o.ciphertext FROM messaging_outbox o
+             LEFT JOIN messaging_recovery_attempts r USING(message)
+             WHERE o.peer = ?1 AND o.ciphertext IS NOT NULL ORDER BY o.created_at, o.message LIMIT ?2",
         )
     }
     /// Confirm only the exact ciphertext uploaded for the message.
@@ -322,17 +338,24 @@ impl Messaging {
         positive(receipt.sequence)?;
         let expires_at = positive(receipt.expires_at)?;
         let tx = self.db.unchecked_transaction()?;
+        let logical = logical_submission(&tx, message)?;
         let changed = tx.execute(
-            "UPDATE messaging_outbox SET ciphertext = NULL WHERE message = ?1 AND digest = ?2",
-            params![message.as_bytes(), receipt.digest],
+            "UPDATE messaging_outbox SET ciphertext = NULL WHERE message = ?1 AND digest = ?2
+               AND NOT EXISTS (SELECT 1 FROM messaging_sync_status WHERE message = ?1 AND expired = 1)",
+            params![logical.as_bytes(), receipt.digest],
         )?;
         if changed != 1 {
             return Err(Error::Conflict);
         }
         tx.execute(
             "INSERT INTO messaging_sync_status(message, expires_at) VALUES (?1, ?2)
-             ON CONFLICT(message) DO UPDATE SET expires_at = coalesce(expires_at, excluded.expires_at)",
-            params![message.as_bytes(), expires_at],
+             ON CONFLICT(message) DO UPDATE SET expires_at =
+               min(coalesce(expires_at, excluded.expires_at), excluded.expires_at)",
+            params![logical.as_bytes(), expires_at],
+        )?;
+        tx.execute(
+            "UPDATE messaging_recovery_candidates SET expires_at = min(expires_at, ?2) WHERE message = ?1",
+            params![logical.as_bytes(), expires_at],
         )?;
         tx.commit()?;
         Ok(())
@@ -426,34 +449,37 @@ impl Messaging {
                 .await?;
             let (message, payload) = decode_body(&body, peer.account(), self.local.account())?;
             match payload {
-                Payload::Text(text) => {
-                    let inserted =
-                        match history(&tx, &self.protection, peer.account(), message, IN)? {
-                            Some(prior) if prior.matches(text.as_bytes()) => false,
-                            Some(_) => return Err(Error::Conflict),
-                            None => {
-                                save_history(
-                                    &tx,
-                                    &self.protection,
-                                    peer.account(),
-                                    message,
-                                    IN,
-                                    text.as_bytes(),
-                                )?;
-                                receipts::queue(
-                                    records,
-                                    &self.service,
-                                    &self.local,
-                                    peer,
-                                    message,
-                                    receipts::Kind::Delivered,
-                                    now,
-                                )
-                                .await?;
-                                true
-                            }
-                        };
-                    (message, 0, inserted)
+                Payload::Text(text) => (
+                    message,
+                    0,
+                    save_received(
+                        records,
+                        &self.service,
+                        &self.local,
+                        peer,
+                        message,
+                        text,
+                        (false, now),
+                    )
+                    .await?,
+                ),
+                Payload::Recovery(recovered) => {
+                    let repeat_receipt =
+                        recovered.record(&tx, &self.local, peer.account(), message, now)?;
+                    (
+                        message,
+                        0,
+                        save_received(
+                            records,
+                            &self.service,
+                            &self.local,
+                            peer,
+                            message,
+                            recovered.text,
+                            (repeat_receipt, now),
+                        )
+                        .await?,
+                    )
                 }
                 Payload::Receipt(kind) => {
                     receipts::apply(&tx, peer.account(), message, kind)?;
@@ -544,6 +570,20 @@ pub fn message_route(envelope: &Envelope) -> Result<FlowId, Error> {
             .try_into()
             .map_err(|_| Error::Malformed)?,
     )
+}
+fn logical_submission(db: &Connection, submission: FlowId) -> Result<FlowId, Error> {
+    let raw = db
+        .query_row(
+            "SELECT message FROM messaging_recovery_attempts WHERE attempt = ?1
+         UNION ALL
+         SELECT message FROM messaging_outbox WHERE message = ?1
+           AND NOT EXISTS (SELECT 1 FROM messaging_recovery_attempts WHERE message = ?1)",
+            [submission.as_bytes()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(Error::Conflict)?;
+    flow(raw)
 }
 fn positive(value: u64) -> Result<i64, Error> {
     i64::try_from(value)
@@ -640,6 +680,7 @@ async fn seal_envelope(
 enum Payload<'a> {
     Text(&'a str),
     Receipt(receipts::Kind),
+    Recovery(recovery::RecoveredText<'a>),
 }
 
 fn decode_body(
@@ -659,6 +700,7 @@ fn decode_body(
             Payload::Text(std::str::from_utf8(data).map_err(|_| Error::Malformed)?)
         }
         tag if tag == receipts::DOMAIN => Payload::Receipt(receipts::Kind::decode(data)?),
+        tag if tag == recovery::DOMAIN => Payload::Recovery(recovery::RecoveredText::decode(data)?),
         _ => return Err(Error::Malformed),
     };
     Ok((message, payload))
@@ -677,6 +719,52 @@ fn history_key(peer: FlowId, message: FlowId, direction: i64) -> (u8, [u8; 32]) 
     )
 }
 
+async fn save_received(
+    records: Records<'_, '_>,
+    service: &[u8; 64],
+    local: &Identity,
+    peer: &Identity,
+    message: FlowId,
+    text: &str,
+    receipt: (bool, u64),
+) -> Result<bool, Error> {
+    let (repeat_receipt, now) = receipt;
+    let tx = records.tx;
+    let new = match history(tx, records.protection, peer.account(), message, IN)? {
+        Some(prior) if prior.matches(text.as_bytes()) => false,
+        Some(_) => return Err(Error::Conflict),
+        None => {
+            save_history(
+                tx,
+                records.protection,
+                peer.account(),
+                message,
+                IN,
+                text.as_bytes(),
+            )?;
+            true
+        }
+    };
+    if repeat_receipt && !new {
+        tx.execute(
+            "DELETE FROM messaging_receipt_outbox WHERE peer = ?1 AND message = ?2 AND kind = 1 AND ciphertext IS NULL",
+            params![peer.account().as_bytes(), message.as_bytes()],
+        )?;
+    }
+    if new || repeat_receipt {
+        receipts::queue(
+            records,
+            service,
+            local,
+            peer,
+            message,
+            receipts::Kind::Delivered,
+            now,
+        )
+        .await?;
+    }
+    Ok(new)
+}
 fn save_history(
     db: &Connection,
     protection: &Protection,

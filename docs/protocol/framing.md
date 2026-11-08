@@ -40,7 +40,7 @@ Unknown major/minor formats, tags, flags, zero request IDs, malformed fields, an
 | `8134` | Server | Qualification encrypted ownership backup |
 | `8135`–`8138` | Server | Qualification device replacement result, mutation backup, and password rotation replies |
 | `8140`, `8141`, `8143` | Server | Qualification recovery key installed, reset challenge, and reset result |
-| `8150`–`8153` | Server | Qualification directory entry, own profile, mailbox preference, or deletion result |
+| `8150`–`8154` | Server | Qualification directory entry, own profile, mailbox preference, deletion result, or messaging certificate |
 | `8160`–`8163` | Server | Qualification mailbox managed, submitted, page, and ACKed |
 | `8165` | Server | Claimed public prekey |
 | `80ff` | Server | Error: stable error code u16; no peer text |

@@ -7,6 +7,7 @@ use crate::captcha::{
     CaptchaRequest, CaptchaResponse, ChallengeImages, GrantToken, IMAGE_BYTES, RegistrationScope,
     Turn,
 };
+use crate::contact::MessagingCertificate;
 use crate::directory::{
     DirectoryAction, DirectoryEntry, DirectoryRequest, DirectoryResponse, DisplayName,
     MAILBOX_HOST_BYTES, MAX_DISPLAY_NAME_BYTES, MailboxProvider, OnionMailbox,
@@ -589,6 +590,13 @@ pub fn decode_request_body(body: &[u8]) -> Result<Request, DecodeError> {
                         expected_revision: reader.positive_u64()?,
                         provider: reader.mailbox_provider()?,
                     },
+                    8 => DirectoryAction::PublishMessaging(MessagingCertificate::new(
+                        reader.fixed()?,
+                    )?),
+                    9 => DirectoryAction::LookupMessaging {
+                        account: reader.flow()?,
+                        ownership_key: reader.fixed()?,
+                    },
                     7 => DirectoryAction::Delete {
                         expected_revision: reader.positive_u64()?,
                     },
@@ -759,6 +767,9 @@ pub fn decode_response(frame: &[u8]) -> Result<Response, DecodeError> {
                     revision: reader.positive_u64()?,
                     provider: reader.mailbox_provider()?,
                 },
+            )),
+            0x8154 => ResponseMessage::Authentication(AuthenticationResponse::Directory(
+                DirectoryResponse::MessagingIdentity(MessagingCertificate::new(reader.fixed()?)?),
             )),
             0x8153 => ResponseMessage::Authentication(AuthenticationResponse::Directory(
                 DirectoryResponse::Deleted,
@@ -1013,6 +1024,18 @@ pub fn encode_request(request: &Request) -> Result<Vec<u8>, ErrorCode> {
                         put_positive_u64(&mut out, *expected_revision)?;
                         put_mailbox_provider(&mut out, provider);
                     }
+                    DirectoryAction::PublishMessaging(certificate) => {
+                        out.push(8);
+                        out.extend_from_slice(certificate.as_bytes());
+                    }
+                    DirectoryAction::LookupMessaging {
+                        account,
+                        ownership_key,
+                    } => {
+                        out.push(9);
+                        out.extend_from_slice(account.as_bytes());
+                        out.extend_from_slice(ownership_key);
+                    }
                     DirectoryAction::Delete { expected_revision } => {
                         out.push(7);
                         put_positive_u64(&mut out, *expected_revision)?;
@@ -1210,6 +1233,7 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
             AuthenticationResponse::Directory(DirectoryResponse::Own { .. }) => 0x8151,
             AuthenticationResponse::Directory(DirectoryResponse::Mailbox { .. }) => 0x8152,
             AuthenticationResponse::Directory(DirectoryResponse::Deleted) => 0x8153,
+            AuthenticationResponse::Directory(DirectoryResponse::MessagingIdentity(_)) => 0x8154,
             AuthenticationResponse::Recovery(response) => match response {
                 RecoveryResponse::Installed => 0x8140,
                 RecoveryResponse::Challenge(_) => 0x8141,
@@ -1293,6 +1317,9 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, ErrorCode> {
                     put_mailbox_provider(&mut out, provider);
                 }
                 DirectoryResponse::Deleted => {}
+                DirectoryResponse::MessagingIdentity(certificate) => {
+                    out.extend_from_slice(certificate.as_bytes())
+                }
             },
             AuthenticationResponse::Recovery(RecoveryResponse::Installed) => {}
             AuthenticationResponse::Recovery(RecoveryResponse::Challenge(challenge)) => {

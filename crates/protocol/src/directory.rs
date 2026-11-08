@@ -1,6 +1,7 @@
 use crate::{
     account::{FlowId, Username},
     authentication::SessionToken,
+    contact::MessagingCertificate,
     error::ErrorCode,
 };
 use sha2::{Digest, Sha256};
@@ -45,6 +46,11 @@ pub enum DirectoryAction {
     SetMailbox {
         expected_revision: u64,
         provider: MailboxProvider,
+    },
+    PublishMessaging(MessagingCertificate),
+    LookupMessaging {
+        account: FlowId,
+        ownership_key: [u8; 32],
     },
     Delete {
         expected_revision: u64,
@@ -117,6 +123,7 @@ pub enum DirectoryResponse {
         provider: MailboxProvider,
     },
     Deleted,
+    MessagingIdentity(MessagingCertificate),
 }
 
 macro_rules! redacted {
@@ -174,6 +181,18 @@ impl DirectoryAction {
                         hash.update(mailbox.port().to_be_bytes());
                     }
                 }
+            }
+            Self::PublishMessaging(certificate) => {
+                hash.update([8]);
+                hash.update(certificate.as_bytes());
+            }
+            Self::LookupMessaging {
+                account,
+                ownership_key,
+            } => {
+                hash.update([9]);
+                hash.update(account.as_bytes());
+                hash.update(ownership_key);
             }
             Self::Delete { expected_revision } => {
                 hash.update([7]);

@@ -23,17 +23,21 @@ struct Fixture {
 
 impl Fixture {
     fn new(number: u8) -> Self {
-        let mut rng = StdRng::from_seed([number; 32]);
+        Self::with_generation(number, 1, number, number)
+    }
+
+    fn with_generation(number: u8, generation: u64, key_seed: u8, owner_seed: u8) -> Self {
+        let mut rng = StdRng::from_seed([key_seed; 32]);
         let pair = IdentityKeyPair::generate(&mut rng);
-        let signer = Ed25519KeyPair::from_seed_unchecked(&[number; 32]).unwrap();
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[owner_seed; 32]).unwrap();
         let messaging = pair.identity_key().serialize();
         let key = messaging.as_ref().try_into().unwrap();
-        let proof = signer.sign(&messaging_key_proof(&SERVICE, id(number), 1, &key));
+        let proof = signer.sign(&messaging_key_proof(&SERVICE, id(number), generation, &key));
         let identity = Identity::verify(
             &SERVICE,
             id(number),
             signer.public_key().as_ref().try_into().unwrap(),
-            1,
+            generation,
             key,
             proof.as_ref().try_into().unwrap(),
         )
@@ -83,6 +87,35 @@ impl Fixture {
         )
         .unwrap()
     }
+}
+
+fn link(who: &Fixture, secret: u8) -> mestor_contacts::InviteLink {
+    use mestor_protocol::{contact::invitation_link_proof, mailbox::Capability};
+
+    let signer = Ed25519KeyPair::from_seed_unchecked(&[who.number; 32]).unwrap();
+    let key = who.identity.messaging_key().serialize();
+    let capability = Capability::new([secret; 32]).unwrap();
+    let route = id(secret);
+    let expires = NOW + 3600;
+    let message = invitation_link_proof(
+        &SERVICE,
+        who.identity.account(),
+        who.identity.generation(),
+        key.as_ref().try_into().unwrap(),
+        route,
+        &capability,
+        expires,
+    );
+    mestor_contacts::InviteLink::new(
+        &SERVICE,
+        who.identity.clone(),
+        route,
+        capability,
+        expires,
+        signer.sign(&message).as_ref().try_into().unwrap(),
+        NOW,
+    )
+    .unwrap()
 }
 
 fn delivery(sequence: u64, envelope: Envelope) -> Delivery {
@@ -565,38 +598,8 @@ mod sync_tests;
 #[tokio::test]
 async fn exchanged_links_drive_durable_invitation_and_chat_removal() {
     use crate::InvitationSubmit;
-    use mestor_contacts::{Action, Invitation, InviteLink, State};
-    use mestor_protocol::{
-        contact::invitation_link_proof,
-        mailbox::{Capability, MailboxResponse},
-    };
-
-    fn link(who: &Fixture, secret: u8) -> InviteLink {
-        let signer = Ed25519KeyPair::from_seed_unchecked(&[who.number; 32]).unwrap();
-        let key = who.identity.messaging_key().serialize();
-        let capability = Capability::new([secret; 32]).unwrap();
-        let route = id(secret);
-        let expires = NOW + 3600;
-        let message = invitation_link_proof(
-            &SERVICE,
-            who.identity.account(),
-            1,
-            key.as_ref().try_into().unwrap(),
-            route,
-            &capability,
-            expires,
-        );
-        InviteLink::new(
-            &SERVICE,
-            who.identity.clone(),
-            route,
-            capability,
-            expires,
-            signer.sign(&message).as_ref().try_into().unwrap(),
-            NOW,
-        )
-        .unwrap()
-    }
+    use mestor_contacts::{Action, Invitation, State};
+    use mestor_protocol::mailbox::MailboxResponse;
 
     let root = tempfile::tempdir().unwrap();
     let (a, b) = (Fixture::new(1), Fixture::new(2));
@@ -826,4 +829,330 @@ async fn exchanged_links_drive_durable_invitation_and_chat_removal() {
         State::Removed
     );
     assert_eq!(contacts_b.pending_fences().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn replacement_fences_old_sessions_and_retries_the_original_logical_message() {
+    use mestor_contacts::{Action, Invitation, State};
+    use mestor_protocol::mailbox::{MailboxResponse, RETRY_SECONDS};
+
+    let original = tempfile::tempdir().unwrap();
+    let replacement = tempfile::tempdir().unwrap();
+    let (a, old, new) = (
+        Fixture::new(1),
+        Fixture::new(2),
+        Fixture::with_generation(2, 2, 3, 2),
+    );
+    let mut alice = a.provision(original.path(), &old);
+    let mut old_bob = old.provision(original.path(), &a);
+    let contacts_a = Contacts::open(&a.path(original.path()), SERVICE, id(1), &[1; 32]).unwrap();
+    let publication = old_bob.reserve_publication(id(20), NOW).await.unwrap();
+    alice
+        .initiate(
+            &old.identity,
+            &crate::claimed_bundle(&publication.bundle, &old.identity).unwrap(),
+            NOW,
+        )
+        .await
+        .unwrap();
+    let old_session = saved_session(&alice);
+    for number in 30..=33 {
+        alice
+            .queue_text(&old.identity, id(number), TEXT, NOW)
+            .await
+            .unwrap();
+    }
+    let mut pending = alice.pending_sends(&old.identity).unwrap();
+    let old_envelope = pending.remove(0).envelope;
+    let mut expiring = delivery(
+        1,
+        pending
+            .iter()
+            .find(|item| item.message == id(32))
+            .unwrap()
+            .envelope
+            .clone(),
+    );
+    expiring.receipt.expires_at = NOW + 4;
+    alice.record_uploaded(id(32), &expiring.receipt).unwrap();
+    assert!(alice.erase_text(id(2), id(31), true).unwrap());
+
+    for unauthorized in [
+        Fixture::with_generation(2, 2, 3, 9),
+        Fixture::with_generation(2, 1, 3, 2),
+        Fixture::with_generation(2, 2, 2, 2),
+    ] {
+        assert_eq!(
+            alice.adopt_recovered_peer(&contacts_a, id(2), &unauthorized.identity, NOW + 1),
+            Err(Error::Identity)
+        );
+    }
+    assert_eq!(alice.pending_sends(&old.identity).unwrap().len(), 3);
+    assert!(
+        alice
+            .adopt_recovered_peer(&contacts_a, id(2), &new.identity, NOW + 1)
+            .unwrap()
+    );
+    assert!(
+        !alice
+            .adopt_recovered_peer(&contacts_a, id(2), &new.identity, NOW + 1)
+            .unwrap()
+    );
+    assert_eq!(
+        alice.adopt_recovered_peer(&contacts_a, id(2), &old.identity, NOW + 1),
+        Err(Error::Identity)
+    );
+    assert_eq!(alice.pending_sends(&old.identity), Err(Error::Identity));
+    assert_eq!(
+        alice.record_uploaded(id(30), &delivery(2, old_envelope.clone()).receipt),
+        Err(Error::Conflict)
+    );
+    assert_eq!(contacts_a.submission_capability(id(2)).unwrap(), None);
+    assert!(
+        contacts_a
+            .contact(id(2))
+            .unwrap()
+            .unwrap()
+            .reconnect_required
+    );
+    assert_eq!(
+        alice
+            .resend_after_recovery(&new.identity, id(30), id(40), NOW + 1)
+            .await,
+        Err(Error::Identity)
+    );
+    let signal_sessions: i64 = alice
+        .db
+        .query_row(
+            "SELECT count(*) FROM messaging_signal WHERE kind = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(signal_sessions, 0);
+
+    let path = new.path(replacement.path());
+    let contacts_b = Contacts::open(&path, SERVICE, id(2), &[2; 32]).unwrap();
+    let mut bob = Messaging::open(
+        &path,
+        SERVICE,
+        new.identity.clone(),
+        &[2; 32],
+        Some(new.pair),
+    )
+    .unwrap();
+    let (alice_link, bob_link) = (link(&a, 21), link(&new, 22));
+    alice
+        .remember_introduction(&contacts_a, &bob_link.encode(), NOW + 2)
+        .unwrap();
+    bob.remember_introduction(&contacts_b, &alice_link.encode(), NOW + 2)
+        .unwrap();
+    let publication = bob.reserve_publication(id(23), NOW + 2).await.unwrap();
+    let bundle = crate::claimed_bundle(&publication.bundle, &new.identity).unwrap();
+    alice
+        .initiate_invitation(&contacts_a, &new.identity, &bundle, NOW + 2)
+        .await
+        .unwrap();
+    assert_ne!(saved_session(&alice), old_session);
+    let request = id(24);
+    let invite = |sender, recipient, action| Invitation {
+        request,
+        sender: id(sender),
+        recipient: id(recipient),
+        expires_at: NOW + 3000,
+        action,
+    };
+    let submit = |submission, capability| crate::InvitationSubmit {
+        submission: id(submission),
+        capability,
+        now: NOW + 2,
+        managed: Some(&MailboxResponse::Managed),
+    };
+    let reply = alice.invitation_capability(id(2), request, 1).unwrap();
+    alice
+        .queue_invitation(
+            &contacts_a,
+            &new.identity,
+            &invite(1, 2, Action::Request(reply.clone())),
+            submit(25, bob_link.capability()),
+        )
+        .await
+        .unwrap();
+    let item = alice.pending_invitations(NOW + 2).unwrap().remove(0);
+    let packet = delivery(10, item.envelope);
+    alice
+        .invitation_uploaded(item.submission, &packet.receipt)
+        .unwrap();
+    bob.receive_invitation(&contacts_b, &a.identity, &packet, NOW + 2)
+        .await
+        .unwrap();
+
+    let to_b = bob.invitation_capability(id(1), request, 2).unwrap();
+    bob.queue_invitation(
+        &contacts_b,
+        &a.identity,
+        &invite(2, 1, Action::Accept(to_b.clone())),
+        submit(26, &reply),
+    )
+    .await
+    .unwrap();
+    let item = bob.pending_invitations(NOW + 2).unwrap().remove(0);
+    let packet = delivery(11, item.envelope);
+    bob.invitation_uploaded(item.submission, &packet.receipt)
+        .unwrap();
+    alice
+        .receive_invitation(&contacts_a, &new.identity, &packet, NOW + 2)
+        .await
+        .unwrap();
+
+    let to_a = alice.invitation_capability(id(2), request, 3).unwrap();
+    alice
+        .queue_invitation(
+            &contacts_a,
+            &new.identity,
+            &invite(1, 2, Action::Confirm(to_a)),
+            submit(27, bob_link.capability()),
+        )
+        .await
+        .unwrap();
+    let item = alice.pending_invitations(NOW + 2).unwrap().remove(0);
+    bob.receive_invitation(
+        &contacts_b,
+        &a.identity,
+        &delivery(12, item.envelope),
+        NOW + 2,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        contacts_a.contact(id(2)).unwrap().unwrap().state,
+        State::Accepted
+    );
+    assert_eq!(contacts_a.submission_capability(id(2)).unwrap(), Some(to_b));
+
+    assert_eq!(
+        alice.recovery_candidates(id(2), None, NOW + 5).unwrap(),
+        vec![id(33), id(30)]
+    );
+    assert_eq!(
+        alice
+            .resend_after_recovery(&new.identity, id(31), id(41), NOW + 5)
+            .await,
+        Ok(RecoveryOutcome::HistoryUnavailable)
+    );
+    assert_eq!(
+        alice
+            .resend_after_recovery(&new.identity, id(32), id(41), NOW + 5)
+            .await,
+        Ok(RecoveryOutcome::Expired)
+    );
+    assert_eq!(
+        alice
+            .resend_after_recovery(&new.identity, id(90), id(41), NOW + 5)
+            .await,
+        Ok(RecoveryOutcome::HistoryUnavailable)
+    );
+    alice.set_recovery_enabled(false).unwrap();
+    assert_eq!(
+        alice
+            .resend_after_recovery(&new.identity, id(30), id(40), NOW + 5)
+            .await,
+        Ok(RecoveryOutcome::Disabled)
+    );
+    alice.set_recovery_enabled(true).unwrap();
+    assert_eq!(
+        alice
+            .resend_after_recovery(&new.identity, id(30), id(40), NOW + 5)
+            .await,
+        Ok(RecoveryOutcome::Queued(id(40)))
+    );
+    let send = alice.pending_sends(&new.identity).unwrap().remove(0);
+    assert_eq!(send.message, id(40));
+    assert_eq!(send.created_at, NOW);
+    assert_ne!(send.envelope, old_envelope);
+    drop(alice);
+    alice = a.reopen(original.path());
+    assert_eq!(
+        alice.pending_sends(&new.identity).unwrap(),
+        vec![send.clone()]
+    );
+    assert_eq!(
+        alice
+            .resend_after_recovery(&new.identity, id(30), id(42), NOW + 6)
+            .await,
+        Ok(RecoveryOutcome::AlreadyQueued(id(40)))
+    );
+    assert!(
+        bob.receive_at(&a.identity, &delivery(13, old_envelope), NOW + 6)
+            .await
+            .is_err()
+    );
+
+    let mut packet = delivery(14, send.envelope);
+    let received = bob.receive_at(&a.identity, &packet, NOW + 6).await.unwrap();
+    assert!(received.inserted);
+    assert_eq!(received.message, id(30));
+    assert_eq!(
+        alice.record_uploaded(id(30), &packet.receipt),
+        Err(Error::Conflict)
+    );
+    alice.record_uploaded(id(40), &packet.receipt).unwrap();
+    packet.receipt.sequence = 15;
+    let received = bob.receive_at(&a.identity, &packet, NOW + 6).await.unwrap();
+    assert!(!received.inserted);
+    assert_eq!(received.message, id(30));
+    let history = bob.history_page(id(1), None).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].message, id(30));
+    assert_eq!(history[0].text.as_str(), TEXT);
+    // Even a newly encrypted attempt for the same logical message cannot
+    // restore locally erased text or create a second history row.
+    assert!(bob.erase_text(id(1), id(30), false).unwrap());
+    let tx = alice.db.unchecked_transaction().unwrap();
+    let records = Records {
+        tx: &tx,
+        protection: &alice.protection,
+    };
+    let mut data = Vec::new();
+    data.extend_from_slice(&new.identity.generation().to_be_bytes());
+    data.extend_from_slice(id(44).as_bytes());
+    data.extend_from_slice(&(NOW + 600).to_be_bytes());
+    data.extend_from_slice(TEXT.as_bytes());
+    let body = encode_body(recovery::DOMAIN, id(30), id(1), id(2), &data);
+    let duplicate = seal_envelope(
+        records,
+        &SERVICE,
+        &a.identity,
+        &new.identity,
+        NOW + 6,
+        &body,
+    )
+    .await
+    .unwrap();
+    tx.commit().unwrap();
+    let received = bob
+        .receive_at(&a.identity, &delivery(17, duplicate), NOW + 6)
+        .await
+        .unwrap();
+    assert!(!received.inserted);
+    assert_eq!(received.message, id(30));
+    assert!(bob.history_page(id(1), None).unwrap().is_empty());
+
+    let receipt = bob.pending_receipts(&a.identity).unwrap().remove(0);
+    alice
+        .receive_at(&new.identity, &delivery(16, receipt.envelope), NOW + 6)
+        .await
+        .unwrap();
+    assert_eq!(
+        alice.delivery_status(id(2), id(30)).unwrap(),
+        Some(DeliveryStatus::Delivered)
+    );
+    assert_eq!(
+        alice
+            .resend_after_recovery(&new.identity, id(33), id(43), NOW + 7)
+            .await,
+        Ok(RecoveryOutcome::Queued(id(43)))
+    );
+    alice.expire_pending(NOW + RETRY_SECONDS).unwrap();
+    assert!(alice.pending_sends(&new.identity).unwrap().is_empty());
 }

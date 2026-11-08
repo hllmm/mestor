@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::fmt;
 
 const LINK_PREFIX: &str = "mestor://invite/v1/";
-pub const IDENTITY_BYTES: usize = 16 + 32 + 8 + MESSAGING_KEY_BYTES + 64;
+pub const IDENTITY_BYTES: usize = mestor_protocol::contact::MESSAGING_CERTIFICATE_BYTES;
 const LINK_BYTES: usize = IDENTITY_BYTES + 16 + 32 + 8 + 64;
 const FINGERPRINT_VERSION: u32 = 1;
 const FINGERPRINT_ITERATIONS: u32 = 5200;

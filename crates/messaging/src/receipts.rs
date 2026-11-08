@@ -158,6 +158,7 @@ impl Messaging {
                 [message.as_bytes()],
             )?;
         } else {
+            let message = logical_submission(&tx, message)?;
             tx.execute(
                 "INSERT INTO messaging_sync_status(message, expired) VALUES (?1, 1)
                  ON CONFLICT(message) DO UPDATE SET expired = 1",
@@ -205,6 +206,15 @@ impl Messaging {
         )?;
         tx.execute(
             "DELETE FROM messaging_ack_deadlines WHERE expires_at <= ?1",
+            [now],
+        )?;
+        tx.execute(
+            "UPDATE messaging_outbox SET ciphertext = NULL WHERE message IN (
+                SELECT message FROM messaging_recovery_attempts WHERE expires_at <= ?1)",
+            [now],
+        )?;
+        tx.execute(
+            "DELETE FROM messaging_received_recovery WHERE expires_at <= ?1",
             [now],
         )?;
         tx.commit()?;

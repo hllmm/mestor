@@ -8,6 +8,7 @@ use mestor_authentication::opaque::verify_device;
 use mestor_protocol::{
     account::{FlowId, Username},
     authentication::{AuthenticationResponse, SessionScope},
+    contact::{MessagingCertificate, messaging_key_proof},
     directory::{
         DirectoryAction, DirectoryEntry, DirectoryRequest, DirectoryResponse, DisplayName,
         MailboxProvider, OnionMailbox,
@@ -97,7 +98,14 @@ pub(crate) async fn directory_action(
                 ).optional()?;
                 return Ok(entry.map(DirectoryResponse::Found).ok_or(ErrorCode::DirectoryUnavailable));
             }
-            DirectoryAction::Own => {}
+            DirectoryAction::PublishMessaging(certificate) => {
+                let generation = live.generation.ok_or(DbError::AuthorizationRejected)?;
+                let service = binding.service_identity().try_into().map_err(|_| DbError::Storage)?;
+                return publish_messaging(tx, service, live.account, generation, certificate);
+            }
+            DirectoryAction::LookupMessaging { account, ownership_key } => {
+                return read_messaging(tx, account, &ownership_key);
+            }            DirectoryAction::Own => {}
             DirectoryAction::Update { expected_revision, display_name, discoverable } => {
                 if !bump_revision(tx, live.account, expected_revision)? {
                     return Ok(Err(ErrorCode::RevisionConflict));
@@ -152,6 +160,82 @@ pub(crate) async fn directory_action(
     }).await.map_err(wire_error)?.map(AuthenticationResponse::Directory)
 }
 
+fn publish_messaging(
+    tx: &Transaction<'_>,
+    service: &[u8; 64],
+    account: FlowId,
+    generation: i64,
+    certificate: MessagingCertificate,
+) -> Result<Result<DirectoryResponse, ErrorCode>, DbError> {
+    if certificate.account_bytes() != account.as_bytes()
+        || certificate.generation() as i64 != generation
+    {
+        return Err(DbError::AuthorizationRejected);
+    }
+    let owner: Option<[u8; 32]> = tx.query_row(
+        "SELECT ownership_public_key FROM public_identities WHERE account_id = ?1 AND format = 1",
+        [account.as_bytes()], |row| row.get(0),
+    ).optional()?;
+    let owner = owner
+        .filter(|owner| owner == certificate.owner_key())
+        .ok_or(DbError::AuthorizationRejected)?;
+    let proof = messaging_key_proof(
+        service,
+        account,
+        certificate.generation(),
+        certificate.messaging_key(),
+    );
+    verify_device(&owner, &proof, certificate.proof())
+        .map_err(|_| DbError::AuthorizationRejected)?;
+
+    let existing: Option<bool> = tx
+        .query_row(
+            "SELECT certificate = ?2 FROM messaging_certificates WHERE account_id = ?1",
+            params![account.as_bytes(), certificate.as_bytes().as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match existing {
+        Some(false) => return Ok(Err(ErrorCode::RevisionConflict)),
+        Some(true) => {}
+        None => {
+            tx.execute(
+                "INSERT INTO messaging_certificates VALUES (?1, ?2, ?3)",
+                params![
+                    account.as_bytes(),
+                    generation,
+                    certificate.as_bytes().as_slice()
+                ],
+            )?;
+        }
+    }
+    Ok(Ok(DirectoryResponse::MessagingIdentity(certificate)))
+}
+
+fn read_messaging(
+    tx: &Transaction<'_>,
+    account: FlowId,
+    owner: &[u8; 32],
+) -> Result<Result<DirectoryResponse, ErrorCode>, DbError> {
+    let raw = tx
+        .query_row(
+            "SELECT m.certificate FROM messaging_certificates m
+         JOIN public_identities i USING(account_id) JOIN accounts a USING(account_id)
+         JOIN device_authorizations d ON d.account_id = m.account_id AND d.generation = m.generation
+         WHERE m.account_id = ?1 AND i.ownership_public_key = ?2 AND i.format = 1
+           AND a.deleted_at IS NULL AND d.revoked_at IS NULL",
+            params![account.as_bytes(), owner],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match raw {
+        Some(raw) => {
+            let certificate = MessagingCertificate::new(raw).map_err(|_| DbError::Storage)?;
+            Ok(Ok(DirectoryResponse::MessagingIdentity(certificate)))
+        }
+        None => Ok(Err(ErrorCode::DirectoryUnavailable)),
+    }
+}
 fn bump_revision(tx: &Transaction<'_>, account: FlowId, expected: u64) -> Result<bool, DbError> {
     let revision = i64::try_from(expected).map_err(|_| DbError::AuthorizationRejected)?;
     let next = revision.checked_add(1).ok_or(DbError::Storage)?;
