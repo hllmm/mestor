@@ -6,6 +6,8 @@ mod account_changes;
 mod capture;
 #[path = "support/directory.rs"]
 mod directory;
+#[path = "support/load.rs"]
+mod load;
 #[path = "support/mailbox.rs"]
 mod mailbox;
 #[path = "support/recovery_key.rs"]
@@ -205,19 +207,24 @@ impl Running {
     }
 
     async fn stop(self) -> tempfile::TempDir {
+        let (directory, report) = self.stop_with_report().await;
+        assert_eq!(report.task_failures, 0);
+        directory
+    }
+
+    async fn stop_with_report(self) -> (tempfile::TempDir, mestor_server::ServerReport) {
         self.stop.send(()).unwrap();
         let report = timeout(Duration::from_secs(2), self.task)
             .await
             .unwrap()
             .unwrap()
             .unwrap();
-        assert_eq!(report.task_failures, 0);
         Arc::try_unwrap(self.database)
             .ok()
             .unwrap()
             .close()
             .unwrap();
-        self.directory
+        (self.directory, report)
     }
 }
 
@@ -648,6 +655,7 @@ async fn enroll_as(server: &Running, operation: u8, name: &str) -> PreparedEnrol
     let enrollment = begin(&mut channel, &scope, &grant, name);
     let prepared = prepare(&mut channel, enrollment).await;
     assert_eq!(commit(&mut channel, &prepared).await, committed(&prepared));
+    channel.close().await.unwrap();
     prepared
 }
 
@@ -696,6 +704,7 @@ async fn login_as(
     };
     let session = completion.accept(accepted).unwrap();
     assert_eq!(session.scope(), expected);
+    channel.close().await.unwrap();
     session
 }
 

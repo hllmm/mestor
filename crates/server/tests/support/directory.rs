@@ -15,7 +15,9 @@ pub(super) async fn call(
     let request = session
         .directory_request(channel.take_context().unwrap(), action, seed)
         .unwrap();
-    auth(&mut channel, 2, request).await.message
+    let reply = auth(&mut channel, 2, request).await.message;
+    channel.close().await.unwrap();
+    reply
 }
 
 fn lookup(name: &str) -> DirectoryAction {

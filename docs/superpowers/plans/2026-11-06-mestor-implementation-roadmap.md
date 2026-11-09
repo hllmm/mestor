@@ -294,7 +294,10 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   and the original operations succeeded after capacity was restored.
   [R3 test scope and reproduction commands](../../qa/r3-abuse.md).
 - [ ] **R4 — Measure resources.** Record idle and active RAM/CPU, APK/EXE size, Tor bootstrap/reconnect latency, battery-relevant wakeups, disk growth, and bandwidth on named target hardware. Load-test the Linux VPS target with 25 synthetic users and bounded concurrency, then increase load to identify limits. Report percentile latencies/error rates and settings; no invented thresholds or benchmark claims.
-  Windows EXE and dual-ABI Android APK debug sizes are recorded.
+  Windows EXE and dual-ABI Android APK debug sizes are recorded. Local
+  loopback TLS tests cover 25, 50 and 75 synthetic accounts with
+  stage latency, error rates, CPU, memory, and SQLite growth. The
+  intended Linux VPS and device runtime measurements remain open.
   [R4 measurements](../../qa/r4-resources.md).
 - [ ] **R5 — Package and deploy.** Produce Windows installation/portable instructions, Android debug and signed-release APK instructions, checksums, dependency/license notices, pinned builds, SQLite migrations/backup/restore procedures, non-root systemd service, onion identity/key backup, disk quotas, rotation/redaction, and upgrade/rollback procedures. Keep application-signing and onion private keys out of source control.
 - [ ] **R6 — Run release acceptance.** Use `docs/qa/acceptance-matrix.md` to record command, commit/lockfile, OS/device, assertion, actual result, and evidence path. Repeat only affected checks after fixes. Distinguish automated host tests, emulator tests, real-device tests, and manual observations.

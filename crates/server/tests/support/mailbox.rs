@@ -66,7 +66,10 @@ async fn call(channel: &mut Channel, operation: MailboxRequest) -> ResponseMessa
 }
 
 async fn run(server: &Running, operation: MailboxRequest) -> ResponseMessage {
-    call(&mut server.connect().await, operation).await
+    let mut channel = server.connect().await;
+    let reply = call(&mut channel, operation).await;
+    channel.close().await.unwrap();
+    reply
 }
 
 async fn manage(
@@ -79,7 +82,9 @@ async fn manage(
     let operation = session
         .mailbox_request(channel.take_context().unwrap(), action, seed)
         .unwrap();
-    call(&mut channel, operation).await
+    let reply = call(&mut channel, operation).await;
+    channel.close().await.unwrap();
+    reply
 }
 
 async fn install(
@@ -116,6 +121,29 @@ fn page(reply: ResponseMessage) -> mestor_protocol::mailbox::Page {
         panic!("expected mailbox page, received {reply:?}")
     };
     page
+}
+
+pub(super) async fn load_round_trip(
+    server: &Running,
+    session: &ClientSession,
+    seed: &[u8; 32],
+    user: u8,
+) {
+    let [writer, reader, acker] = [0, 1, 2].map(|kind| {
+        let mut bytes = [user; 32];
+        bytes[0] = kind;
+        Capability::new(bytes).unwrap()
+    });
+    install(server, session, seed, Scope::Contact(id(user)), &writer).await;
+    install(server, session, seed, Scope::Fetch, &reader).await;
+    install(server, session, seed, Scope::Ack, &acker).await;
+    let envelope = vec![user; 4096];
+    let accepted = receipt(run(server, submit(&writer, user, now(), envelope.clone())).await);
+    let inbox = page(run(server, fetch(&reader, 0)).await);
+    assert_eq!(inbox.items().len(), 1);
+    assert_eq!(inbox.items()[0].receipt, accepted);
+    assert_eq!(inbox.items()[0].envelope.as_bytes(), envelope);
+    assert_eq!(run(server, ack(&acker, &accepted)).await, ACKED);
 }
 
 #[tokio::test]
