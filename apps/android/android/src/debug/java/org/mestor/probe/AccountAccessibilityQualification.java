@@ -15,8 +15,12 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 
@@ -31,6 +35,8 @@ public final class AccountAccessibilityQualification extends Instrumentation {
     private boolean r1Resume;
     private boolean notificationCheck;
     private boolean expectNotification;
+    private boolean r2Link, r2Import, r2Accept, r2Receive, r2Verify, r2Sync;
+    private String r2User;
 
     @Override
     public void onCreate(Bundle args) {
@@ -41,6 +47,13 @@ public final class AccountAccessibilityQualification extends Instrumentation {
         r1Resume = "r1-resume".equals(mode);
         notificationCheck = "r1-notifications".equals(mode);
         expectNotification = "allow".equals(args.getString("permission"));
+        r2Link = "r2-link".equals(mode);
+        r2Import = "r2-import".equals(mode);
+        r2Accept = "r2-accept".equals(mode);
+        r2Receive = "r2-receive".equals(mode);
+        r2Verify = "r2-verify".equals(mode);
+        r2Sync = "r2-sync".equals(mode);
+        r2User = args.getString("user");
         start();
     }
 
@@ -55,6 +68,12 @@ public final class AccountAccessibilityQualification extends Instrumentation {
             if (notificationCheck) verifyNotifications(activity);
             else if (r1Resume) verifyR1Resume();
             else if (chatReopen) verifyChatReopen();
+            else if (r2Link) verifyR2Link();
+            else if (r2Import) verifyR2Import();
+            else if (r2Accept) verifyR2Accept();
+            else if (r2Receive) verifyR2Receive();
+            else if (r2Verify) verifyR2Verify();
+            else if (r2Sync) verifyR2Sync();
             else verify();
             report.putString("mestor_account_accessibility", "passed");
             finish(Activity.RESULT_OK, report);
@@ -179,6 +198,202 @@ public final class AccountAccessibilityQualification extends Instrumentation {
                 "Protected chat state did not survive process restart");
         scrollTo("Back to account settings");
         click("Back to account settings");
+    }
+
+    private static final Set<String> R2_CONTROLS = new HashSet<>(Arrays.asList(
+            "Conversations", "Retry mailbox sync", "Create my invitation link",
+            "Save contact link", "Send contact request", "Back to account settings",
+            "Send message", "Verify fingerprint", "Accept request", "Decline request",
+            "Remove contact", "Block contact", "Check for a device change",
+            "Earlier messages", "Latest", "Delete locally", "Mark read",
+            "Check for earlier messages", "Resend to replacement device",
+            "Send read receipts when I mark a message read",
+            "Allow recovery checks and manual resends"));
+
+    private void r2SignIn() {
+        require(r2User != null && r2User.matches("a9access_[0-9a-f]{8}"), "Missing synthetic user");
+        waitForChatConnection();
+        signInExisting(r2User);
+    }
+
+    private String uiText() {
+        StringBuilder text = new StringBuilder();
+        collectText(automation.getRootInActiveWindow(), text);
+        return text.toString();
+    }
+
+    private void collectText(AccessibilityNodeInfo node, StringBuilder text) {
+        if (node == null) return;
+        if (node.getText() != null && node.getText().length() > 0) {
+            text.append(node.getText()).append('\n');
+        }
+        if (node.getContentDescription() != null && node.getContentDescription().length() > 0) {
+            text.append(node.getContentDescription()).append('\n');
+        }
+        for (int i = 0; i < node.getChildCount(); i++) collectText(node.getChild(i), text);
+    }
+
+    private File r2Root() {
+        return new File(getTargetContext().getFilesDir(), "mestor-account-qa");
+    }
+
+    private void openChat() {
+        click("Conversations");
+        long until = SystemClock.uptimeMillis() + 180000;
+        while (SystemClock.uptimeMillis() < until) {
+            if (find(node -> labeled(node, "Tor connected · mailbox synchronized")) != null) return;
+            AccessibilityNodeInfo retry = find(node -> labeled(node, "Retry mailbox sync")
+                    && node.isEnabled() && node.isClickable());
+            if (retry != null) retry.performAction(ACTION_CLICK);
+            SystemClock.sleep(1500);
+        }
+        try {
+            Files.write(new File(r2Root(), "r2-openchat.txt").toPath(),
+                    uiText().getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) {
+        }
+        throw new AssertionError("Mailbox did not synchronize");
+    }
+
+    private void clickPeer() {
+        long until = SystemClock.uptimeMillis() + 120000;
+        while (SystemClock.uptimeMillis() < until) {
+            AccessibilityNodeInfo peer = find(node -> {
+                if (!node.isEnabled() || !node.isClickable() || node.isEditable()) return false;
+                CharSequence text = node.getText();
+                return text != null && text.toString().startsWith("Contact ");
+            });
+            if (peer != null) {
+                require(peer.performAction(ACTION_CLICK),
+                        "Contact selection was rejected: " + peer.getText());
+                SystemClock.sleep(500);
+                return;
+            }
+            SystemClock.sleep(500);
+        }
+        throw new AssertionError("Contact control did not appear");
+    }
+
+    private void waitControl(String label, long millis) {
+        long until = SystemClock.uptimeMillis() + millis;
+        while (SystemClock.uptimeMillis() < until) {
+            if (find(node -> labeled(node, label) && node.isEnabled()) != null) return;
+            AccessibilityNodeInfo scroll = find(AccessibilityNodeInfo::isScrollable);
+            if (scroll != null && scroll.isEnabled()) scroll.performAction(ACTION_SCROLL_FORWARD);
+            SystemClock.sleep(500);
+        }
+        throw new AssertionError("Control did not appear: " + label);
+    }
+
+    private void waitText(String label, long millis) {
+        long until = SystemClock.uptimeMillis() + millis;
+        while (SystemClock.uptimeMillis() < until) {
+            if (find(node -> labeled(node, label) && !node.isEditable()) != null) return;
+            AccessibilityNodeInfo scroll = find(AccessibilityNodeInfo::isScrollable);
+            if (scroll != null && scroll.isEnabled()) scroll.performAction(ACTION_SCROLL_FORWARD);
+            SystemClock.sleep(750);
+        }
+        throw new AssertionError("Text did not appear: " + label);
+    }
+
+    private void verifyR2Link() throws Exception {
+        r2SignIn();
+        openChat();
+        File marker = new File(r2Root(), "r2-export-invitation");
+        File link = new File(r2Root(), "r2-invitation-link");
+        Files.deleteIfExists(link.toPath());
+        require(marker.createNewFile() || marker.isFile(), "Cannot create the export marker");
+        try {
+            setText("Password to create a signed link", PASSWORD);
+            click("Create my invitation link");
+            long until = SystemClock.uptimeMillis() + 60000;
+            while (SystemClock.uptimeMillis() < until && (!link.isFile() || link.length() < 32)) {
+                SystemClock.sleep(500);
+            }
+            require(link.isFile() && link.length() >= 32, "Invitation link was not exported");
+        } finally {
+            Files.deleteIfExists(marker.toPath());
+        }
+        Files.write(new File(r2Root(), "r2-link-ok").toPath(),
+                "ok".getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private void verifyR2Import() throws Exception {
+        r2SignIn();
+        openChat();
+        File peer = new File(r2Root(), "r2-peer-link");
+        require(peer.isFile(), "Peer invitation link is missing");
+        String link = new String(Files.readAllBytes(peer.toPath()), StandardCharsets.US_ASCII).trim();
+        require(link.startsWith("mestor://invite/v1/"), "Malformed peer invitation link");
+        setText("Contact\u2019s invitation link", link);
+        click("Save contact link");
+        waitFor("Send contact request", true);
+        click("Send contact request");
+        waitForNode(node -> node.getText() != null
+                && node.getText().toString().startsWith("Contact "),
+                "Contact entry did not appear");
+        Files.write(new File(r2Root(), "r2-import-ok").toPath(),
+                "ok".getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private void verifyR2Accept() throws Exception {
+        r2SignIn();
+        openChat();
+        clickPeer();
+        try {
+            scrollTo("Accept request");
+            click("Accept request");
+        } catch (AssertionError noRequest) {
+            // A reciprocal or completed request may not show the control.
+        }
+        waitControl("Message", 120000);
+        scrollTo("Message");
+        setText("Message", "R2 alpha to beta");
+        scrollTo("Send message");
+        click("Send message");
+        SystemClock.sleep(3000);
+        Files.write(new File(r2Root(), "r2-send-ui.txt").toPath(),
+                uiText().getBytes(StandardCharsets.UTF_8));
+        waitText("R2 alpha to beta", 90000);
+        Files.write(new File(r2Root(), "r2-accept-ok").toPath(),
+                "ok".getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private void verifyR2Receive() throws Exception {
+        r2SignIn();
+        openChat();
+        clickPeer();
+        waitText("R2 alpha to beta", 180000);
+        waitControl("Message", 120000);
+        scrollTo("Message");
+        setText("Message", "R2 beta to alpha");
+        scrollTo("Send message");
+        click("Send message");
+        waitText("R2 beta to alpha", 90000);
+        Files.write(new File(r2Root(), "r2-receive-ok").toPath(),
+                "ok".getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private void verifyR2Sync() throws Exception {
+        r2SignIn();
+        openChat();
+        SystemClock.sleep(45000);
+        String network = "";
+        AccessibilityNodeInfo status = find(node -> node.getText() != null
+                && (node.getText().toString().startsWith("Tor connected")
+                        || node.getText().toString().startsWith("Mailbox")));
+        if (status != null) network = status.getText().toString();
+        Files.write(new File(r2Root(), "r2-sync.txt").toPath(),
+                network.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void verifyR2Verify() throws Exception {
+        r2SignIn();
+        openChat();
+        clickPeer();
+        waitText("R2 beta to alpha", 180000);
+        Files.write(new File(r2Root(), "r2-verify-ok").toPath(),
+                "ok".getBytes(StandardCharsets.US_ASCII));
     }
 
     private void verifyNotifications(Activity activity) {

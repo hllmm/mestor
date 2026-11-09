@@ -543,6 +543,15 @@ impl<P: DeviceProtector> AccountClient<P> {
     pub(in crate::account_qa) async fn chat_tick(&mut self) -> Option<ChatView> {
         self.chat.as_ref()?;
         let result = self.sync_chat().await;
+        #[cfg(feature = "account-qualification")]
+        if let Err(error) = &result
+            && let Ok(path) = self.chat_path()
+        {
+            let _ = std::fs::write(
+                path.with_file_name("r2-chat-error.txt"),
+                format!("{error:?}"),
+            );
+        }
         let chat = self.chat.as_mut()?;
         if result.is_ok() {
             chat.failures = 0;
@@ -638,7 +647,23 @@ impl<P: DeviceProtector> AccountClient<P> {
             digest: capability.digest(),
         })
         .await?;
-        self.chat.as_mut().ok_or(Failure::Chat)?.share = Zeroizing::new(link.encode());
+        let encoded = link.encode();
+        #[cfg(feature = "account-qualification")]
+        {
+            // QA-only export for the traffic rehearsal. The marker is created by
+            // the instrumentation inside the app-private root; release builds and
+            // normal debug runs never write the bearer link to disk.
+            let root = self
+                .chat_path()?
+                .parent()
+                .ok_or(Failure::Local)?
+                .to_path_buf();
+            if root.join("r2-export-invitation").is_file() {
+                std::fs::write(root.join("r2-invitation-link"), encoded.as_bytes())
+                    .map_err(|_| Failure::Local)?;
+            }
+        }
+        self.chat.as_mut().ok_or(Failure::Chat)?.share = Zeroizing::new(encoded);
         Ok(())
     }
 

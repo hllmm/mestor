@@ -278,3 +278,38 @@ immediately preceding DNS question, marks `127.0.0.1` destinations as
 loopback, and checks relay endpoints against the cached consensus. A
 guest-wide capture identifies destination services, not the emitting
 process; per-process attribution remains open.
+
+#### Android messaging capture
+
+Two synthetic accounts ran on one isolated API 35 emulator. Each created
+a signed invitation link and saved the other's link; one accepted the
+request before either sent text. The capture then covered send, upload,
+receive, reply, upload and final verification of "R2 alpha to beta" and
+"R2 beta to alpha". Every stage completed and both histories showed the
+opposite message.
+
+The guest capture recorded 3,221 packets and 1,515,458 bytes with zero
+socket drops and no size cap. The synthetic DNS and TCP controls passed
+before and after the workflow. The analyzer counted 17 client SYNs: 13
+at cached-consensus relay endpoints, two controls, and two TLS
+connections to `voilatile-pa.googleapis.com` and
+`android-context-data.googleapis.com`. It counted zero onion DNS
+questions and zero service-port SYNs in the whole capture and in each
+stage window.
+
+| Stage | Client SYNs | Relay | Control | Google platform | Onion DNS | Service-port SYNs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Send alpha to beta | 2 | 2 | 0 | 0 | 0 | 0 |
+| Upload alpha message | 3 | 3 | 0 | 0 | 0 | 0 |
+| Receive and reply on beta | 2 | 2 | 0 | 0 | 0 | 0 |
+| Upload beta reply | 5 | 3 | 0 | 2 | 0 | 0 |
+| Verify reply on alpha | 3 | 3 | 0 | 0 | 0 | 0 |
+
+The two Google destinations are platform services; the application and
+its trust record reference neither. The capture is guest-wide and runs
+the two accounts alternately in one app, so it adds no per-process
+attribution. It began after the invitation exchange; invitation
+submission and recovery traffic remain open. The PCAP SHA-256 is
+`920A57C01DE7942C7464903AC3E547360F0B14D4F16921FFD32B4691995D3699`;
+reports, stage epochs and the capture are under
+`.validation/r2-android-flows/`.
