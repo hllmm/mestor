@@ -60,10 +60,19 @@ foreach ($key in @($selected.Keys | Sort-Object)) {
         Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $destination $name)
         $licenseFiles += @{ path = "licenses/$($package.name)-$($package.version)/$name"; sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash }
     }
+    $registryVcs = $null
+    if (!$licenseFiles.Count -and $package.source -like 'registry+*') {
+        $vcsFile = Join-Path $packageRoot '.cargo_vcs_info.json'
+        if (Test-Path -LiteralPath $vcsFile -PathType Leaf) {
+            $vcs = Get-Content -LiteralPath $vcsFile -Raw | ConvertFrom-Json -AsHashtable
+            $registryVcs = @{ commit = $vcs.git.sha1; path = $vcs.path_in_vcs; dirty = [bool]$vcs.git.dirty }
+        }
+    }
     $entries += [ordered]@{
         name = $package.name; version = $package.version; source = $package.source
         repository = $package.repository; declaredLicense = $package.license
         targets = @($targets[$key]); copiedLicenseFiles = $licenseFiles
+        registryVcsCandidate = $registryVcs
         textStatus = if ($licenseFiles.Count) { 'top-level texts collected; nested/assets still require review' } else { 'missing local top-level license text; resolve before distribution' }
     }
 }

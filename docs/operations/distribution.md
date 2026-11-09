@@ -22,6 +22,30 @@ Git workspace license texts are collected from their pinned checkout root; local
 
 At review time the inventory has 639 packages, 991 copied texts, and 101 packages requiring missing-text resolution. The filename/REUSE collector does not recursively prove every source/asset notice requirement. The tracked [adoption record](../architecture/dependency-adoption.json) records the artifact hash and exact scope.
 
+## Registry source follow-up
+
+The 649-package inventory found 101 registry packages without top-level
+texts in the published crate. For these rows, `registryVcsCandidate`
+records the Git commit, repository-relative crate path and dirty marker
+reported by Cargo's packaged metadata when available. The candidate
+narrows the search. Verify it against the upstream repository and the
+published crate before using its notices. [Cargo packaging metadata](https://doc.rust-lang.org/cargo/CHANGELOG.html).
+
+For 45 Arti packages, each published `Cargo.toml.orig` matched the
+manifest blob at commit `7c038125baef924a4bf287429c192c5af606f79c`.
+For 16 windows-rs packages, the manifests matched the five upstream
+commits declared by the crates. Both groups declare `MIT OR Apache-2.0`.
+The review retrieved the two root license texts from each verified
+commit with `git archive`. Local per-package matches and the six
+root-text archives are in `.validation/r5-license-sources`.
+[Arti source at the pinned commit](https://gitlab.torproject.org/tpo/core/arti/-/tree/7c038125baef924a4bf287429c192c5af606f79c)
+and [windows-rs upstream](https://github.com/microsoft/windows-rs).
+
+This supplies upstream root texts for 61 of the 101 gaps. The local
+crate collector still reports its original 101 omissions. The
+remaining 40 packages, nested notices, native assets and the full
+corresponding source require separate review.
+
 ## Required before an alpha binary is distributed
 
 1. Resolve each missing text from the exact published crate or immutable upstream commit; retain the applicable copyright notices and the chosen SPDX license text. Do not substitute an unrelated package's copyright notice merely because the SPDX identifier matches.

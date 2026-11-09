@@ -108,9 +108,12 @@ Run `tools/validation/collect-distribution-inventory.ps1` against the
 same checkout. It generates the package inventory, collected license
 texts and preliminary third-party notices keyed by the lockfile hash.
 The current run listed 649 packages and 101 without local top-level
-texts. Complete the missing and nested texts, the native Android Skia
-notices and exact binaries, and the corresponding source bundle before
-external distribution. [Tracked dependency decisions](../architecture/dependencies.md).
+texts. The follow-up retrieved verified upstream root texts for 61 of
+those packages. [Source and notice preparation](distribution.md).
+Complete the remaining package texts and nested notices, review the
+exact Android Skia binaries and native notices, and assemble the
+corresponding source bundle before external distribution.
+[Tracked dependency decisions](../architecture/dependencies.md).
 
 The [Linux TLS shell runbook](r5-linux-operations.md) covers non-root
 systemd installation, storage, backups and rollback.
