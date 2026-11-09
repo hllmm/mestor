@@ -119,3 +119,9 @@ still open. Local screenshots are under `.validation/android-target-recheck/`.
 
 Offline qualification APK SHA-256
 `9EDA2B9CED304CD1DF6FAA5BEFE3AE647F58A5C4EEDFFFFE65A4F0ED97C5AC44`.
+
+The later native recovery APK from `40cac2d` also rendered both images on
+API 35 after a guest network outage. Touch moved the angle from 0° to 5°.
+The injected Android left-arrow event left it at 5°. The server rejected
+a 50° offset and then accepted the expected turn, which came from the
+isolated test server. [Emulator and resource evidence](../qa/r4-resources.md#android-studio-api-35-recheck).

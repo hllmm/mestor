@@ -121,6 +121,30 @@ qualification cache to repeat that lane. A partial or failed exchange
 produces JSON and a nonzero exit code. Local records are under
 `.validation/r4-resources/windows-transport*.json`.
 
+## Android Studio API 35 recheck
+
+The Android SDK emulator reported x86-64, two vCPUs and 2,532,416 KiB of
+guest RAM. The test installed the signed debug qualification APK from
+the [native account recovery run](../protocol/recovery.md#native-account-screens).
+It matched the recorded APK hash and was 144,114,548 bytes.
+
+The application verified the onion service 93 seconds after launch with
+existing guest app storage. An account challenge request reported offline
+10 seconds after airplane mode was enabled and both Wi-Fi and mobile data
+were disabled. With airplane mode off and Wi-Fi restored, the same app
+process automatically verified the service within 38 seconds. The next
+challenge showed both images 9 seconds after verification.
+
+| UI snapshot | PSS (KiB) | RSS (KiB) | Process CPU in one 1-second sample |
+| --- | ---: | ---: | ---: |
+| Connected welcome | 120,191 | 211,456 | 1.0% |
+| CAPTCHA displayed | 128,095 | 220,376 | 1.0% |
+
+`adb shell dumpsys meminfo org.mestor.probe` supplied memory. CPU uses the
+second sample from `adb shell top -b -n 2 -d 1 -p <pid>`. The CPU values
+describe the visible screens, with no sustained workload. Local evidence
+is under `.validation/android-studio-recheck/`.
+
 ## Remaining measurements
 
 - Record idle and active UI RAM and CPU, wakeups, disk growth,

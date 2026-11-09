@@ -130,6 +130,23 @@ they do not accept the KSF profile for the minimum device. Raw output is in
 `.validation/a5-password-contract/ksf-linux-final.log` and
 `ksf-android-final.log`.
 
+An Android Studio API 35 x86-64 emulator also ran the release-optimized
+authentication test binary with one guest CPU (`taskset 1`). The same
+Argon2id profile ran three times, each with a first sample and 30 measured
+samples. The account app was stopped during these runs.
+
+| Run | First (ms) | p50 (ms) | p95 (ms) | p99 (ms) | Peak process RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 50.019 | 24.266 | 61.054 | 83.569 | 23,888 |
+| 2 | 23.036 | 20.510 | 21.552 | 21.778 | 23,764 |
+| 3 | 22.444 | 20.637 | 24.808 | 29.284 | 23,764 |
+
+Build with `cargo ndk -t x86_64 --platform 26 test -p mestor-authentication --release --lib --no-run --offline --locked`.
+Push the resulting test executable to the guest and run
+`adb shell taskset 1 /data/local/tmp/mestor-studio-ksf-x86 qualification_ksf_measurement --ignored --nocapture --test-threads=1`.
+The logs are in `.validation/android-studio-recheck/`. Physical ARM64
+latency and peak memory remain open.
+
 | Platform | Result |
 | --- | --- |
 | Windows | 90 default tests, 101 with registration and native network qualification, and Clippy for both configurations |
