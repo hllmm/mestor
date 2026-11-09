@@ -79,7 +79,8 @@ try {
         # skia-bindings strips the file:// prefix and opens the remaining path.
         $env:SKIA_BINARIES_URL = 'file://' + $skiaRoot.Replace('\', '/') + '/{tag}/skia-binaries-{key}.tar.gz'
         $cargoArguments += '--offline'
-        $gradleArguments += '--offline'
+        # Refresh ZIP packaging so previous APK allocations are not carried forward.
+        $gradleArguments += @('--offline', '--rerun-tasks')
     }
     if ($NetworkQualification -or $AccountQualification -or $MessagingQualification) {
         if (-not $TrustRecord) { throw 'Network qualification requires an explicitly trusted public TrustRecord.' }
