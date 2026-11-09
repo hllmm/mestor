@@ -23,6 +23,7 @@ use rand09::{SeedableRng, rngs::StdRng};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use rusqlite::{Connection, params};
 use std::{
+    fs,
     net::SocketAddr,
     path::Path,
     sync::Arc,
@@ -32,6 +33,40 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::oneshot,
 };
+
+const ALICE_TEXT: &str = "R2 synthetic Alice text 🧪 06af618255f2";
+const BOB_TEXT: &str = "R2 synthetic Bob text 🔐 12e48c07d93a";
+
+fn sqlite_artifacts(path: &Path) -> Vec<Vec<u8>> {
+    let mut artifacts = vec![fs::read(path).unwrap()];
+    assert!(artifacts[0].starts_with(b"SQLite format 3\0"));
+    for extension in ["sqlite-wal", "sqlite-shm", "sqlite-journal"] {
+        match fs::read(path.with_extension(extension)) {
+            Ok(bytes) => artifacts.push(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("could not inspect SQLite sidecar: {error}"),
+        }
+    }
+    artifacts
+}
+
+fn contains(bytes: &[u8], value: &[u8]) -> bool {
+    bytes.windows(value.len()).any(|window| window == value)
+}
+
+fn assert_protected(path: &Path, extra_secrets: &[&[u8]]) {
+    for artifact in sqlite_artifacts(path) {
+        for secret in [ALICE_TEXT.as_bytes(), BOB_TEXT.as_bytes()]
+            .into_iter()
+            .chain(extra_secrets.iter().copied())
+        {
+            assert!(
+                !contains(&artifact, secret),
+                "plaintext canary in SQLite artifact"
+            );
+        }
+    }
+}
 
 fn id(number: u8) -> FlowId {
     FlowId::new([number; 16]).unwrap()
@@ -253,10 +288,10 @@ async fn two_offline_signal_peers_resume_messages_and_receipts_after_live_server
         .await
         .unwrap();
     alice
-        .queue_text(&b.0, id(61), "A sent before restart", sent_at)
+        .queue_text(&b.0, id(61), ALICE_TEXT, sent_at)
         .await
         .unwrap();
-    bob.queue_text(&a.0, id(62), "B sent before restart", sent_at)
+    bob.queue_text(&a.0, id(62), BOB_TEXT, sent_at)
         .await
         .unwrap();
     let send_a = alice.pending_sends(&b.0).unwrap().remove(0);
@@ -267,6 +302,28 @@ async fn two_offline_signal_peers_resume_messages_and_receipts_after_live_server
         upload(&mut right, 1, &send_b)
     );
     bob.record_uploaded(send_b.message, &upload_b).unwrap();
+    let private_a = a.1.private_key().serialize();
+    let private_b = b.1.private_key().serialize();
+    let keys = [private_a.as_slice(), private_b.as_slice()];
+    for (path, send) in [(&path_a, &send_a), (&path_b, &send_b)] {
+        assert_protected(path, &keys);
+        let bytes = send.envelope.as_bytes();
+        assert!(!contains(bytes, ALICE_TEXT.as_bytes()));
+        assert!(!contains(bytes, BOB_TEXT.as_bytes()));
+    }
+    let wal = fs::read(server_path.with_extension("sqlite-wal")).unwrap();
+    // Positive control for the live WAL while both messages remain unacknowledged.
+    assert!(contains(&wal, send_a.envelope.as_bytes()));
+    assert!(contains(&wal, send_b.envelope.as_bytes()));
+    assert_protected(
+        &server_path,
+        &[
+            &private_a,
+            &private_b,
+            cap(11).as_bytes(),
+            cap(12).as_bytes(),
+        ],
+    );
     // Preserve Alice's outbox as if the upload response had been lost.
     drop((left, right, alice, bob));
     server.stop().await;
@@ -287,6 +344,16 @@ async fn two_offline_signal_peers_resume_messages_and_receipts_after_live_server
     assert!(first.inserted);
     assert!(!bob.receive_at(&a.0, &for_b, now).await.unwrap().inserted);
     let history = bob.history_page(id(1), None).unwrap();
+    assert_eq!(
+        alice.text(id(2), id(62), false).unwrap().unwrap().as_str(),
+        BOB_TEXT
+    );
+    assert_eq!(
+        bob.text(id(1), id(61), false).unwrap().unwrap().as_str(),
+        ALICE_TEXT
+    );
+    assert_protected(&path_a, &keys);
+    assert_protected(&path_b, &keys);
     assert_eq!(history.iter().filter(|line| !line.outgoing).count(), 1);
     assert_eq!(history.iter().filter(|line| line.outgoing).count(), 1);
     assert_eq!(

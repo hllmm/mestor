@@ -628,6 +628,26 @@ async fn exchanged_links_drive_durable_invitation_and_chat_removal() {
     bob.remember_introduction(&contacts_b, &alice_link.encode(), NOW)
         .unwrap();
 
+    let invitation_a = alice_link.encode();
+    let invitation_b = bob_link.encode();
+    for path in [a.path(root.path()), b.path(root.path())] {
+        let database = fs::read(path).unwrap();
+        assert!(database.starts_with(b"SQLite format 3\0"));
+        for secret in [
+            invitation_a.as_bytes(),
+            invitation_b.as_bytes(),
+            alice_link.capability().as_bytes(),
+            bob_link.capability().as_bytes(),
+        ] {
+            assert!(
+                !database
+                    .windows(secret.len())
+                    .any(|window| window == secret),
+                "invitation canary in protected client database"
+            );
+        }
+    }
+
     let claim = alice
         .prepare_invitation_claim(&contacts_a, &b.identity, id(30))
         .await
@@ -682,6 +702,14 @@ async fn exchanged_links_drive_durable_invitation_and_chat_removal() {
     assert_eq!(
         alice.pending_invitations(NOW).unwrap()[0].envelope,
         pending.envelope
+    );
+    let bearer = reply.as_bytes();
+    assert!(
+        !pending
+            .envelope
+            .as_bytes()
+            .windows(bearer.len())
+            .any(|window| window == bearer)
     );
     let request_packet = delivery(1, pending.envelope);
     assert!(

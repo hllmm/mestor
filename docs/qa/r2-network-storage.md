@@ -1,0 +1,75 @@
+# R2 traffic and protected storage inspection
+
+## Storage
+
+The Windows TLS restart fixture queued two synthetic messages from real
+Signal sessions. Both exact ciphertext envelopes were present in the
+server WAL before acknowledgment. The two plaintext markers, private
+Signal identity keys, and submitted raw mailbox capabilities were absent
+from the corresponding server artifacts. Client SQLite files and existing
+sidecars were scanned before delivery and after the messages appeared in
+decrypted history.
+
+The invitation fixture checks both encoded links and their raw bearer
+capabilities in the protected client databases. It also checks the reply
+capability against the Signal invitation envelope. The fixture reopens
+the encrypted state and completes the contact exchange.
+
+The password-reset fixture checks the actual rotated ownership backup
+in the server WAL, then verifies that it reopens with the new password.
+The old and new synthetic passwords, recovery code, ownership seed,
+and both device seeds are absent from the server database and WAL.
+The existing registration fixture covers its password and private seeds
+in the recorded TLS stream, SQLite files and server trace output.
+A separate scan of the private Linux account host found zero matches for
+the Android synthetic account password in its closed SQLite database
+and server log. These scans cover the named artifacts and synthetic values.
+Windows passed the message and invitation checks and targeted Clippy.
+Linux passed the rotated-backup check. The Windows recovery retest timed
+out on its loopback connection before reaching the artifact assertions.
+
+## Live traffic
+
+The Windows headless Arti probe completed two verified onion Hello/Ping
+exchanges with the private Linux QA service. There were 57 socket samples
+with up to six remote TCP sockets, zero sampled loopback or application
+service-port connections, and zero sampled UDP bindings. Sampling has gaps
+between observations and does not attribute system DNS. PktMon returned
+access denied for the capture driver in the current Windows session.
+
+The Windows outage was inconclusive in this run because the loopback
+listeners did not pass their positive controls. The earlier A2 outage
+run remains a separate observation with successful controls.
+[Earlier Windows outage evidence](networking/a2-windows-lifecycle.md).
+
+The Android emulator capture was also inconclusive. The capture observed
+packets from the emulator's 10.0.2.15 interface while the app was using
+Wi-Fi on 10.0.2.16. The DNS and TCP controls were absent from that capture.
+Later capture launches stalled before the emulator finished booting.
+The resulting files establish neither app DNS coverage nor absence of
+fallback. The isolated test emulator was stopped with Private DNS set to
+Off for the attempted plaintext DNS control. A packet capture across the full account and messaging workflow
+on both targets remains open. [RFC 7686](https://www.rfc-editor.org/rfc/rfc7686).
+
+## Repeat the capture check
+
+Use an isolated emulator capture and confirm the tested interface first.
+In the control window, send a plain DNS query for
+`mestor-r2-capture-check.invalid` and open a TCP connection to the
+test listener at 10.0.2.2 port 19847. Leave any unrelated interfaces
+outside the evidence. With Scapy 2.6.1 on the QA Python path, run:
+
+```powershell
+python tools/qa/inspect-synthetic-traffic.py <capture.pcap> --client 10.0.2.15 --require-controls
+python tools/qa/inspect-synthetic-traffic.py <capture.pcap> --client 10.0.2.15 --start <utc-seconds> --end <utc-seconds> --consensus <cached-consensus>
+```
+
+Repeat `--client` for every recorded source address. The report counts
+plain DNS questions parsed in UDP or TCP packets, TCP SYNs on the service
+port, and TCP endpoints in the supplied Tor consensus. Other endpoints
+remain unclassified. DNS-over-HTTPS, encrypted DNS, fragmented queries,
+and process attribution are outside this decoder's scope. A synthetic
+PCAP verified that the tool accepts positive controls and independently
+rejects an injected onion DNS question or service-port connection.
+Raw captures and logs are in the ignored `.validation/r2-inspection`
+directory. The report emits aggregate counts.

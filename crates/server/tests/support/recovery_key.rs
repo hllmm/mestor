@@ -148,7 +148,7 @@ async fn a_missing_or_wrong_code_and_a_tampered_proof_fail_before_oprf() {
 async fn reset_is_atomic_single_use_and_retryable_after_the_response_is_lost() {
     let server = Running::start().await;
     let enrolled = enroll(&server).await;
-    let (_, original) = enrolled.private_seeds();
+    let (owner, original) = enrolled.private_seeds();
     let (created, active) = installed_key(&server, original).await;
     let key = RecoveryKey::from_code(
         server.client.trust(),
@@ -234,6 +234,27 @@ async fn reset_is_atomic_single_use_and_retryable_after_the_response_is_lost() {
     else {
         panic!("expected backup")
     };
+    let AuthenticationResponse::BackupForMutation(ref rotated) = backup else {
+        panic!("expected a rotated ownership backup");
+    };
+    let database = std::fs::read(server.db_file("")).unwrap();
+    let wal = std::fs::read(server.db_file("-wal")).unwrap();
+    assert!(contains(&wal, rotated.envelope.as_ref()));
+    for bytes in [&database, &wal] {
+        for canary in [
+            PASSWORD.as_bytes(),
+            NEW_PASSWORD.as_bytes(),
+            key.code(),
+            owner,
+            original,
+            CANDIDATE,
+        ] {
+            assert!(
+                !contains(bytes, canary),
+                "recovery canary in a server artifact"
+            );
+        }
+    }
     assert_eq!(
         active.open_backup(backup).unwrap().public_key().unwrap(),
         enrolled.finish_request().ownership_key
