@@ -154,3 +154,58 @@ same host and verify Hello/Ping again. Local scripts and logs are under
 `.validation/a2-windows-recheck-final`. This covers the Windows
 transport outage scenario. Android and the full application workflow
 still need packet-level attribution.
+
+### Android API 35 guest capture recheck
+
+A fresh Google APIs x86-64 AVD booted with Emulator 37.2.13.0 using
+`-no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -feature -Vulkan -memory 1536`.
+The guest reported two vCPUs and 2,532,416 KiB RAM. The emulator's host-side
+`-tcpdump` missed the positive controls on the active Wi-Fi route. A guest
+capture with `tools/qa/android-ip-capture.c` recorded both a synthetic UDP
+DNS query and a TCP SYN to a loopback-backed host listener. The capture
+recorded 1,460 packets, zero socket drops, and did not reach its size limit.
+
+The verified offline APK from `c74dbf1` fetched, rendered, rejected and
+accepted [a registration challenge](../protocol/registration-challenge.md).
+In a separate 47-second capture window the account instrumentation passed
+registration by operator grant, login, profile save, exact username search
+and deletion of the synthetic account. The window contained 495 packets,
+including 238 from guest addresses. The analyzer counted six DNS questions,
+zero onion DNS questions and zero TCP SYNs to the service port (9847). Of
+the six outbound SYNs, three matched endpoints in the QA host's Tor
+consensus and three remained unclassified. The guest capture covers the
+whole emulator and has no per-process attribution. Invitation, message
+send and receive, and recovery still need Android traffic verification.
+
+To reproduce on an isolated root-capable test AVD, compile
+`android-ip-capture.c` with the NDK's `x86_64-linux-android26-clang` and
+push it to `/data/local/tmp`. Start it with
+`adb shell su 0 /data/local/tmp/android-ip-capture /data/local/tmp/test.pcap 300`.
+Send known DNS and TCP controls on the app's active guest route. Record
+each test window using `adb shell date +%s`, stop the capture with `SIGINT`
+and retrieve it with `adb exec-out su 0 cat /data/local/tmp/test.pcap`.
+Pass the guest IPv4 and IPv6 addresses and the recorded windows to
+`inspect-synthetic-traffic.py`. Require both positive controls before
+interpreting the application windows. Raw artifacts stay under the ignored
+`.validation/android-target-recheck/` directory.
+
+#### Android onion host outage
+
+With the account screen already showing verified service, the test stopped
+the owned WSL Tor and server processes and requested a new rotation
+challenge from the running Android app. The app reported `Tor is offline`
+and explained that the onion service was unavailable. The 26-second guest
+capture window contained 144 packets. A direct TCP control received its
+expected response and a synthetic DNS control appeared in the capture on
+each side of the failed challenge request. The two TCP controls were the
+only outbound SYNs in that window. There were zero onion DNS questions
+and zero service-port SYNs. This tests loss of the onion host while guest
+network access is available, with the qualification APK on this emulator.
+The longer capture reached its 32 MiB limit after the outage window and
+reported 1,488 socket drops in aggregate. It cannot establish a lossless
+capture or complete coverage of the restart period.
+
+After restarting the same onion host, in-app Retry did not recover within
+the 100-second observation period. Relaunching the app then displayed
+`Tor connected · service verified` within 20 seconds. Recovery in the
+running process remains open in this scenario.

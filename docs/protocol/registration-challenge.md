@@ -100,3 +100,22 @@ Linux release SHA-256
 `B4656693E985DC1382A00734B8BD254E667A2591000BD68CE638D3C50D8D88AD`.
 Final debug APK SHA-256
 `B1F7708BAAA9896DDE45B797F66423CBA5294995AE887FAF1DF9E752E2F7E39C`.
+
+## API 35 emulator recheck
+
+The verified offline qualification APK from `c74dbf1` rendered both images
+in the account registration screen on a fresh Google APIs x86-64 emulator.
+The guest reported two vCPUs and 2,532,416 KiB of RAM. `dumpsys meminfo`
+reported 104,331 KiB PSS and 192,572 KiB RSS for the app with the puzzle open.
+Touch advanced the angle from 0° to 5°. An injected Android left-arrow event
+left it at 5° in this run.
+
+Using the expected turn from the isolated QA server, the test submitted a
+50° offset and observed the remaining attempt count fall from three to two.
+Submitting the exact turn then set the server's solve timestamp and displayed
+“Rotation verified. Create the account before the grant expires.” The run
+stopped at grant issuance. Physical low-resource Android qualification is
+still open. Local screenshots are under `.validation/android-target-recheck/`.
+
+Offline qualification APK SHA-256
+`9EDA2B9CED304CD1DF6FAA5BEFE3AE647F58A5C4EEDFFFFE65A4F0ED97C5AC44`.

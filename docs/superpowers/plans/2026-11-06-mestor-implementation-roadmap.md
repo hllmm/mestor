@@ -124,6 +124,8 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 **A2 Windows lifecycle update, 2026-11-07.** The native debug probe receives Windows suspend and automatic resume notifications. Callback tests cover cancellation and preservation of manual pause. Live Windows checks pass pause, ignored retry while paused, onion service outage, recovery on one Tor instance and normal close. The outage sample covers 142 process socket snapshots and zero loopback fallback accepts after two positive listener checks. Host checks pass 69 default and 74 feature tests. Both Android feature Clippy targets pass. **A2 remains 3/4.** Actual Windows S3 and adapter loss, full target traffic/DNS coverage, physical ARM64 and production trust-update/rollback qualification remain open. The 2026-11-09 recheck verified Windows headless transport before and after an outage with zero accepts on both application-port loopback listeners during the outage. [Windows lifecycle evidence](../../qa/networking/a2-windows-lifecycle.md) and [outage recheck](../../qa/r2-network-storage.md#windows-transport-recheck-with-the-accepted-adapter-state).
 
+**A2 Android API 35 recheck, 2026-11-09.** The account app reported the service offline on a challenge request while the isolated onion host was stopped. Both guest DNS/TCP controls passed, with zero observed onion DNS questions or service-port SYNs in the outage window. The capture later hit its cap and reported aggregate drops. [Android outage evidence](../../qa/r2-network-storage.md#android-onion-host-outage).
+
 ### A3 — SQLite schema and bounded database access
 
 - [x] Add `migrations/server/0001_accounts.sql` for accounts, canonical/retired usernames, OPAQUE credentials, public identity records, encrypted identity backups, device authorizations, sessions, CAPTCHA challenges/authorizations, and operation receipts. Use uniqueness constraints, foreign keys, revision columns, and indexed expiry.
@@ -140,6 +142,8 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 - [ ] Test valid/invalid/expired/exhausted challenges, reused solutions, reused tokens, cross-operation reuse, concurrent redemption, allocation ceilings, and rendering on a low-resource Android device. CAPTCHA is never required for login, recovery, sending, receiving, or ordinary settings.
 
 **A4 update, 2026-11-08.** The TLS challenge, three-attempt and 120-second limits, local operator grant, scoped hashed storage and transactional consume helper pass backend tests. The Android x64 native debug probe passes touch and keyboard rotation plus rejected and accepted solutions against the Linux onion server. Both Android ABIs build. The A5 harness redeems a TLS CAPTCHA grant inside the account transaction and exercises rollback. A4 is 3/4 task groups complete. Low-resource physical Android qualification remains open. [Challenge evidence](../../protocol/registration-challenge.md), [A5 registration](../../protocol/registration.md).
+
+**A4 API 35 recheck, 2026-11-09.** The offline account APK rendered both puzzle images with two emulated vCPUs and 2,532,416 KiB of guest RAM. Touch rotation and server rejection and acceptance passed. The injected Android arrow event did not move the puzzle in this run. [Android recheck](../../protocol/registration-challenge.md#api-35-emulator-recheck).
 
 ### A5 — OPAQUE and atomic registration
 
@@ -287,9 +291,11 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   The storage fixtures inspect messages, invitation bearer grants, and
   rotated ownership backups. A repeatable Npcap harness passes DNS/TCP
   controls and captured two live Hello/Ping runs with zero onion DNS and
-  service-port SYNs. Unclassified host endpoints, the failed full account
-  flow, observer self-check instability, ADB loopback failures and stalled
-  Android boot leave attribution and no-fallback proof open. [R2 evidence and capture procedure](../../qa/r2-network-storage.md).
+  service-port SYNs. An isolated Android API 35 guest now passes DNS/TCP
+  controls and captures CAPTCHA, registration, login and exact username
+  search. The account window contained zero onion DNS questions and zero
+  service-port SYNs. Unclassified connections, per-process attribution and
+  the remaining chat and recovery flows keep R2 open. [R2 evidence and capture procedure](../../qa/r2-network-storage.md#android-api-35-guest-capture-recheck).
 - [x] **R3 — Abuse and malformed-input testing.** Add serialization/parser fuzz targets, registration/login/search/invitation/mailbox resource tests, bounded queue saturation, disk-full behavior, replay/downgrade tests, and concurrency/crash suites. Avoid IP-based identity assumptions over Tor.
   Both frame fuzz targets completed 100,000 AddressSanitizer iterations.
   The server and client preserved state when SQLite ran out of pages,
