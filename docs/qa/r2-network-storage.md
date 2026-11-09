@@ -117,11 +117,11 @@ API 37 still requested 4 GiB, and the ADB server repeatedly failed
 `127.0.0.1:5037`. With user approval, the Npcap Loopback Adapter was then
 temporarily disabled: ADB start, Python IPv6 loopback and the prior recovery
 binary passed; the current source rebuilt with `-j 2` and the recovery test
-passed in 3.28 seconds. The adapter was restored to `Up`. This identifies
-the Npcap Loopback Adapter as the observed loopback blocker for ADB, Python
-and Rust in this environment. Android sessions rerun with the adapter
-disabled still stalled at WHPX before ADB; stale headless emulator locks
-were cleared and a Pixel 2/API 35 AVD was prepared but not qualified. The
-sessions were terminated and the adapter restored to `Up`. R2 remains open
-for full-workflow attribution, onion DNS/no-fallback proof and Android
-capture.
+passed in 3.28 seconds. This identifies the Npcap Loopback Adapter as the
+observed loopback blocker for ADB, Python and Rust in this environment.
+Disabling only its IPv4/IPv6 bindings was tested and failed, so those
+bindings were restored. The accepted fix is to leave the adapter disabled;
+ADB, Python IPv6 and the recovery test pass in that state. Android sessions
+with the adapter disabled still stalled at WHPX before ADB, including a
+Pixel 2/API 35 AVD; stale headless locks were cleared. R2 remains open for
+full-workflow attribution, onion DNS/no-fallback proof and Android capture.
