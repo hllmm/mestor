@@ -126,6 +126,8 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 **A2 Android API 35 recheck, 2026-11-09.** The account app reported the service offline on a challenge request while the isolated onion host was stopped. Both guest DNS/TCP controls passed, with zero observed onion DNS questions or service-port SYNs in the outage window. The capture later hit its cap and reported aggregate drops. [Android outage evidence](../../qa/r2-network-storage.md#android-onion-host-outage).
 
+**A2 Android reconnect follow-up.** An offline account operation now schedules a verified connection check. A second API 35 run observed no onion DNS questions or service-port SYNs in a drop-free outage capture. The same app process verified the onion service automatically 168 seconds after host startup and rendered a fresh challenge on request. Physical ARM64 and remaining target scenarios keep A2 at 3/4. [Reconnect evidence](../../qa/r2-network-storage.md#android-reconnect-after-an-account-request).
+
 ### A3 — SQLite schema and bounded database access
 
 - [x] Add `migrations/server/0001_accounts.sql` for accounts, canonical/retired usernames, OPAQUE credentials, public identity records, encrypted identity backups, device authorizations, sessions, CAPTCHA challenges/authorizations, and operation receipts. Use uniqueness constraints, foreign keys, revision columns, and indexed expiry.

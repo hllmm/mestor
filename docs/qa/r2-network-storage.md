@@ -208,4 +208,39 @@ capture or complete coverage of the restart period.
 After restarting the same onion host, in-app Retry did not recover within
 the 100-second observation period. Relaunching the app then displayed
 `Tor connected · service verified` within 20 seconds. Recovery in the
-running process remains open in this scenario.
+running process was unverified in that run.
+
+#### Android reconnect after an account request
+
+Previously the Android account worker scheduled a connection check only
+when a previous check failed. An account operation that returned `Offline`
+left the UI offline without starting that schedule. The worker now also
+schedules a verified connection check after an offline account operation.
+It keeps the existing 1–32 second backoff and cancels pending checks on a
+service identity verification failure. The connection check runs Hello/Ping.
+Users can resubmit the interrupted account operation after verification.
+
+The new API 35 run stopped the same isolated onion host and requested a
+rotation challenge. Both DNS and TCP controls passed before and after the
+app reported the outage. The 26-second window contained 1,001 packets,
+zero socket drops and no cap hit. It contained zero onion DNS questions and
+zero service-port SYNs. Eight outbound SYNs remained unclassified across
+five endpoints in the guest-wide capture.
+
+The app verified the service automatically 168 seconds after the host
+controller reported both processes running. Its PID stayed the same and
+the test did not use the Retry button. Requesting a fresh challenge then
+rendered the puzzle within 10 seconds. During the restart period, an
+independent Windows probe bootstrapped Tor but failed to connect to the
+onion service. The controller's readiness timestamp measures process
+startup and Tor bootstrap, so the 168 seconds include any time the
+service took to become reachable.
+
+The offline build linked both Android ABIs. APK signature and 16 KiB ZIP
+alignment checks passed. The Windows host test command was
+`cargo test -p mestor-platform-probe --features account-qualification --locked --offline`
+with the QA public trust record configured. All 22 tests passed, including
+the two reconnect policy regressions. Local logs and guest capture are
+under `.validation/android-a2-reconnect/`.
+
+APK SHA-256 `C1D2F63E26B99EF3651F51B93DDB8179AC010592A1417198A04780EE3F335FAD`.

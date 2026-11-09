@@ -204,8 +204,8 @@ fn run(
                         else {
                             continue 'lifecycle;
                         };
-                        if cfg!(target_os = "android") && check_connection {
-                            retry.update(&result);
+                        if cfg!(target_os = "android") {
+                            retry.update(check_connection, &result);
                         }
                         #[cfg(target_os = "android")]
                         if events.is_current(activity) && let Some(bridge) = &notifications {
@@ -283,17 +283,18 @@ struct Reconnect {
 }
 
 impl Reconnect {
-    fn update(&mut self, result: &Result<View, Failure>) {
+    fn update(&mut self, check_connection: bool, result: &Result<View, Failure>) {
         use mestor_protocol::error::ErrorCode;
-        if matches!(
-            result,
-            Err(Failure::Offline | Failure::Server(ErrorCode::Busy | ErrorCode::Timeout))
-        ) {
-            self.failures = (self.failures + 1).min(6);
-            self.deadline =
-                Some(tokio::time::Instant::now() + Duration::from_secs(1 << (self.failures - 1)));
-        } else {
-            *self = Self::default();
+        match (check_connection, result) {
+            (_, Err(Failure::Offline))
+            | (true, Err(Failure::Server(ErrorCode::Busy | ErrorCode::Timeout))) => {
+                self.failures = (self.failures + 1).min(6);
+                self.deadline = Some(
+                    tokio::time::Instant::now() + Duration::from_secs(1 << (self.failures - 1)),
+                );
+            }
+            (true, _) | (_, Err(Failure::Trust)) => *self = Self::default(),
+            (false, _) => {}
         }
     }
 
@@ -636,5 +637,41 @@ fn render_chat(window: &AccountWindow, view: ChatView) {
             window.set_chat_history(ModelRc::from(Rc::new(VecModel::from(history))));
             window.set_page(Page::Chat);
         }
+    }
+}
+
+#[cfg(test)]
+mod reconnect_tests {
+    use super::*;
+
+    #[test]
+    fn account_outage_schedules_a_connection_check() {
+        let mut retry = Reconnect::default();
+        retry.update(false, &Err(Failure::Offline));
+        let first = retry.deadline.unwrap();
+
+        retry.update(false, &Ok(View::Welcome));
+        assert_eq!(retry.deadline, Some(first));
+
+        retry.update(true, &Err(Failure::Offline));
+        assert!(retry.deadline.unwrap() > first);
+
+        retry.update(true, &Ok(View::Online));
+        assert!(retry.deadline.is_none());
+        assert_eq!(retry.failures, 0);
+    }
+
+    #[test]
+    fn account_service_errors_keep_the_existing_schedule() {
+        use mestor_protocol::error::ErrorCode;
+        let mut retry = Reconnect::default();
+        retry.update(false, &Err(Failure::Server(ErrorCode::Busy)));
+        assert!(retry.deadline.is_none());
+
+        retry.update(true, &Err(Failure::Server(ErrorCode::Busy)));
+        assert!(retry.deadline.is_some());
+
+        retry.update(false, &Err(Failure::Trust));
+        assert!(retry.deadline.is_none());
     }
 }
