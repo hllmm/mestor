@@ -345,6 +345,26 @@ remains open. PCAP SHA-256
 `4EBAA5355052C96FABD33E211758B9120B4C8FCC4AAB3391C88B58AC4E72C9CC`;
 reports and stage epochs are under `.validation/r2-android-flows/`.
 
+#### Repeat the Android workflow capture
+
+Build the account qualification APK offline with the public trust
+record. Provision accounts with the `chat` instrumentation mode, then
+use the workflow modes in order. `r2-link` writes the exported link to
+`files/mestor-account-qa/r2-invitation-link` when it creates the
+app-private `r2-export-invitation` marker. `r2-import` reads the peer
+link from `files/mestor-account-qa/r2-peer-link`, saves it and sends the
+request. `r2-accept`, `r2-sync`, `r2-receive` and `r2-verify` cover
+acceptance, upload, receive and final history. `r2-replace` signs in
+after `pm clear org.mestor.probe` and commits a new device generation.
+
+Start `android-ip-capture` before the first mode, send the DNS and TCP
+controls, run the modes, send the controls again, stop the capture with
+`SIGINT`, and analyze with `inspect-synthetic-traffic.py
+--control-port 19848`. Pass every observed guest source with
+`--client`; record each stage window with `adb shell date +%s`. Raw
+artifacts belong under the ignored `.validation/r2-android-flows/`
+directory.
+
 #### Android device replacement and recovery capture
 
 Clearing the app data removed the device vault. Signing in with the
