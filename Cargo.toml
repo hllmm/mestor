@@ -6,3 +6,8 @@ exclude = [
     ".validation/upstream/libsignal",
 ]
 resolver = "3"
+
+[profile.alpha-candidate]
+inherits = "dev"
+opt-level = 2
+debug = 0

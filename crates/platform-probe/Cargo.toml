@@ -14,6 +14,7 @@ name = "mestor-platform-probe-ui"
 path = "src/main.rs"
 
 [features]
+alpha-candidate = ["messaging-qualification"]
 messaging-qualification = ["account-qualification", "mestor-server/registration-qualification"]
 account-qualification = ["network-qualification", "device-storage-qualification", "dep:zeroize", "dep:mestor-contacts", "dep:mestor-messaging"]
 device-storage-qualification = ["dep:mestor-authentication", "dep:mestor-protocol", "dep:jni"]

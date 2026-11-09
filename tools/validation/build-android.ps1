@@ -3,6 +3,7 @@ param(
     [switch]$DeviceStorageQualification,
     [switch]$AccountQualification,
     [switch]$MessagingQualification,
+    [switch]$OptimizedCandidate,
     [string]$TrustRecord,
     [switch]$Offline,
     [string]$SkiaArchiveDirectory
@@ -63,6 +64,8 @@ $previousAndroidJar = $env:ANDROID_JAR
 $previousRustFlags = $env:RUSTFLAGS
 $previousQaTrustRecord = $env:MESTOR_QA_TRUST_RECORD
 $previousSkiaBinariesUrl = $env:SKIA_BINARIES_URL
+$variant = if ($OptimizedCandidate) { 'alphaCandidate' } else { 'debug' }
+$assembleTask = if ($OptimizedCandidate) { 'assembleAlphaCandidate' } else { 'assembleDebug' }
 Push-Location $repoRoot
 try {
     $env:ANDROID_HOME = $sdkRoot
@@ -73,7 +76,7 @@ try {
     $env:ANDROID_JAR = $androidJar
     $env:RUSTFLAGS = (@($previousRustFlags, '-C link-arg=-Wl,-z,max-page-size=16384') -join ' ').Trim()
     # Rebuild before packaging; a failed build must never package older libraries.
-    $cargoArguments = @('ndk', '-t', 'arm64-v8a', '-t', 'x86_64', '--platform', '26', '-o', 'apps/android/android/src/main/jniLibs', 'build', '-p', 'mestor-platform-probe', '--lib', '--locked')
+    $cargoArguments = @('ndk', '-t', 'arm64-v8a', '-t', 'x86_64', '--platform', '26', '-o', (Join-Path $androidRoot "build/jniLibs/$variant"), 'build', '-p', 'mestor-platform-probe', '--lib', '--locked')
     $gradleArguments = @('-p', $androidRoot, '--no-daemon')
     if ($Offline) {
         # skia-bindings strips the file:// prefix and opens the remaining path.
@@ -82,7 +85,7 @@ try {
         # Refresh ZIP packaging so previous APK allocations are not carried forward.
         $gradleArguments += @('--offline', '--rerun-tasks')
     }
-    if ($NetworkQualification -or $AccountQualification -or $MessagingQualification) {
+    if ($NetworkQualification -or $AccountQualification -or $MessagingQualification -or $OptimizedCandidate) {
         if (-not $TrustRecord) { throw 'Network qualification requires an explicitly trusted public TrustRecord.' }
         $env:MESTOR_QA_TRUST_RECORD = (Resolve-Path -LiteralPath $TrustRecord).Path
         $cargoArguments += @('--features', 'network-qualification')
@@ -93,12 +96,14 @@ try {
     if ($AccountQualification) {
         $cargoArguments += @('--features', 'account-qualification')
     }
-    if ($MessagingQualification) {
+    if ($OptimizedCandidate) {
+        $cargoArguments += @('--features', 'alpha-candidate', '--profile', 'alpha-candidate')
+    } elseif ($MessagingQualification) {
         $cargoArguments += @('--features', 'messaging-qualification')
     }
     & cargo @cargoArguments
     if ($LASTEXITCODE -ne 0) { throw "Android native build failed: $LASTEXITCODE" }
-    & (Join-Path $androidRoot 'gradlew.bat') @gradleArguments assembleDebug
+    & (Join-Path $androidRoot 'gradlew.bat') @gradleArguments $assembleTask
     if ($LASTEXITCODE -ne 0) { throw "Android APK packaging failed: $LASTEXITCODE" }
 } finally {
     $env:ANDROID_HOME = $previousAndroidHome

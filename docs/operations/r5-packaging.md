@@ -8,6 +8,35 @@ record is public configuration embedded in both clients.
 The release profiles intentionally reject the qualification features.
 An account-enabled production build, the corresponding source and
 complete dependency notices, and target acceptance are release gates.
+
+## Private optimized alpha candidate
+
+The `alpha-candidate` Cargo profile optimizes the account and messaging
+qualification code while retaining debug assertions and the explicit QA
+trust requirement. The candidate uses its own Windows state directory
+`mestor-account-candidate` and Android app ID `org.mestor.probe.candidate`.
+Android signs the candidate with the local debug signer. The package
+manifest identifies the candidate as private and records its profile,
+revision, lockfile, trust record and artifact hashes.
+
+```powershell
+tools/validation/package-qualification.ps1 -OptimizedCandidate `
+    -TrustRecord '<trusted public QA record>' -Output '<fresh output directory>'
+```
+
+The same `-Offline` and `-SkiaArchiveDirectory` parameters apply. Android
+Studio exposes `alphaCandidate` and `debug` as separate variants. The
+build helper stages native libraries under `build/jniLibs/alphaCandidate`
+or `build/jniLibs/debug`, and each variant checks its own two ABIs. The
+production `release` variant is disabled pending the account and
+distribution gates. [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html)
+and [Android build variants](https://developer.android.com/build/build-variants).
+
+Build the matching private Linux account server with
+`cargo build -p mestor-server --features registration-qualification --profile alpha-candidate --locked`.
+It uses the existing private account setup commands and needs a matching
+QA trust record. Keep this server and its credentials in the isolated
+qualification environment.
 [Dependency adoption and distribution record](../architecture/dependencies.md).
 
 ## Build and verify

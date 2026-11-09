@@ -124,10 +124,15 @@ impl<P: DeviceProtector> AccountClient<P> {
         let onion =
             OnionService::new(trust.hostname(), trust.port()).map_err(|_| Failure::Trust)?;
         let endpoint = ClientEndpoint::new(trust).map_err(|_| Failure::Trust)?;
+        let state_directory = if cfg!(feature = "alpha-candidate") {
+            "mestor-account-candidate"
+        } else {
+            "mestor-account-qa"
+        };
         let root = parent
             .canonicalize()
             .map_err(|_| Failure::Local)?
-            .join("mestor-account-qa");
+            .join(state_directory);
         check_creation_policy().map_err(|_| Failure::Local)?;
         mestor_embedded_tor::prepare_storage_root(&root).map_err(|_| Failure::Local)?;
         revision::accept(&root.join("trust.sqlite"), endpoint.trust(), BUNDLE)

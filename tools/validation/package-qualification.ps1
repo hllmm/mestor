@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$TrustRecord,
     [Parameter(Mandatory)][string]$Output,
+    [switch]$OptimizedCandidate,
     [switch]$Offline,
     [string]$SkiaArchiveDirectory
 )
@@ -19,7 +20,14 @@ $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALA
 $buildTools = Join-Path $sdk 'build-tools/35.0.0'
 $zipalign = (Resolve-Path -LiteralPath (Join-Path $buildTools 'zipalign.exe')).Path
 $apksigner = (Resolve-Path -LiteralPath (Join-Path $buildTools 'apksigner.bat')).Path
+$aapt2 = (Resolve-Path -LiteralPath (Join-Path $buildTools 'aapt2.exe')).Path
 $previousTrust = $env:MESTOR_QA_TRUST_RECORD
+$profile = if ($OptimizedCandidate) { 'alpha-candidate' } else { 'dev' }
+$features = if ($OptimizedCandidate) { 'alpha-candidate' } else { 'messaging-qualification' }
+$variant = if ($OptimizedCandidate) { 'alphaCandidate' } else { 'debug' }
+$scope = if ($OptimizedCandidate) { 'Private optimized alpha candidate' } else { 'Private debug qualification' }
+$packageSuffix = if ($OptimizedCandidate) { 'candidate' } else { 'qualification' }
+$expectedAndroidId = if ($OptimizedCandidate) { 'org.mestor.probe.candidate' } else { 'org.mestor.probe' }
 
 Push-Location $repo
 try {
@@ -33,7 +41,7 @@ try {
     $env:MESTOR_QA_TRUST_RECORD = $trust
 
     $windowsArguments = @('build', '-p', 'mestor-platform-probe', '--bin', 'mestor-platform-probe-ui',
-        '--features', 'messaging-qualification', '--locked', '--message-format=json-render-diagnostics')
+        '--features', $features, '--profile', $profile, '--locked', '--message-format=json-render-diagnostics')
     if ($Offline) { $windowsArguments += '--offline' }
     $windowsBuild = & cargo @windowsArguments
     if ($LASTEXITCODE -ne 0) { throw 'Windows qualification build failed.' }
@@ -45,8 +53,21 @@ try {
     }
 
     & (Join-Path $PSScriptRoot 'build-android.ps1') -MessagingQualification -TrustRecord $trust `
-        -Offline:$Offline -SkiaArchiveDirectory $skiaPath
-    $apk = (Resolve-Path -LiteralPath 'apps/android/android/build/outputs/apk/debug/mestor-platform-probe-debug.apk').Path
+        -OptimizedCandidate:$OptimizedCandidate -Offline:$Offline -SkiaArchiveDirectory $skiaPath
+    $apk = (Resolve-Path -LiteralPath "apps/android/android/build/outputs/apk/$variant/mestor-platform-probe-$variant.apk").Path
+    $androidId = & $aapt2 dump packagename $apk
+    if ($LASTEXITCODE -ne 0 -or $androidId -cne $expectedAndroidId) {
+        throw 'APK application ID does not match the selected variant.'
+    }
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($apk)
+    try {
+        foreach ($abi in 'arm64-v8a', 'x86_64') {
+            $library = $archive.GetEntry("lib/$abi/libmestor_platform_probe.so")
+            if (!$library -or !$library.Length) { throw "APK is missing the $abi native library." }
+        }
+    } finally {
+        $archive.Dispose()
+    }
     & $zipalign -c -P 16 4 $apk
     if ($LASTEXITCODE -ne 0) { throw 'APK alignment check failed.' }
     & $apksigner verify --verbose $apk
@@ -59,8 +80,8 @@ try {
         throw 'The source state, lockfile or trust record changed during packaging.'
     }
     $null = New-Item -ItemType Directory -Path $outputPath
-    $windowsZip = Join-Path $outputPath 'mestor-windows-qualification.zip'
-    $androidApk = Join-Path $outputPath 'mestor-android-qualification.apk'
+    $windowsZip = Join-Path $outputPath "mestor-windows-$packageSuffix.zip"
+    $androidApk = Join-Path $outputPath "mestor-android-$packageSuffix.apk"
     Compress-Archive -LiteralPath $executables[0] -DestinationPath $windowsZip
     Copy-Item -LiteralPath $apk -Destination $androidApk
     $files = foreach ($path in $windowsZip, $androidApk) {
@@ -68,7 +89,9 @@ try {
         [ordered]@{ file = $file.Name; bytes = $file.Length; sha256 = (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant() }
     }
     [ordered]@{
-        scope = 'Private debug qualification'
+        scope = $scope
+        cargoProfile = $profile
+        androidApplicationId = $androidId
         revision = $revision
         offline = [bool]$Offline
         cargoLockSha256 = $lockHash.ToLowerInvariant()
@@ -77,7 +100,7 @@ try {
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $outputPath 'artifacts.json')
     $files | ForEach-Object { "$($_.sha256)  $($_.file)" } |
         Set-Content -LiteralPath (Join-Path $outputPath 'SHA256SUMS')
-    Write-Output "Private debug packages saved under $outputPath"
+    Write-Output "$scope packages saved under $outputPath"
 } finally {
     $env:MESTOR_QA_TRUST_RECORD = $previousTrust
     Pop-Location
