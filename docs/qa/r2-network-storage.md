@@ -119,6 +119,9 @@ temporarily disabled: ADB start, Python IPv6 loopback and the prior recovery
 binary passed; the current source rebuilt with `-j 2` and the recovery test
 passed in 3.28 seconds. The adapter was restored to `Up`. This identifies
 the Npcap Loopback Adapter as the observed loopback blocker for ADB, Python
-and Rust in this environment. The Android workflow has not yet been rerun in
-that state. R2 remains open for full-workflow attribution, onion
-DNS/no-fallback proof and Android capture.
+and Rust in this environment. Android sessions rerun with the adapter
+disabled still stalled at WHPX before ADB; stale headless emulator locks
+were cleared and a Pixel 2/API 35 AVD was prepared but not qualified. The
+sessions were terminated and the adapter restored to `Up`. R2 remains open
+for full-workflow attribution, onion DNS/no-fallback proof and Android
+capture.
