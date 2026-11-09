@@ -66,6 +66,32 @@ Skia archive template to the native build script. Retain the verified
 archive files and prepare Cargo sources through the existing cache or
 the vendored source staging procedure. [Offline source staging](distribution.md#offline-source-staging-rehearsal).
 
+### Offline rebuild evidence
+
+The exported source tree at `7e1efb1` built the Windows x64
+qualification executable and both Android qualification libraries
+with a fresh Cargo target directory per platform and an empty Cargo
+home backed by the vendored source configuration. Android's Skia
+logs show local archive loads for both ABIs. Offline Gradle assembled
+the debug APK, which passed signature and 16 KiB alignment checks.
+The Windows ZIP contains the x64 executable.
+
+| Vendored source build artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Windows qualification ZIP | 23,183,580 | `0d5e9409ac8fcafc7140689eb038cb041ec28dca1786719d366965e9b196de11` |
+| Android qualification APK | 142,822,836 | `f29d2c4b9bbe17071c5eeba4d510045c059ed78693fd72dcfff263481393e375` |
+
+The packaging entry point at `c74dbf1` also completed with
+`-Offline`. The initial incremental Gradle run retained a large
+ZIP gap. Forcing Gradle task execution reduced the APK from
+219,621,064 to 142,650,804 bytes. Every ZIP member's payload
+matched byte-for-byte. The offline manifest is in
+`.validation/r5-packages/qualification-offline-verified`.
+The vendored-build artifacts and logs are under
+`.validation/r5-windows-offline` and `.validation/r5-android-offline`.
+The hashes identify each run. The vendored tree and the checkout
+used different build paths.
+
 ## Install for private QA
 
 On Windows x64, extract the verified ZIP into a fresh user-owned

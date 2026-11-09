@@ -103,10 +103,15 @@ protocol suite passed 24 tests. The Windows release server shell
 linked and returned its CLI help. The staging tree and logs are
 under `.validation/r5-source-stage`.
 
-This rehearsal covers Cargo source resolution and the Windows
-protocol and server shell. The Android toolchain and native-source
-closure, a complete source rebuild of the packaged clients, and the
-final distribution archive remain separate checks.
+The same staged tree then built the Windows x64 and both Android
+debug qualification clients from fresh Cargo target directories.
+The Android build used the preinstalled NDK, the verified local
+Skia archives and a prepared Gradle cache. Cargo and Gradle ran
+in offline mode. Both output archives passed package checks.
+[Offline client rebuild evidence](r5-packaging.md#offline-rebuild-evidence).
+
+The native Skia source rebuild, a self-contained toolchain and cache
+bundle, and the final distribution archive remain separate checks.
 
 ## Required before an alpha binary is distributed
 

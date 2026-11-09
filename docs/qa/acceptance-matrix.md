@@ -12,6 +12,7 @@ result, and redacted evidence path. Keep the earlier rows for comparison.
 | --- | --- |
 | `1433519`, `088a64a` | `3e33c690e11b9eea49e0e4bb0ce8265436142c8f` |
 | `8c0cdfc`, `368585e`, `3e6c1a7`, `dcf26b4`, `854c160`, `2d71e72`, `7c821da`, `7ceb616`, `f40a08d`, `08b20f4` | `047d16345d19cdca3834ac2b1cbf84ff885c464e` |
+| `7e1efb1`, `c74dbf1` | `047d16345d19cdca3834ac2b1cbf84ff885c464e` |
 
 The private client packages were rebuilt from
 `7c821dae41e349263af5f31e57f44a08d8cfdc1a` with Cargo.lock SHA-256
@@ -95,3 +96,12 @@ cargo test --workspace --features mestor-platform-probe/messaging-qualification 
 ```
 
 The workspace log is `.validation/r6-recheck/windows.log`.
+
+The vendored source at `7e1efb1` built the Windows x64 client and
+the two Android ABIs using fresh Cargo target directories. Six
+Windows library tests passed against the staged source. The Android
+signature and alignment passed. The packaging entry point at
+`c74dbf1` also produced both debug packages in offline mode.
+These checks cover artifact generation. Installation and live
+workflows on release candidates remain open.
+[Offline commands, artifact hashes and evidence](../operations/r5-packaging.md#offline-rebuild-evidence).

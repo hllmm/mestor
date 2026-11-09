@@ -41,3 +41,17 @@ The download URLs, archive members and individual static-file
 hashes are in `.validation/r5-license-sources/skia-native/provenance.json`.
 The same directory holds the object lists and the pinned Skia
 `DEPS` file.
+
+## Source staging
+
+The local source stage contains the pinned Skia tree and seven exact
+component source archives for Expat, FreeType, libjpeg-turbo, libpng,
+Wuffs, zlib and VulkanMemoryAllocator. License and notice files inside
+each archive matched the previously collected bytes. The source URLs,
+commits and archive hashes are in
+`.validation/r5-native-source-stage/manifest.json`.
+
+The clean Android client rebuild consumed the two verified prebuilt
+archives over local `file://` paths. It did not rebuild Skia from
+these staged sources. Reproducing the prebuilt native inputs and
+confirming the upstream NDK and other build inputs remain open.
