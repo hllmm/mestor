@@ -384,7 +384,40 @@ in the whole capture and in the replacement window.
 This covers device replacement with recovery-scoped ownership-backup
 retrieval. The native client exposes change-password but no
 recovery-code reset screen, so that route is not reachable from this
-build. Lost-password reset, chat re-delivery and per-process attribution
-remain open. PCAP SHA-256
+build. Lost-password reset and chat re-delivery remain open.
+
+#### Per-process attribution
+
+A 0.5-second sampler (`tools/qa/android-uid-sockets.sh`) read
+`/proc/net/tcp` and `/proc/net/tcp6` for 320 samples while the app held
+a signed-in session. The app UID is 10209
+(`u0_a209`). Relay endpoints came from the cached consensus; the same
+window had a guest packet capture with DNS and TCP controls.
+
+The app UID owned 402 sampled socket rows. Every one was an established
+connection to one of two cached-consensus relays
+(`135.148.103.15:8443` and `87.106.235.75:9001`), each present in 201
+samples. The app UID had no socket on the service port and no public
+non-relay endpoint. The only non-app public socket belonged to system
+UID 10143 and reached a Google IPv6 HTTPS endpoint.
+
+| Check | Result |
+| --- | --- |
+| App-UID public remote endpoints | 2, both cached-consensus relays |
+| App-UID sockets on service port 9847 | 0 |
+| App-UID public non-relay sockets | 0 |
+| Packet capture | 463 packets, zero drops |
+| Client SYNs | 2 relay, 2 control, 2 Google platform |
+| Onion DNS questions / service-port SYNs | 0 / 0 |
+
+The two Google SYNs carried `android-context-data.googleapis.com` and
+`voilatile-pa.googleapis.com` and match the non-app system sockets, not
+the app UID. `/proc/net/tcp` covers TCP only, so UDP and DNS
+attribution still come from the packet decoder. The sampler can miss
+short-lived sockets, and this run held one signed-in session without
+chat. PCAP SHA-256
+`87F53D05B1750F7E77A7DAE8176C108AB50355260A99B4447B8896CB27536B8F`;
+samples, reports and stage epochs are under
+`.validation/r2-android-flows/`. PCAP SHA-256
 `211DE5929B1139A47DCE5E076F4DD9966DDEED04D970DDDC93749A0F130D1F55`;
 reports and stage epochs are under `.validation/r2-android-flows/`.
