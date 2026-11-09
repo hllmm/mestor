@@ -95,12 +95,18 @@ alongside the signed APK hash. The signed APK is the final byte
 sequence for distribution. [Android APK signing](https://developer.android.com/tools/apksigner)
 and [16 KiB alignment](https://developer.android.com/tools/zipalign).
 
-The local rehearsal aligned and signed a disposable copy of the debug
-APK with a temporary test key stored outside the repository. Signature
-and alignment verification passed. The separate unsigned Gradle
-release assembly rehearsal reached the Java worker and timed out on
-Windows loopback. Production signing and release installation remain
-open. Raw logs are under `.validation/r5-packages`.
+After Windows loopback recovered, a fresh Gradle project assembled the
+unsigned release APK with the existing qualification native libraries.
+The first offline run lacked `lint-gradle 31.7.3`. After it was fetched,
+`assembleRelease --offline --rerun-tasks` passed. Both packaged native
+libraries matched the debug qualification APK byte-for-byte.
+
+The unsigned APK was aligned and signed with a disposable key outside
+the checkout. Signature and 16 KiB alignment checks passed, and the
+APK signer fingerprint matched the exported test certificate. The key
+and signed rehearsal copy were removed. The application still needs a
+production account/messaging build and release signing. The unsigned
+rehearsal and logs are in `.validation/r5-release-assembly-rehearsal`.
 
 ## License and source inventory
 
@@ -108,12 +114,16 @@ Run `tools/validation/collect-distribution-inventory.ps1` against the
 same checkout. It generates the package inventory, collected license
 texts and preliminary third-party notices keyed by the lockfile hash.
 The current run listed 649 packages and 101 without local top-level
-texts. The follow-up retrieved verified upstream root texts for 61 of
-those packages. [Source and notice preparation](distribution.md).
+texts. The follow-up retrieved upstream license-text candidates for
+98 of those packages. [Source and notice preparation](distribution.md).
 Complete the remaining package texts and nested notices, review the
 exact Android Skia binaries and native notices, and assemble the
 corresponding source bundle before external distribution.
 [Tracked dependency decisions](../architecture/dependencies.md).
+
+The offline source rehearsal passed 24 protocol tests and built the
+Windows release TLS shell from the vendored tree.
+[Reproduction and remaining source checks](distribution.md#offline-source-staging-rehearsal).
 
 The [Linux TLS shell runbook](r5-linux-operations.md) covers non-root
 systemd installation, storage, backups and rollback.

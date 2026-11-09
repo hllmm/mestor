@@ -29,7 +29,7 @@ texts in the published crate. For these rows, `registryVcsCandidate`
 records the Git commit, repository-relative crate path and dirty marker
 reported by Cargo's packaged metadata when available. The candidate
 narrows the search. Verify it against the upstream repository and the
-published crate before using its notices. [Cargo packaging metadata](https://doc.rust-lang.org/cargo/CHANGELOG.html).
+published crate before using its notices. [Cargo packaging metadata](https://doc.rust-lang.org/cargo/commands/cargo-package.html#cargo-vcs-info-json-format).
 
 For 45 Arti packages, each published `Cargo.toml.orig` matched the
 manifest blob at commit `7c038125baef924a4bf287429c192c5af606f79c`.
@@ -41,10 +41,72 @@ root-text archives are in `.validation/r5-license-sources`.
 [Arti source at the pinned commit](https://gitlab.torproject.org/tpo/core/arti/-/tree/7c038125baef924a4bf287429c192c5af606f79c)
 and [windows-rs upstream](https://github.com/microsoft/windows-rs).
 
-This supplies upstream root texts for 61 of the 101 gaps. The local
-crate collector still reports its original 101 omissions. The
-remaining 40 packages, nested notices, native assets and the full
-corresponding source require separate review.
+The follow-up archived candidate texts for 37 more packages across
+24 exact upstream revisions. The two older gl-rs packages omit the
+repository-relative path in Cargo metadata. Their original manifests
+matched at `gl_generator/Cargo.toml` and `khronos_api/Cargo.toml` at
+their respective declared commits. The `skia-bindings` metadata marks
+its worktree dirty. Its original manifest and 53 other tracked
+package files matched the declared commit byte-for-byte. The
+published crate also contains the generated `bindings_docs.rs`.
+The per-package decisions, archive hashes and remaining exceptions
+are under `.validation/r5-license-sources/remaining/notice-review-final.json`.
+
+The review has upstream license-text candidates for **98 of 101**
+gaps. The local crate collector still reports its 101 omissions.
+Three package-specific cases remain:
+
+- `hpke-rs 0.7.0` and `hpke-rs-crypto 0.7.0` declare MPL-2.0 and
+  their original manifests match the exact libcrux commit. The
+  applicable MPL notice was absent from those subtrees. The local
+  review includes Mozilla's canonical text. The libcrux root's
+  Apache/MIT texts do not resolve the HPKE attribution.
+  [Mozilla Public License 2.0](https://www.mozilla.org/en-US/MPL/2.0/).
+- `void 1.0.2` predates Cargo VCS metadata. Five published files
+  matched the upstream version tag at
+  `ab2f4dbb7c95c144ccba2fa8afd11e155aa91133`, which declares MIT.
+  The matching tree contains no full MIT notice with attribution.
+  [Upstream tag](https://github.com/reem/rust-void/tree/1.0.2).
+
+Nested notices and native coverage still need review before assembling
+the final notice bundle. [Android native provenance](android-native-provenance.md).
+
+## Offline source staging rehearsal
+
+On Windows x64, a `git archive` of `7e1efb1` supplied the project
+source tree. The staged `Cargo.lock` matched the tracked Git blob
+after applying the checkout's line-ending rules. The build used
+Rust 1.98.1 in the x64 MSVC developer shell.
+
+From the extracted tree, vendor the pinned workspace dependencies and
+use Cargo's generated source configuration. Use a separate empty
+Cargo home for the verification commands.
+
+```powershell
+New-Item -ItemType Directory -Force .cargo | Out-Null
+cargo vendor --locked --offline --versioned-dirs vendor > .cargo/config.toml
+$previousCargo = $env:CARGO_HOME
+$env:CARGO_HOME = (New-Item -ItemType Directory '<fresh Cargo home>').FullName
+try {
+    cargo metadata --locked --offline --format-version 1 > offline-metadata.json
+    cargo test -p mestor-protocol --locked --offline
+    cargo build -p mestor-server --release --locked --offline
+    & target/release/mestor-server.exe --help
+} finally {
+    $env:CARGO_HOME = $previousCargo
+}
+```
+
+The staging run copied 924 dependency directories and resolved
+933 packages including the nine workspace members. The offline
+protocol suite passed 24 tests. The Windows release server shell
+linked and returned its CLI help. The staging tree and logs are
+under `.validation/r5-source-stage`.
+
+This rehearsal covers Cargo source resolution and the Windows
+protocol and server shell. The Android toolchain and native-source
+closure, a complete source rebuild of the packaged clients, and the
+final distribution archive remain separate checks.
 
 ## Required before an alpha binary is distributed
 
