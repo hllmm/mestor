@@ -324,7 +324,9 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   checks are recorded. The source rehearsal built the Windows TLS
   shell and both debug clients offline from vendored inputs and verified
   local Android Skia binaries. Upstream license-text candidates cover 98
-  of 101 local omissions. The production release profiles, complete
+  of 101 local omissions. The Android Skia archives match the upstream
+  release digests, and the r26c/r26d cpu-features source and notice bytes
+  match across both revisions. The production release profiles, complete
   notices and installed VPS service remain open.
   [Client packages](../../operations/r5-packaging.md) and
   [Linux operations](../../operations/r5-linux-operations.md).
