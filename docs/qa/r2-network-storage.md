@@ -109,6 +109,12 @@ The Windows account UI did not reach `Tor connected · service verified`
 after its initial attempt and an explicit Retry. Its capture therefore does
 not cover registration, login or search. Pixel 8 stalls before ADB with both
 WHPX and `-accel off`; the resulting 24-byte PCAP files are headers only and
-are not runtime evidence. R2 remains open for full-workflow attribution,
-onion DNS/no-fallback proof, and Android capture. The earlier storage scans
-are unchanged.
+are not runtime evidence. A separate Pixel 2 AVD left Pixel 8 untouched but
+API 37 still requested 4 GiB, and the ADB server repeatedly failed
+`127.0.0.1:5037`; one foreground start briefly accepted a client before
+failing again. The Windows recovery fixture rerun on the prior test binary
+still timed out before artifact assertions, and the current MSVC rebuild
+failed in `cc-rs` although `cl.exe` and a minimal flag check passed. These
+are environment blockers, not application passes. R2 remains open for
+full-workflow attribution, onion DNS/no-fallback proof, Android capture and
+the Windows recovery scan. The earlier storage scans are unchanged.
