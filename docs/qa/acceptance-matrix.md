@@ -11,7 +11,7 @@ result, and redacted evidence path. Keep the earlier rows for comparison.
 | Evidence revision | Workspace Cargo.lock Git blob |
 | --- | --- |
 | `1433519`, `088a64a` | `3e33c690e11b9eea49e0e4bb0ce8265436142c8f` |
-| `8c0cdfc`, `368585e`, `3e6c1a7`, `dcf26b4`, `854c160`, `2d71e72`, `7c821da`, `7ceb616`, `f40a08d` | `047d16345d19cdca3834ac2b1cbf84ff885c464e` |
+| `8c0cdfc`, `368585e`, `3e6c1a7`, `dcf26b4`, `854c160`, `2d71e72`, `7c821da`, `7ceb616`, `f40a08d`, `08b20f4` | `047d16345d19cdca3834ac2b1cbf84ff885c464e` |
 
 The private client packages were rebuilt from
 `7c821dae41e349263af5f31e57f44a08d8cfdc1a` with Cargo.lock SHA-256
@@ -30,12 +30,12 @@ Each evidence link includes the associated test or reproduction steps.
 | 5–7, 9 | `7c821da`, `7ceb616` automated WSL2; `1433519` Windows manual and Android emulator; `dcf26b4` artifact inspection | Correct password signs in, wrong password fails, exact search respects visibility, synthetic password stays out of inspected artifacts | Host login and directory checks exercised. `7ceb616` proved exact 1,024-byte UTF-8 handling across enrollment, login, change and reset. Canary checks covered the named TLS, storage and log artifacts. Full workflow packet attribution remains open. [Password contract](../protocol/registration.md), [native accounts](networking/a9-native-accounts.md) and [R2](r2-network-storage.md). |
 | 8, 22 | `368585e`, `7c821da` automated host; `1433519` Windows and Android emulator | Preserve account identity during healthy handoff, fence the old device, detect substituted keys, recover within the lost-device policy | Native account handoff preserved ownership and rejected a corrupt backup. Host messaging fixtures exercised generation fencing and verified contact continuity. Native messaging handoff on installed release candidates remains open. [Native account handoff](networking/a9-native-accounts.md), [messaging handoff](../protocol/messaging-handoff.md) and [lost-device policy](../protocol/messaging-recovery.md). |
 | 10–19 | `8c0cdfc` Windows automated live TLS fixture and Android emulator; `7c821da` automated WSL2 | Invite, accept or reject, send encrypted text, retain pending messages across restart, ACK once, and fence revoked routes | Signal, server restart, offline delivery, replay and block fixtures exercised. Android debug reopened its chat store and retained the privacy setting. End-to-end Windows to Android messaging on installed release artifacts remains open. [Native chat](m4-native-chat.md) and [R3](r3-abuse.md). |
-| 20–21 | `dcf26b4` Windows and Linux artifact inspection; `c426cc3` Windows recovery retest | Server artifacts contain ciphertext and exclude synthetic plaintext, private keys and tested bearer values | Captured exact ciphertext and scanned the named database, WAL, logs and protected client artifacts. The Windows recovery fixture passed after temporarily disabling the Npcap Loopback Adapter; the adapter was restored. [R2](r2-network-storage.md). |
+| 20–21 | `dcf26b4` Windows and Linux artifact inspection; `08b20f4` Windows workspace rerun | Server artifacts contain ciphertext and exclude synthetic plaintext, private keys and tested bearer values | Captured exact ciphertext and scanned the named database, WAL, logs and protected client artifacts. The Windows recovery fixture passed with the accepted Npcap adapter state. [R2](r2-network-storage.md). |
 | 23–24, 30 | `854c160`, `2d71e72`, `7c821da` automated WSL2 | Enforce retention, bounded admission, queues and quotas, and roll back full-disk writes | Quota, expiry, concurrency and `SQLITE_FULL` fixtures exercised. Local load used 25, 50 and 75 accounts. Target VPS load remains open. [Abuse checks](r3-abuse.md) and [R4](r4-resources.md). |
 | 25 | `1433519` Windows manual; `7c821da` Windows package verification | Run the installed Windows client with embedded Tor | Earlier private client reached the onion service. The new debug ZIP contains the EXE and matches its manifest. Launch and reconnect checks for that package remain open. [Native accounts](networking/a9-native-accounts.md) and [packaging](../operations/r5-packaging.md). |
 | 26 | Deferred | Linux client with embedded Tor | Deferred for the first alpha. Linux server deployment is a separate requirement. |
 | 27, 29 | `3e6c1a7` Android x86-64 API 37 emulator; `7c821da` APK verification | Run with embedded Tor and recover from suspend, process reclaim and connectivity changes | Private emulator tests exercised Doze, airplane mode, Wi-Fi restoration, and permission granted and denied. The fresh debug APK passed signature and alignment checks. Physical ARM64 and release APK runtime remain open. [Android lifecycle](r1-android-lifecycle.md) and [packaging](../operations/r5-packaging.md). |
-| 28 | `dcf26b4` Windows socket sampling and Android emulator packet capture; `f40a08d` Windows Npcap and Arti probe | Attribute Tor traffic and verify no onion DNS or direct app fallback | Npcap DNS/TCP controls passed. Two live Hello/Ping captures had zero onion DNS and service-port SYNs but 22/36 unclassified host SYNs. The account UI failed to connect, Android still stalled at WHPX with the loopback adapter disabled, and socket self-checks were unstable. Inconclusive. [R2](r2-network-storage.md). |
+| 28 | `f40a08d` Windows Npcap and Arti probe; `08b20f4` Windows headless outage recheck | Attribute Tor traffic and verify no onion DNS or direct app fallback | Npcap DNS/TCP controls passed. Two live Hello/Ping captures had zero onion DNS and service-port SYNs but 22/36 unclassified host SYNs. The outage recheck found zero accepts on the actual application port with IPv4 and IPv6 controls. Full-workflow Windows attribution and Android capture remain open. [R2](r2-network-storage.md). |
 | Deployment and recovery | `7c821da` Windows build and signing-tool rehearsal, WSL2 local operations | Produce approved signed packages and restore a deployed non-root onion service | Debug packages and disposable APK signing verified. SQLite migrated from 1 to 8 and restored a WAL snapshot. Systemd syntax and copied onion key files checked. Release profiles, full notices and live VPS recovery remain open. [Linux operations](../operations/r5-linux-operations.md) and [packaging](../operations/r5-packaging.md). |
 
 ## Baseline commands
@@ -82,3 +82,16 @@ and pause/resume state. Local packaging evidence is
 static checks are in `.validation/r6-acceptance/windows-lib.log` and
 `.validation/r6-acceptance/android-apk.log`. Linux host results are in
 `.validation/r6-acceptance/linux.log`.
+
+At `08b20f4`, the Windows workspace rerun passed 168 tests with two
+opt-in tests ignored. The accepted Npcap loopback adapter state was
+in effect. This also reran the exact UTF-8 and recovery artifact
+fixtures. Use the same public QA record in the developer shell.
+
+```powershell
+$env:MESTOR_QA_TRUST_RECORD = (Resolve-Path '<public QA record.json>').Path
+$env:RUST_TEST_THREADS = '1'
+cargo test --workspace --features mestor-platform-probe/messaging-qualification --locked --offline -j 2
+```
+
+The workspace log is `.validation/r6-recheck/windows.log`.

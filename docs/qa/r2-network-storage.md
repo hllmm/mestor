@@ -125,3 +125,32 @@ ADB, Python IPv6 and the recovery test pass in that state. Android sessions
 with the adapter disabled still stalled at WHPX before ADB, including a
 Pixel 2/API 35 AVD; stale headless locks were cleared. R2 remains open for
 full-workflow attribution, onion DNS/no-fallback proof and Android capture.
+
+### Windows transport recheck with the accepted adapter state
+
+ADB enumeration answered but listed no device. The Windows headless
+probe verified two TLS exchanges against the existing private WSL
+onion service before the outage and two after restarting that same
+identity. The probe used the same private Arti cache across processes.
+
+| Window | Socket samples | Verified TLS exchanges | Maximum remote TCP sockets | Maximum loopback / service-port TCP sockets |
+| --- | ---: | ---: | ---: | ---: |
+| Before outage | 63 | 2 | 2 | 0 / 0 |
+| During outage | 95 | 0 | 2 | 0 / 0 |
+| After restart | 62 | 2 | 2 | 0 / 0 |
+
+During the outage, the probe bootstrapped Arti and returned `Connect`.
+Listeners on the actual application port 9847 accepted a positive
+control on IPv4 and IPv6 before and after the probe. They recorded zero
+accepts during the probe. The first attempt could not bind immediately
+after stopping the WSL host. The recheck waited for WSL forwarding to
+release the port before starting the probe.
+
+Reproduce the sequence with the [Linux test host](networking/a2-linux-server.md)
+and the socket observer above. Verify Hello/Ping, stop the owned host,
+wait for the port to become available on both families, validate both
+listeners and run the headless probe with its warm cache. Restart the
+same host and verify Hello/Ping again. Local scripts and logs are under
+`.validation/a2-windows-recheck-final`. This covers the Windows
+transport outage scenario. Android and the full application workflow
+still need packet-level attribution.
