@@ -305,9 +305,10 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   ownership-backup retrieval, again with zero onion DNS and service-port
   SYNs. A fifth run attributed the app UID's only public TCP peers to
   cached-consensus relays and found no service-port socket; system UIDs
-  owned the Google endpoints. R2 evidence covers every flow the native
-  clients expose. The absent recovery-code reset screen is an A7/A9
-  integration limitation, not an inspection gap. [R2 evidence and capture procedure](../../qa/r2-network-storage.md#per-process-attribution).
+  owned the Google endpoints. R2 evidence covers the flows exposed in the
+  captured qualification build. A later native recovery-code reset
+  passed a separate API 35 UI test. [R2 evidence and capture procedure](../../qa/r2-network-storage.md#per-process-attribution),
+  [native account recovery](../../protocol/recovery.md#native-account-screens).
 - [x] **R3 — Abuse and malformed-input testing.** Add serialization/parser fuzz targets, registration/login/search/invitation/mailbox resource tests, bounded queue saturation, disk-full behavior, replay/downgrade tests, and concurrency/crash suites. Avoid IP-based identity assumptions over Tor.
   Both frame fuzz targets completed 100,000 AddressSanitizer iterations.
   The server and client preserved state when SQLite ran out of pages,

@@ -383,9 +383,8 @@ unclassified SYNs, zero onion DNS questions and zero service-port SYNs
 in the whole capture and in the replacement window.
 
 This covers device replacement with recovery-scoped ownership-backup
-retrieval. The native client exposes change-password but no
-recovery-code reset screen, so that route is not reachable from this
-build. Chat re-delivery is a separate native-flow check.
+retrieval. The capture predates the native recovery-code reset screen.
+That screen and chat re-delivery have separate native-flow checks.
 
 #### Per-process attribution
 

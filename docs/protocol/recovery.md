@@ -168,3 +168,40 @@ Windows also verified retired-slot removal with DPAPI. Windows passed 92
 default and 122 qualification tests. Ubuntu on WSL2 passed 65 default and
 89 qualification tests and linked the default release server. Clippy passed
 on both hosts and the Android authentication adapter for ARM64 and x86-64.
+
+### Native account screens
+
+On the active device, open **Set up a recovery code** in Account settings
+and enter the current password. Save the account ID and displayed code
+with the trusted service details, then activate the code. The code is
+available for explicit clipboard copy while this form is open. The app
+clears the draft when the form closes or the account locks.
+
+On the sign-in screen, choose **Reset password with a recovery code**.
+Enter the saved account ID, code and new password. A successful reset
+activates the current device and returns to sign-in. Conversation history
+uses the separate messaging recovery flow.
+
+Before sending Reset Commit, the native client protects the new device
+seed in the platform vault and journals its public key in `pending_resets`.
+The existing slot stays mapped until a receipt confirms the reset. A lost
+reply triggers one receipt attempt on a fresh verified connection. After
+a process interruption, a device-scoped sign-in with the pending key can
+confirm the reset and update the slot mapping. A prior local slot can
+still be used if the pending key receives recovery scope. The code and
+password are absent from the slot journal.
+
+The Android API 35 x86-64 emulator passed the `recovery-reset` mode of
+`org.mestor.probe/.AccountAccessibilityQualification` against the isolated
+Linux onion host. It generated and activated a code, rejected a wrong
+code, completed a reset, rejected the old password and the used code,
+then signed in with the new password and checked the original account ID.
+The generated and entered code fields were redacted from the Android
+accessibility values. The test deleted its synthetic account.
+
+Windows passed the 22 account qualification tests and the three server
+recovery integration tests. Both Android ABIs built and the debug APK
+passed signature and 16 KiB ZIP alignment checks. The test APK SHA-256 is
+`82B250D4C8CCDD0E7EC030659BA7B20486FA49B72637848F97455EEAB4D169EF`.
+Physical-device and Windows UI runs remain separate. Logs are under
+`.validation/native-account-reset/`.

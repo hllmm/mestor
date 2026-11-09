@@ -22,6 +22,7 @@ pub enum Failure {
     Input(&'static str),
     Login,
     Backup,
+    Recovery,
 }
 
 impl Failure {
@@ -38,6 +39,9 @@ impl Failure {
             Self::Login => "Sign-in failed. Check your username and password.",
             Self::Backup => {
                 "The ownership backup could not be verified. Your other device stays active."
+            }
+            Self::Recovery => {
+                "Recovery could not be confirmed. Check the account ID and recovery code. If you already submitted the reset, try signing in with your new password."
             }
             Self::Server(code) => match code {
                 ErrorCode::Busy => "The service is busy. Wait a moment and try again.",

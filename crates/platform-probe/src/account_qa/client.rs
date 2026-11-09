@@ -2,6 +2,8 @@
 mod chat;
 #[path = "handoff.rs"]
 mod handoff;
+#[path = "recovery.rs"]
+mod recovery;
 use super::exchange::{Failure, connect};
 use crate::network_qa::{BUNDLE, check_creation_policy, revision};
 pub(super) use chat::{ChatCommand, ChatView, delivery_label};
@@ -55,6 +57,11 @@ pub enum Command {
     Mailbox(String, String),
     ReadMailbox,
     ChangePassword(Zeroizing<String>, Zeroizing<String>),
+    PrepareRecovery(Zeroizing<String>),
+    ActivateRecovery,
+    CloseRecoverySetup,
+    ResetPassword(String, Zeroizing<String>, Zeroizing<String>),
+    BackToLogin,
     Delete,
     Chat(ChatCommand),
 }
@@ -71,6 +78,8 @@ pub enum View {
     Profile(Profile),
     Found(DirectoryEntry),
     Mailbox(String, String),
+    RecoveryPrepared(Zeroizing<String>),
+    RecoverySetupClosed(&'static str),
     Chat(ChatView),
 }
 
@@ -101,6 +110,7 @@ pub struct AccountClient<P> {
     vault: DeviceVault<P>,
     slots: Connection,
     registration: Option<Registration>,
+    recovery_setup: Option<recovery::RecoverySetup>,
     session: Option<SignedIn>,
     replacement: Option<DeviceReplacement>,
     replacement_owner: Option<RecoveredOwnership>,
@@ -131,6 +141,10 @@ impl<P: DeviceProtector> AccountClient<P> {
                 "CREATE TABLE IF NOT EXISTS slots (
             service BLOB NOT NULL, account BLOB NOT NULL, public_key BLOB NOT NULL,
             PRIMARY KEY (service, account)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS pending_resets (
+            service BLOB NOT NULL, account BLOB NOT NULL, public_key BLOB NOT NULL,
+            PRIMARY KEY (service, account)
         ) STRICT, WITHOUT ROWID;",
             )
             .map_err(|_| Failure::Local)?;
@@ -146,6 +160,7 @@ impl<P: DeviceProtector> AccountClient<P> {
             vault,
             slots,
             registration: None,
+            recovery_setup: None,
             session: None,
             replacement: None,
             replacement_owner: None,
@@ -163,6 +178,7 @@ impl<P: DeviceProtector> AccountClient<P> {
         self.profile = None;
         self.found = None;
         self.registration = None;
+        self.recovery_setup = None;
     }
 
     pub async fn execute(&mut self, command: Command) -> Result<View, Failure> {
@@ -231,6 +247,23 @@ impl<P: DeviceProtector> AccountClient<P> {
                 self.directory(DirectoryAction::SetMailbox { expected_revision: self.revision()?, provider }).await
             }
             Command::ChangePassword(current, next) => self.change_password(&current, &next).await,
+            Command::PrepareRecovery(password) => self.prepare_recovery(&password).await,
+            Command::ActivateRecovery => self.activate_recovery().await,
+            Command::CloseRecoverySetup => {
+                self.recovery_setup = None;
+                Ok(View::RecoverySetupClosed(""))
+            }
+            Command::ResetPassword(account, code, password) => {
+                self.lock();
+                self.vault.unlock();
+                let result = self.reset_password(&account, &code, &password).await;
+                self.lock();
+                result
+            }
+            Command::BackToLogin => {
+                self.lock();
+                Ok(View::SignedOut(""))
+            }
             Command::ReadMailbox => self.directory(DirectoryAction::Mailbox).await,
             Command::Delete => self.directory(DirectoryAction::Delete { expected_revision: self.revision()? }).await,
         }
@@ -374,6 +407,29 @@ impl<P: DeviceProtector> AccountClient<P> {
         password: &str,
         for_password_change: bool,
     ) -> Result<SignedIn, Failure> {
+        let signed = self
+            .login_candidate(name, password, for_password_change, true)
+            .await?;
+        let account = signed.session.account();
+        if self.pending_reset_key(&signed.service, account)? == Some(signed.device_key) {
+            if signed.session.scope() == SessionScope::Device {
+                self.confirm_reset_slot(&signed.service, account, signed.device_key)?;
+            } else if self.slot_key(&signed.service, account)?.is_some() {
+                return self
+                    .login_candidate(name, password, for_password_change, false)
+                    .await;
+            }
+        }
+        Ok(signed)
+    }
+
+    async fn login_candidate(
+        &mut self,
+        name: &str,
+        password: &str,
+        for_password_change: bool,
+        prefer_reset: bool,
+    ) -> Result<SignedIn, Failure> {
         let (mut exchange, binding) = connect(&self.tor, &self.endpoint).await?;
         let service: [u8; 64] = binding
             .service_identity()
@@ -385,15 +441,12 @@ impl<P: DeviceProtector> AccountClient<P> {
         let AuthenticationResponse::Challenge { account, .. } = challenge else {
             return Err(Failure::Protocol);
         };
-        let existing = self
-            .slots
-            .query_row(
-                "SELECT public_key FROM slots WHERE service = ?1 AND account = ?2",
-                params![service, account.as_bytes()],
-                |row| row.get::<_, [u8; 32]>(0),
-            )
-            .optional()
-            .map_err(|_| Failure::Local)?;
+        let pending = if prefer_reset {
+            self.pending_reset_key(&service, account)?
+        } else {
+            None
+        };
+        let existing = pending.or(self.slot_key(&service, account)?);
         let new_seed = if existing.is_none() {
             Some(Zeroizing::new(random()?))
         } else {
@@ -514,7 +567,10 @@ impl<P: DeviceProtector> AccountClient<P> {
         }
     }
 
-    async fn change_password(&mut self, current: &str, next: &str) -> Result<View, Failure> {
+    async fn password_owner(
+        &mut self,
+        current: &str,
+    ) -> Result<(SignedIn, RecoveredOwnership), Failure> {
         let name = self
             .profile
             .as_ref()
@@ -524,7 +580,11 @@ impl<P: DeviceProtector> AccountClient<P> {
             .as_str()
             .to_owned();
         let mut signed = self.login_exchange(&name, current, true).await?;
-        if signed.session.scope() != SessionScope::Device {
+        let active = self.session.as_ref().ok_or(Failure::Login)?;
+        if signed.session.scope() != SessionScope::Device
+            || signed.session.account() != active.session.account()
+            || signed.device_key != active.device_key
+        {
             return Err(Failure::Login);
         }
         let (mut backup, binding) = connect(&self.tor, &self.endpoint).await?;
@@ -541,6 +601,11 @@ impl<P: DeviceProtector> AccountClient<P> {
             .session
             .open_backup(backup.auth(request).await?)
             .map_err(|_| Failure::Backup)?;
+        Ok((signed, owner))
+    }
+
+    async fn change_password(&mut self, current: &str, next: &str) -> Result<View, Failure> {
+        let (signed, owner) = self.password_owner(current).await?;
         let (mut exchange, binding) = connect(&self.tor, &self.endpoint).await?;
         let (change, request) = PasswordChange::start_with_device(
             binding,
@@ -652,6 +717,10 @@ impl<P: DeviceProtector> AccountClient<P> {
                     "DELETE FROM slots WHERE service = ?1 AND account = ?2",
                     params![signed.service, account.as_bytes()],
                 );
+                let _ = self.slots.execute(
+                    "DELETE FROM pending_resets WHERE service = ?1 AND account = ?2",
+                    params![signed.service, account.as_bytes()],
+                );
                 self.lock();
                 Ok(View::SignedOut("Account deleted."))
             }
@@ -666,7 +735,27 @@ impl<P: DeviceProtector> AccountClient<P> {
     }
 
     fn save_slot(&self, service: &[u8; 64], account: FlowId, key: [u8; 32]) -> Result<(), Failure> {
+        Self::write_slot(&self.slots, service, account, key)
+    }
+
+    fn slot_key(&self, service: &[u8; 64], account: FlowId) -> Result<Option<[u8; 32]>, Failure> {
         self.slots
+            .query_row(
+                "SELECT public_key FROM slots WHERE service = ?1 AND account = ?2",
+                params![service, account.as_bytes()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|_| Failure::Local)
+    }
+
+    fn write_slot(
+        slots: &Connection,
+        service: &[u8; 64],
+        account: FlowId,
+        key: [u8; 32],
+    ) -> Result<(), Failure> {
+        slots
             .execute(
                 "INSERT INTO slots (service, account, public_key) VALUES (?1, ?2, ?3)
             ON CONFLICT(service, account) DO UPDATE SET public_key = excluded.public_key",

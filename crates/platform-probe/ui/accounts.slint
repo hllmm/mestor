@@ -1,11 +1,12 @@
 import { Button, CheckBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
 import { RotationChallenge } from "rotation-challenge.slint";
 
-export enum Page { welcome, login, register, replace, settings, search, delete, chat, handoff }
+export enum Page { welcome, login, register, replace, settings, search, delete, chat, handoff, recovery-setup, reset }
 export enum Action {
     retry, notifications, login, visual, operator, solve, register, replace, cancel, logout,
     handoff-open, handoff-export, handoff-cancel, handoff-import, handoff-discard,
     search, refresh, update, rename, mailbox, read-mailbox, password, delete,
+    prepare-recovery, activate-recovery, close-recovery-setup, reset-password, back-to-login,
     chat-open, chat-from-search, chat-retry, chat-enable, chat-close, chat-select, chat-earlier, chat-latest,
     chat-send, chat-erase, chat-resend, chat-request-recovery-status, chat-recovery-preference, chat-read, chat-read-preference, chat-verify, chat-block,
     chat-remove, chat-check-device, chat-make-link, chat-import-link, chat-request, chat-accept, chat-reject
@@ -73,6 +74,9 @@ export component AccountWindow inherits Window {
     in-out property <string> username;
     in-out property <string> password;
     in-out property <string> next-password;
+    in-out property <string> recovery-account;
+    in-out property <string> recovery-code;
+    in property <string> recovery-display;
     in-out property <string> grant;
     in property <string> registration-code;
     in property <bool> puzzle-ready;
@@ -125,6 +129,11 @@ export component AccountWindow inherits Window {
     callback action(Action);
     init => { Palette.color-scheme = ColorScheme.dark; }
     changed page => { scroll.content-y = 0px; }
+    changed notice => {
+        if !root.notice.is-empty && (root.page == Page.reset || root.page == Page.recovery-setup) {
+            scroll.content-y = 0px;
+        }
+    }
 
     VerticalLayout {
         padding-top: root.safe-area-insets.top;
@@ -201,7 +210,30 @@ export component AccountWindow inherits Window {
                         submitted => { if root.ready && !root.busy { root.action(Action.login); } }
                     }
                     AccountButton { text: "Sign in to account"; enabled: root.ready && !root.busy; clicked => { root.action(Action.login); } }
+                    AccountButton {
+                        text: "Reset password with a recovery code";
+                        enabled: !root.busy;
+                        clicked => { root.password = ""; root.page = Page.reset; }
+                    }
                     AccountButton { text: "Back to welcome"; enabled: !root.busy; clicked => { root.action(Action.cancel); } }
+                }
+                if root.page == Page.reset: VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Heading { text: "Reset your password"; }
+                    Copy { text: "Use the account ID and single-use code you saved for this service. Resetting activates this device and signs out your other device. Conversation history uses a separate recovery flow."; }
+                    Field { label: "Recovery account ID"; value <=> root.recovery-account; enabled: !root.busy; }
+                    Field { label: "Recovery code"; value <=> root.recovery-code; secret: true; enabled: !root.busy; }
+                    Field { label: "New password"; value <=> root.password; secret: true; enabled: !root.busy; }
+                    Field { label: "Confirm new password"; value <=> root.next-password; secret: true; enabled: !root.busy; }
+                    if !root.next-password.is-empty && root.password != root.next-password: Copy { text: "The passwords differ."; }
+                    AccountButton {
+                        text: "Reset password and activate this device";
+                        enabled: root.ready && !root.busy && !root.recovery-account.is-empty && !root.recovery-code.is-empty
+                            && !root.password.is-empty && root.password == root.next-password;
+                        clicked => { root.action(Action.reset-password); }
+                    }
+                    AccountButton { text: "Back to sign in"; enabled: !root.busy; clicked => { root.action(Action.back-to-login); } }
                 }
                 if root.page == Page.register: VerticalLayout {
                     alignment: start;
@@ -305,10 +337,48 @@ export component AccountWindow inherits Window {
                     Field { label: "Current password"; value <=> root.password; secret: true; enabled: !root.busy; }
                     Field { label: "New password"; value <=> root.next-password; secret: true; enabled: !root.busy; }
                     AccountButton { text: "Change password"; enabled: root.ready && !root.busy; clicked => { root.action(Action.password); } }
+                    AccountButton {
+                        text: "Set up a recovery code";
+                        enabled: !root.busy;
+                        clicked => { root.password = ""; root.next-password = ""; root.page = Page.recovery-setup; }
+                    }
                     Rectangle { height: 1px; background: AccountTheme.rule; }
                     AccountButton { text: "Reload profile"; enabled: root.ready && !root.busy; clicked => { root.action(Action.refresh); } }
                     AccountButton { text: "Sign out"; enabled: !root.busy; clicked => { root.action(Action.logout); } }
                     AccountButton { text: "Delete account…"; enabled: !root.busy; clicked => { root.page = Page.delete; } }
+                }
+                if root.page == Page.recovery-setup: VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Heading { text: "Set up a recovery code"; }
+                    if root.recovery-display.is-empty: VerticalLayout {
+                        spacing: 8px;
+                        Copy { text: "Enter your current password to create a single-use code. If you already have an active code, changing your password lets you set up a new one."; }
+                        Field { label: "Current password"; value <=> root.password; secret: true; enabled: !root.busy; }
+                        AccountButton { text: "Generate recovery code"; enabled: root.ready && !root.busy && !root.password.is-empty; clicked => { root.action(Action.prepare-recovery); } }
+                    }
+                    if !root.recovery-display.is-empty: VerticalLayout {
+                        spacing: 8px;
+                        Copy { text: "Save both values in a private place before activating the code. Keep them with the service you use to sign in."; }
+                        Copy { text: "Account ID"; }
+                        LineEdit { text: root.identity; read-only: true; accessible-label: "Recovery account ID"; min-height: 48px; }
+                        Copy { text: "Recovery code"; }
+                        recovery-output := LineEdit {
+                            text: root.recovery-display;
+                            read-only: true;
+                            accessible-label: "Generated recovery code";
+                            accessible-value: "";
+                            accessible-id: "account-secret";
+                            min-height: 48px;
+                        }
+                        AccountButton {
+                            text: "Copy recovery code";
+                            enabled: !root.busy;
+                            clicked => { recovery-output.select-all(); recovery-output.copy(); }
+                        }
+                        AccountButton { text: "I saved it. Activate recovery code"; enabled: root.ready && !root.busy; clicked => { root.action(Action.activate-recovery); } }
+                    }
+                    AccountButton { text: "Back to account settings"; enabled: !root.busy; clicked => { root.action(Action.close-recovery-setup); } }
                 }
                 if root.page == Page.handoff: VerticalLayout {
                     alignment: start;

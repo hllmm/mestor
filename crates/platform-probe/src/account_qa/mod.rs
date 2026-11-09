@@ -364,6 +364,16 @@ fn command(window: &AccountWindow, action: Action) -> Command {
             window.set_next_password("".into());
             Command::ChangePassword(password(), next)
         }
+        Action::PrepareRecovery => Command::PrepareRecovery(password()),
+        Action::ActivateRecovery => Command::ActivateRecovery,
+        Action::CloseRecoverySetup => Command::CloseRecoverySetup,
+        Action::ResetPassword => {
+            let code = Zeroizing::new(window.get_recovery_code().to_string());
+            window.set_recovery_code("".into());
+            window.set_next_password("".into());
+            Command::ResetPassword(window.get_recovery_account().to_string(), code, password())
+        }
+        Action::BackToLogin => Command::BackToLogin,
         Action::Delete => Command::Delete,
         Action::ChatOpen => Command::Chat(ChatCommand::Open),
         Action::ChatFromSearch => Command::Chat(ChatCommand::OpenFound),
@@ -433,6 +443,9 @@ fn clear_session(window: &AccountWindow) {
     clear_chat(window);
     window.set_password("".into());
     window.set_next_password("".into());
+    window.set_recovery_account("".into());
+    window.set_recovery_code("".into());
+    window.set_recovery_display("".into());
     window.set_grant("".into());
     window.set_registration_code("".into());
     window.set_puzzle_ready(false);
@@ -529,6 +542,15 @@ fn render(window: &AccountWindow, view: View) {
             window.set_host(host.into());
             window.set_port(port.into());
             window.set_notice("Mailbox preference is up to date.".into());
+        }
+        View::RecoveryPrepared(code) => {
+            window.set_recovery_display(code.as_str().into());
+        }
+        View::RecoverySetupClosed(notice) => {
+            window.set_password("".into());
+            window.set_recovery_display("".into());
+            window.set_notice(notice.into());
+            window.set_page(Page::Settings);
         }
     }
 }

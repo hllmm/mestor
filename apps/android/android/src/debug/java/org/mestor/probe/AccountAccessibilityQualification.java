@@ -5,6 +5,8 @@ import android.app.Instrumentation;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.UiAutomation;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
@@ -22,6 +24,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 import static android.view.accessibility.AccessibilityNodeInfo.*;
@@ -35,6 +38,7 @@ public final class AccountAccessibilityQualification extends Instrumentation {
     private boolean r1Resume;
     private boolean notificationCheck;
     private boolean expectNotification;
+    private boolean recoveryReset;
     private boolean r2Link, r2Import, r2Accept, r2Receive, r2Verify, r2Sync, r2Replace, r2Hold;
     private String r2User;
 
@@ -47,6 +51,7 @@ public final class AccountAccessibilityQualification extends Instrumentation {
         r1Resume = "r1-resume".equals(mode);
         notificationCheck = "r1-notifications".equals(mode);
         expectNotification = "allow".equals(args.getString("permission"));
+        recoveryReset = "recovery-reset".equals(mode);
         r2Link = "r2-link".equals(mode);
         r2Import = "r2-import".equals(mode);
         r2Accept = "r2-accept".equals(mode);
@@ -140,6 +145,10 @@ public final class AccountAccessibilityQualification extends Instrumentation {
         setText("Password", PASSWORD);
         click("Sign in to account");
         waitFor("Account settings", true);
+        if (recoveryReset) {
+            verifyRecoveryReset(username);
+            return;
+        }
         if (chatSetup) {
             verifyChatSetup(username);
             return;
@@ -157,6 +166,90 @@ public final class AccountAccessibilityQualification extends Instrumentation {
         waitFor("Accessibility qualification · @" + username, true);
         click("Back to settings");
         deleteAccount();
+    }
+
+    private void verifyRecoveryReset(String username) {
+        String nextPassword = "Recovery qualification 🔐 new password";
+        scrollTo("Set up a recovery code");
+        click("Set up a recovery code");
+        waitForNode(node -> node.getText() != null
+                        && node.getText().toString().startsWith("Enter your current password to create"),
+                "Recovery setup form did not open");
+        setText("Current password", PASSWORD);
+        scrollTo("Generate recovery code");
+        click("Generate recovery code");
+        AccessibilityNodeInfo account = waitFor("Recovery account ID", true);
+        String accountId = account.getText().toString();
+        require(accountId.matches("[0-9a-f]{32}"), "Recovery account ID is malformed");
+        AccessibilityNodeInfo generated = waitFor("Generated recovery code", true);
+        require(generated.isPassword() && empty(generated.getText()), "Generated code exposed to accessibility");
+
+        ClipboardManager clipboard = getTargetContext().getSystemService(ClipboardManager.class);
+        AtomicReference<String> copied = new AtomicReference<>("");
+        scrollTo("Copy recovery code");
+        click("Copy recovery code");
+        try {
+            long deadline = SystemClock.uptimeMillis() + 5000;
+            while (SystemClock.uptimeMillis() < deadline && !copied.get().matches("[0-9a-f]{64}")) {
+                runOnMainSync(() -> {
+                    ClipData clip = clipboard.getPrimaryClip();
+                    if (clip != null && clip.getItemCount() == 1) {
+                        CharSequence text = clip.getItemAt(0).getText();
+                        if (text != null) copied.set(text.toString());
+                    }
+                });
+                SystemClock.sleep(150);
+            }
+        } finally {
+            runOnMainSync(() -> clipboard.setPrimaryClip(ClipData.newPlainText("", "")));
+        }
+        String code = copied.get();
+        require(code.matches("[0-9a-f]{64}"), "Copy control did not supply a recovery code");
+        scrollTo("I saved it. Activate recovery code");
+        click("I saved it. Activate recovery code");
+        waitFor("Recovery code activated.", true);
+        scrollTo("Sign out");
+        click("Sign out");
+
+        click("Reset password with a recovery code");
+        String wrongCode = (code.startsWith("0") ? "1" : "0") + code.substring(1);
+        submitReset(accountId, wrongCode, nextPassword);
+        waitForRecoveryRejection();
+        submitReset(accountId, code, nextPassword);
+        waitFor("Password reset and this device activated. Sign in with your new password.", true);
+
+        setText("Password", PASSWORD);
+        click("Sign in to account");
+        waitFor("Sign-in failed. Check your username and password.", true);
+        click("Reset password with a recovery code");
+        submitReset(accountId, code, nextPassword);
+        waitForRecoveryRejection();
+        scrollTo("Back to sign in");
+        click("Back to sign in");
+        setText("Username", username);
+        setText("Password", nextPassword);
+        click("Sign in to account");
+        waitFor("Account settings", true);
+        waitFor("Account ID " + accountId, true);
+        deleteAccount();
+    }
+
+    private void submitReset(String accountId, String code, String password) {
+        setText("Recovery account ID", accountId);
+        setText("Recovery code", code);
+        AccessibilityNodeInfo secret = waitFor("Recovery code", true);
+        require(secret.isPassword() && empty(secret.getText()), "Entered code exposed to accessibility");
+        setText("New password", password);
+        scrollTo("Confirm new password");
+        setText("Confirm new password", password);
+        scrollTo("Reset password and activate this device");
+        click("Reset password and activate this device");
+    }
+
+    private void waitForRecoveryRejection() {
+        waitForNode(node -> node.getText() != null
+                        && node.getText().toString().startsWith("Recovery could not be confirmed."),
+                "Expected recovery rejection was unavailable");
     }
 
     private void verifyChatSetup(String username) throws Exception {
