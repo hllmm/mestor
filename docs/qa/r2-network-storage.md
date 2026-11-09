@@ -25,8 +25,11 @@ A separate scan of the private Linux account host found zero matches for
 the Android synthetic account password in its closed SQLite database
 and server log. These scans cover the named artifacts and synthetic values.
 Windows passed the message and invitation checks and targeted Clippy.
-Linux passed the rotated-backup check. The Windows recovery retest timed
-out on its loopback connection before reaching the artifact assertions.
+Linux passed the rotated-backup check. The Windows recovery retest later
+passed on the current source after temporarily disabling the Npcap Loopback
+Adapter; the adapter was restored to `Up`. The fixture verified the rotated
+backup in the WAL and the absence of the tested passwords, recovery code and
+private seeds from the inspected artifacts.
 
 ## Live traffic
 
@@ -111,10 +114,11 @@ not cover registration, login or search. Pixel 8 stalls before ADB with both
 WHPX and `-accel off`; the resulting 24-byte PCAP files are headers only and
 are not runtime evidence. A separate Pixel 2 AVD left Pixel 8 untouched but
 API 37 still requested 4 GiB, and the ADB server repeatedly failed
-`127.0.0.1:5037`; one foreground start briefly accepted a client before
-failing again. The Windows recovery fixture rerun on the prior test binary
-still timed out before artifact assertions, and the current MSVC rebuild
-failed in `cc-rs` although `cl.exe` and a minimal flag check passed. These
-are environment blockers, not application passes. R2 remains open for
-full-workflow attribution, onion DNS/no-fallback proof, Android capture and
-the Windows recovery scan. The earlier storage scans are unchanged.
+`127.0.0.1:5037`. With user approval, the Npcap Loopback Adapter was then
+temporarily disabled: ADB start, Python IPv6 loopback and the prior recovery
+binary passed; the current source rebuilt with `-j 2` and the recovery test
+passed in 3.28 seconds. The adapter was restored to `Up`. This identifies
+the Npcap Loopback Adapter as the observed loopback blocker for ADB, Python
+and Rust in this environment. The Android workflow has not yet been rerun in
+that state. R2 remains open for full-workflow attribution, onion
+DNS/no-fallback proof and Android capture.
