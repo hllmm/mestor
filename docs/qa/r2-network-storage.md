@@ -277,7 +277,8 @@ application-data packet of each flow, associates plaintext HTTP with the
 immediately preceding DNS question, marks `127.0.0.1` destinations as
 loopback, and checks relay endpoints against the cached consensus. A
 guest-wide capture identifies destination services, not the emitting
-process; per-process attribution remains open.
+process; the per-process section below covers that for the exposed
+flows.
 
 #### Android messaging capture
 
@@ -308,8 +309,8 @@ stage window.
 The two Google destinations are platform services; the application and
 its trust record reference neither. The capture is guest-wide and runs
 the two accounts alternately in one app, so it adds no per-process
-attribution. A separate capture below covers the invitation exchange;
-recovery traffic remains open. The PCAP SHA-256 is
+attribution. A separate capture below covers the invitation exchange,
+and the device-replacement capture covers recovery. The PCAP SHA-256 is
 `920A57C01DE7942C7464903AC3E547360F0B14D4F16921FFD32B4691995D3699`;
 reports, stage epochs and the capture are under
 `.validation/r2-android-flows/`.
@@ -340,8 +341,8 @@ zero service-port SYNs in the whole capture and in every stage.
 
 The Google destination is a platform service; the application and its
 trust record reference it nowhere. This capture is guest-wide and
-alternates the two accounts in one app, so per-process attribution
-remains open. PCAP SHA-256
+alternates the two accounts in one app, so it does not attribute
+processes by itself; the per-process section below does. PCAP SHA-256
 `4EBAA5355052C96FABD33E211758B9120B4C8FCC4AAB3391C88B58AC4E72C9CC`;
 reports and stage epochs are under `.validation/r2-android-flows/`.
 
@@ -384,7 +385,7 @@ in the whole capture and in the replacement window.
 This covers device replacement with recovery-scoped ownership-backup
 retrieval. The native client exposes change-password but no
 recovery-code reset screen, so that route is not reachable from this
-build. Lost-password reset and chat re-delivery remain open.
+build. Chat re-delivery is a separate native-flow check.
 
 #### Per-process attribution
 
