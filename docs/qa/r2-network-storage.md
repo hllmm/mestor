@@ -173,9 +173,12 @@ and deletion of the synthetic account. The window contained 495 packets,
 including 238 from guest addresses. The analyzer counted six DNS questions,
 zero onion DNS questions and zero TCP SYNs to the service port (9847). Of
 the six outbound SYNs, three matched endpoints in the QA host's Tor
-consensus and three remained unclassified. The guest capture covers the
-whole emulator and has no per-process attribution. Invitation, message
-send and receive, and recovery still need Android traffic verification.
+consensus and three were TLS connections to Google platform services
+(`clientservices.googleapis.com`, `update.googleapis.com` and
+`edgedl.me.gvt1.com`). The guest capture covers the whole emulator and
+has no per-process attribution. Invitation, message send and receive,
+and recovery still need Android traffic verification. [SYN
+classification](#syn-classification).
 
 To reproduce on an isolated root-capable test AVD, compile
 `android-ip-capture.c` with the NDK's `x86_64-linux-android26-clang` and
@@ -224,8 +227,9 @@ The new API 35 run stopped the same isolated onion host and requested a
 rotation challenge. Both DNS and TCP controls passed before and after the
 app reported the outage. The 26-second window contained 1,001 packets,
 zero socket drops and no cap hit. It contained zero onion DNS questions and
-zero service-port SYNs. Eight outbound SYNs remained unclassified across
-five endpoints in the guest-wide capture.
+zero service-port SYNs. Its eight outbound SYNs resolve to four Google
+platform connections and two loopback connections observed twice each
+in the guest-wide capture. [SYN classification](#syn-classification).
 
 The app verified the service automatically 168 seconds after the host
 controller reported both processes running. Its PID stayed the same and
@@ -244,3 +248,33 @@ the two reconnect policy regressions. Local logs and guest capture are
 under `.validation/android-a2-reconnect/`.
 
 APK SHA-256 `C1D2F63E26B99EF3651F51B93DDB8179AC010592A1417198A04780EE3F335FAD`.
+
+#### SYN classification
+
+The Android windows left eight and three SYNs outside the relay, control
+and service-port sets. Re-reading the captures resolves their
+destinations; this does not add per-process attribution.
+
+| Window | Client SYNs | Control | Relay | Google platform | Loopback | Other |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Registration, login, profile, search, deletion (47 s) | 6 | 0 | 3 | 3 | 0 | 0 |
+| Offline challenge and reconnect (26 s) | 10 | 2 | 0 | 4 | 4 | 0 |
+
+The three Google connections in the account window carried TLS server
+names `clientservices.googleapis.com`, `update.googleapis.com` and
+`edgedl.me.gvt1.com`. Three of the four in the outage window carried
+`android.googleapis.com`, `play.googleapis.com` and
+`www.google.com`; the fourth was the plaintext
+`connectivitycheck.gstatic.com` request identified by its preceding DNS
+query. The four loopback SYNs were two connections to
+`127.0.0.1:7810`, each observed twice on the loopback interface. The
+application and its pinned trust record reference none of these
+platform destinations; its only application-layer destination is the
+configured onion service.
+
+The classification reads TLS Client Hello server names from the first
+application-data packet of each flow, associates plaintext HTTP with the
+immediately preceding DNS question, marks `127.0.0.1` destinations as
+loopback, and checks relay endpoints against the cached consensus. A
+guest-wide capture identifies destination services, not the emitting
+process; per-process attribution remains open.

@@ -296,8 +296,9 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   service-port SYNs. An isolated Android API 35 guest now passes DNS/TCP
   controls and captures CAPTCHA, registration, login and exact username
   search. The account window contained zero onion DNS questions and zero
-  service-port SYNs. Unclassified connections, per-process attribution and
-  the remaining chat and recovery flows keep R2 open. [R2 evidence and capture procedure](../../qa/r2-network-storage.md#android-api-35-guest-capture-recheck).
+  service-port SYNs. The previously unclassified connections resolve to
+  Google platform services and loopback. Per-process attribution and the
+  remaining chat and recovery flows keep R2 open. [R2 evidence and capture procedure](../../qa/r2-network-storage.md#android-api-35-guest-capture-recheck).
 - [x] **R3 — Abuse and malformed-input testing.** Add serialization/parser fuzz targets, registration/login/search/invitation/mailbox resource tests, bounded queue saturation, disk-full behavior, replay/downgrade tests, and concurrency/crash suites. Avoid IP-based identity assumptions over Tor.
   Both frame fuzz targets completed 100,000 AddressSanitizer iterations.
   The server and client preserved state when SQLite ran out of pages,
