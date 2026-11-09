@@ -2,6 +2,8 @@
 mod accessibility;
 mod client;
 mod exchange;
+#[cfg(target_os = "android")]
+mod notifications;
 
 use crate::network_qa::lifecycle::{Activity, Control, attempt};
 use client::{AccountClient, ChatCommand, ChatView, Command, Profile, View, delivery_label, hex};
@@ -65,6 +67,12 @@ fn run(
     let window = AccountWindow::new()?;
     #[cfg(target_os = "android")]
     let _accessibility = accessibility::attach(&app, &window, control.clone())?;
+    #[cfg(target_os = "android")]
+    let notifications = notifications::Bridge::attach(&app)
+        .ok()
+        .map(std::sync::Arc::new);
+    #[cfg(target_os = "android")]
+    window.set_notifications_available(notifications.is_some());
     let (sender, mut commands) = mpsc::channel::<Command>(1);
     #[cfg(windows)]
     {
@@ -94,11 +102,22 @@ fn run(
     }
     let actions = window.as_weak();
     let action_control = control.clone();
+    #[cfg(target_os = "android")]
+    let notification_settings = notifications.clone();
     window.on_action(move |action| {
         let Some(window) = actions.upgrade() else {
             return;
         };
         if window.get_busy() || !action_control.current().active() {
+            return;
+        }
+        if action == Action::Notifications {
+            #[cfg(target_os = "android")]
+            if let Some(bridge) = &notification_settings
+                && !bridge.settings()
+            {
+                window.set_notice("Notification settings could not be opened.".into());
+            }
             return;
         }
         if action == Action::Search {
@@ -177,12 +196,21 @@ fn run(
                         continue;
                     }
                     let mut command = Command::Retry;
+                    let mut retry = Reconnect::default();
                     loop {
+                        let check_connection = matches!(command, Command::Retry);
                         let clear_draft = matches!(command, Command::Chat(ChatCommand::Send(_)));
                         let Some(result) = attempt(&mut lifecycle, client.execute(command)).await
                         else {
                             continue 'lifecycle;
                         };
+                        if cfg!(target_os = "android") && check_connection {
+                            retry.update(&result);
+                        }
+                        #[cfg(target_os = "android")]
+                        if events.is_current(activity) && let Some(bridge) = &notifications {
+                            client.deliver_notification(|| bridge.post());
+                        }
                         post(&weak, &events, activity, move |window| {
                             window.set_busy(false);
                             match result {
@@ -202,6 +230,10 @@ fn run(
                                     command = received;
                                     break;
                                 }
+                                _ = retry.wait(), if retry.deadline.is_some() => {
+                                    command = Command::Retry;
+                                    break;
+                                }
                                 _ = tokio::time::sleep(delay.unwrap_or_default()), if delay.is_some() => {}
                             }
                             tokio::select! { biased;
@@ -212,16 +244,23 @@ fn run(
                                     break;
                                 }
                                 result = client.chat_tick() => {
+                                    #[cfg(target_os = "android")]
+                                    if events.is_current(activity) && let Some(bridge) = &notifications {
+                                        client.deliver_notification(|| bridge.post());
+                                    }
                                     if let Some(view) = result {
                                         post(&weak, &events, activity, move |window| {
                                             if window.get_page() == Page::Chat {
                                                 render_chat(window, view);
+                                            } else if let ChatView::Ready(snapshot) = view {
+                                                window.set_account_mailbox_status(snapshot.network.into());
                                             }
                                         });
                                     }
                                 }
                             }
-                        }                    }
+                        }
+                    }
                 }
                 client.lock();
                 client.tor.set_background(true);
@@ -235,6 +274,34 @@ fn run(
     }
     result?;
     Ok(())
+}
+
+#[derive(Default)]
+struct Reconnect {
+    failures: u32,
+    deadline: Option<tokio::time::Instant>,
+}
+
+impl Reconnect {
+    fn update(&mut self, result: &Result<View, Failure>) {
+        use mestor_protocol::error::ErrorCode;
+        if matches!(
+            result,
+            Err(Failure::Offline | Failure::Server(ErrorCode::Busy | ErrorCode::Timeout))
+        ) {
+            self.failures = (self.failures + 1).min(6);
+            self.deadline =
+                Some(tokio::time::Instant::now() + Duration::from_secs(1 << (self.failures - 1)));
+        } else {
+            *self = Self::default();
+        }
+    }
+
+    async fn wait(&self) {
+        if let Some(deadline) = self.deadline {
+            tokio::time::sleep_until(deadline).await;
+        }
+    }
 }
 
 fn post(
@@ -259,6 +326,7 @@ fn command(window: &AccountWindow, action: Action) -> Command {
     };
     match action {
         Action::Retry => Command::Retry,
+        Action::Notifications => unreachable!("notification settings run on the UI thread"),
         Action::Login => Command::Login(window.get_username().to_string(), password()),
         Action::Visual => Command::NewRegistration(true),
         Action::Operator => Command::NewRegistration(false),
@@ -370,6 +438,7 @@ fn clear_session(window: &AccountWindow) {
     window.set_puzzle_solved(false);
     window.set_identity("".into());
     window.set_signed_name("".into());
+    window.set_account_mailbox_status("".into());
     window.set_display_name("".into());
     window.set_discoverable(false);
     window.set_host("".into());
@@ -398,6 +467,7 @@ fn render(window: &AccountWindow, view: View) {
         View::Chat(view) => render_chat(window, view),
         View::Online => {
             window.set_ready(true);
+            window.set_notice("".into());
             window.set_network("Tor connected · service verified".into());
         }
         View::Registration(code, images) => {

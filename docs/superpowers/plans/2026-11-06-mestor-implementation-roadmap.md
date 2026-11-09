@@ -277,7 +277,12 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
 
 **Entry:** end-to-end account and text flows pass. **Output:** usable installable builds and a reproducible Linux onion deployment.
 
-- [ ] **R1 — Android lifecycle and notifications.** Implement reconnect on resume, bounded sync after process death, device locking behavior, local notifications when messages actually arrive, API-33+ permission handling, and usability after notification permission denial. Test Doze, airplane mode, network changes, low-memory termination, and foreground/background transitions. No mandatory Google service or Orbot dependency.
+- [x] **R1 — Android lifecycle and notifications.** Implement reconnect on resume, bounded sync after process death, device locking behavior, local notifications when messages actually arrive, API-33+ permission handling, and usability after notification permission denial. Test Doze, airplane mode, network changes, low-memory termination, and foreground/background transitions. No mandatory Google service or Orbot dependency.
+  The Pixel 8 x86-64 API 37 qualification covered deep Doze, airplane mode,
+  Wi-Fi loss and restoration, foreground lock, controlled process reclaim,
+  and local notifications with permission granted and denied. Hardware
+  and system-initiated low-memory killer evidence carry forward to release
+  qualification. [Android lifecycle and alert evidence](../../qa/r1-android-lifecycle.md).
 - [ ] **R2 — Network and storage inspection.** Capture target traffic for registration, CAPTCHA, login, search, invitation, send, receive, and recovery. Separate expected Tor relay/bootstrap connections from application bypass. Assert no onion system-DNS lookups and no direct application fallback with Tor unavailable. Scan synthetic canaries in server data/logs and protected client artifacts.
 - [ ] **R3 — Abuse and malformed-input testing.** Add serialization/parser fuzz targets, registration/login/search/invitation/mailbox resource tests, bounded queue saturation, disk-full behavior, replay/downgrade tests, and concurrency/crash suites. Avoid IP-based identity assumptions over Tor.
 - [ ] **R4 — Measure resources.** Record idle and active RAM/CPU, APK/EXE size, Tor bootstrap/reconnect latency, battery-relevant wakeups, disk growth, and bandwidth on named target hardware. Load-test the Linux VPS target with 25 synthetic users and bounded concurrency, then increase load to identify limits. Report percentile latencies/error rates and settings; no invented thresholds or benchmark claims.

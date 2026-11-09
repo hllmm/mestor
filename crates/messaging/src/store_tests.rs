@@ -1370,3 +1370,75 @@ async fn healthy_archive_keeps_ratchet_and_pending_work_across_restart() {
     Messaging::cancel_handoff(&source, &offer).unwrap();
     assert!(a.reopen(root.path()).ensure_active().is_ok());
 }
+
+#[tokio::test]
+async fn notification_checkpoint_survives_reopen_and_ignores_replay() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (a, b) = (Fixture::new(1), Fixture::new(2));
+    let (mut alice, mut bob) = (a.provision(root, &b), b.provision(root, &a));
+    let bundle = bob.reserve_publication(id(55), NOW).await.unwrap();
+    alice
+        .initiate(
+            &b.identity,
+            &crate::claimed_bundle(&bundle.bundle, &b.identity).unwrap(),
+            NOW,
+        )
+        .await
+        .unwrap();
+    assert_eq!(bob.pending_notification().unwrap(), None);
+
+    alice
+        .queue_text(&b.identity, id(56), TEXT, NOW)
+        .await
+        .unwrap();
+    assert_eq!(alice.pending_notification().unwrap(), None);
+    let first = delivery(
+        1,
+        alice.pending_sends(&b.identity).unwrap().remove(0).envelope,
+    );
+    bob.receive_at(&a.identity, &first, NOW).await.unwrap();
+    let checkpoint = bob.pending_notification().unwrap().unwrap();
+    drop(bob);
+    let mut bob = b.reopen(root);
+    assert_eq!(bob.pending_notification().unwrap(), Some(checkpoint));
+    let mut duplicate = first;
+    duplicate.receipt.sequence = 2;
+    assert!(
+        !bob.receive_at(&a.identity, &duplicate, NOW)
+            .await
+            .unwrap()
+            .inserted
+    );
+    assert_eq!(bob.pending_notification().unwrap(), Some(checkpoint));
+
+    alice
+        .queue_text(&b.identity, id(57), "another message", NOW)
+        .await
+        .unwrap();
+    let second = delivery(
+        3,
+        alice.pending_sends(&b.identity).unwrap().remove(1).envelope,
+    );
+    bob.receive_at(&a.identity, &second, NOW).await.unwrap();
+    let latest = bob.pending_notification().unwrap().unwrap();
+    assert_eq!(latest, checkpoint + 1);
+    bob.handle_notification(checkpoint).unwrap();
+    assert_eq!(bob.pending_notification().unwrap(), Some(latest));
+    bob.handle_notification(latest).unwrap();
+    assert_eq!(bob.pending_notification().unwrap(), None);
+    assert!(
+        !bob.receive_at(&a.identity, &second, NOW)
+            .await
+            .unwrap()
+            .inserted
+    );
+    assert_eq!(bob.pending_notification().unwrap(), None);
+
+    let receipt = bob.pending_receipts(&a.identity).unwrap().remove(0);
+    alice
+        .receive_at(&b.identity, &delivery(4, receipt.envelope), NOW)
+        .await
+        .unwrap();
+    assert_eq!(alice.pending_notification().unwrap(), None);
+}

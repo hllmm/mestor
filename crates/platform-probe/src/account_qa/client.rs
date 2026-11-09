@@ -477,7 +477,11 @@ impl<P: DeviceProtector> AccountClient<P> {
             })
         } else {
             match self.directory(DirectoryAction::Own).await? {
-                View::Profile(profile) => Ok(View::SignedIn(profile)),
+                View::Profile(profile) => {
+                    #[cfg(target_os = "android")]
+                    self.resume_existing_chat().await;
+                    Ok(View::SignedIn(profile))
+                }
                 _ => Err(Failure::Protocol),
             }
         }

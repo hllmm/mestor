@@ -2,10 +2,14 @@ package org.mestor.probe;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.app.Notification;
+import android.app.NotificationManager;
 import android.app.UiAutomation;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.service.notification.StatusBarNotification;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -24,6 +28,9 @@ public final class AccountAccessibilityQualification extends Instrumentation {
     private boolean smoke;
     private boolean chatSetup;
     private boolean chatReopen;
+    private boolean r1Resume;
+    private boolean notificationCheck;
+    private boolean expectNotification;
 
     @Override
     public void onCreate(Bundle args) {
@@ -31,6 +38,9 @@ public final class AccountAccessibilityQualification extends Instrumentation {
         smoke = "smoke".equals(mode);
         chatSetup = "chat".equals(mode);
         chatReopen = "chat-reopen".equals(mode);
+        r1Resume = "r1-resume".equals(mode);
+        notificationCheck = "r1-notifications".equals(mode);
+        expectNotification = "allow".equals(args.getString("permission"));
         start();
     }
 
@@ -41,8 +51,10 @@ public final class AccountAccessibilityQualification extends Instrumentation {
             automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
             Intent intent = new Intent(getTargetContext(), android.app.NativeActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-            startActivitySync(intent);
-            if (chatReopen) verifyChatReopen();
+            Activity activity = startActivitySync(intent);
+            if (notificationCheck) verifyNotifications(activity);
+            else if (r1Resume) verifyR1Resume();
+            else if (chatReopen) verifyChatReopen();
             else verify();
             report.putString("mestor_account_accessibility", "passed");
             finish(Activity.RESULT_OK, report);
@@ -145,11 +157,21 @@ public final class AccountAccessibilityQualification extends Instrumentation {
         String username = new String(Files.readAllBytes(saved.toPath()), StandardCharsets.US_ASCII).trim();
         require(username.matches("a9access_[0-9a-f]{8}"), "Invalid synthetic chat account");
         waitForChatConnection();
+        signInExisting(username);
+        verifyReopenedConversation();
+        deleteAccount();
+        Files.delete(saved.toPath());
+    }
+
+    private void signInExisting(String username) {
         click("Sign in");
         setText("Username", username);
         setText("Password", PASSWORD);
         click("Sign in to account");
         waitFor("Account settings", true);
+    }
+
+    private void verifyReopenedConversation() {
         click("Conversations");
         waitFor("Retry mailbox sync", true);
         scrollTo("Send read receipts when I mark a message read");
@@ -157,8 +179,101 @@ public final class AccountAccessibilityQualification extends Instrumentation {
                 "Protected chat state did not survive process restart");
         scrollTo("Back to account settings");
         click("Back to account settings");
+    }
+
+    private void verifyNotifications(Activity activity) {
+        NotificationManager manager = activity.getSystemService(NotificationManager.class);
+        MessageNotifications bridge = new MessageNotifications(activity);
+        manager.cancelAll();
+        try {
+            require(bridge.post(), "Notification checkpoint was not handled");
+            require(bridge.post(), "Duplicate platform notification was not handled");
+            if (expectNotification) {
+                long until = SystemClock.uptimeMillis() + 5000;
+                StatusBarNotification[] alerts = manager.getActiveNotifications();
+                while (alerts.length == 0 && SystemClock.uptimeMillis() < until) {
+                    SystemClock.sleep(100);
+                    alerts = manager.getActiveNotifications();
+                }
+                require(alerts.length == 1 && alerts[0].getId() == MessageNotifications.ALERT,
+                        "Notification did not coalesce to a single local alert");
+                Notification alert = alerts[0].getNotification();
+                require(MessageNotifications.CHANNEL.equals(alert.getChannelId())
+                                && alert.visibility == Notification.VISIBILITY_PRIVATE,
+                        "Alert channel or lock-screen visibility was wrong");
+                require("New messages are available.".contentEquals(
+                                alert.extras.getCharSequence(Notification.EXTRA_TEXT)),
+                        "Alert exposed anything beyond the generic text");
+            } else {
+                SystemClock.sleep(300);
+                require(manager.getActiveNotifications().length == 0,
+                        "A notification bypassed system denial");
+            }
+        } finally {
+            manager.cancelAll();
+        }
+    }
+
+    private void verifyR1Resume() throws Exception {
+        File saved = chatUser();
+        String username = new String(Files.readAllBytes(saved.toPath()), StandardCharsets.US_ASCII).trim();
+        require(username.matches("a9access_[0-9a-f]{8}"), "Invalid synthetic chat account");
+        waitForAutomaticConnection();
+        signInExisting(username);
+        waitFor("Tor connected · mailbox synchronized", true);
+        waitFor("Message notifications", true);
+        verifyReopenedConversation();
+
+        boolean wifiWasEnabled = shell("cmd wifi status").startsWith("Wifi is enabled");
+        shell("input keyevent KEYCODE_HOME");
+        SystemClock.sleep(750);
+        try {
+            shell("dumpsys deviceidle force-idle");
+            require(shell("dumpsys deviceidle get deep").trim().equals("IDLE"),
+                    "Emulator did not enter deep Doze");
+            shell("cmd connectivity airplane-mode enable");
+            require(shell("cmd connectivity airplane-mode").trim().equals("enabled"),
+                    "Airplane mode did not enable");
+            shell("svc wifi disable");
+            shell("dumpsys deviceidle unforce");
+            // Bring the existing task forward without resetting its activity.
+            shell("am start -W -f 0x30000000 -n org.mestor.probe/android.app.NativeActivity");
+            waitFor("Welcome to Mestor", true);
+            require(find(node -> labeled(node, "Account settings")) == null,
+                    "The account remained visible after background lock");
+            waitForNetworkLabel("Tor is offline", 120000);
+        } finally {
+            shell("cmd connectivity airplane-mode disable");
+            if (wifiWasEnabled) shell("svc wifi enable");
+            shell("dumpsys deviceidle unforce");
+        }
+        waitForAutomaticConnection();
+        signInExisting(username);
+        waitFor("Tor connected · mailbox synchronized", true);
+        verifyReopenedConversation();
         deleteAccount();
         Files.delete(saved.toPath());
+    }
+
+    private String shell(String command) throws Exception {
+        ParcelFileDescriptor output = automation.executeShellCommand(command);
+        try (ParcelFileDescriptor.AutoCloseInputStream input =
+                     new ParcelFileDescriptor.AutoCloseInputStream(output)) {
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private void waitForAutomaticConnection() {
+        waitForNetworkLabel("Tor connected · service verified", 180000);
+    }
+
+    private void waitForNetworkLabel(String label, long timeout) {
+        long until = SystemClock.uptimeMillis() + timeout;
+        while (SystemClock.uptimeMillis() < until) {
+            if (find(node -> labeled(node, label)) != null) return;
+            SystemClock.sleep(500);
+        }
+        throw new AssertionError("Network state did not appear: " + label);
     }
 
     private void waitForChatConnection() {

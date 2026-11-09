@@ -30,6 +30,9 @@ pub use recovery::RecoveryOutcome;
 mod recovery_status;
 pub use recovery_status::RecoveryStatus;
 
+#[path = "notifications.rs"]
+mod notifications;
+
 #[path = "receipts.rs"]
 mod receipts;
 pub use receipts::DeliveryStatus;
@@ -124,6 +127,9 @@ impl Messaging {
         ))?;
         tx.execute_batch(include_str!(
             "../../../migrations/client/0009_recovery_queries.sql"
+        ))?;
+        tx.execute_batch(include_str!(
+            "../../../migrations/client/0010_message_notifications.sql"
         ))?;
         let existing: Option<(bool, Vec<u8>)> = tx
             .query_row(
@@ -785,6 +791,7 @@ async fn save_received(
                 IN,
                 text.as_bytes(),
             )?;
+            notifications::received(tx)?;
             true
         }
     };

@@ -509,10 +509,31 @@ impl<P: DeviceProtector> AccountClient<P> {
         Ok(())
     }
 
+    #[cfg(target_os = "android")]
+    pub(super) async fn resume_existing_chat(&mut self) {
+        if self.chat_path().is_ok_and(|path| path.is_file()) {
+            let _ = self.open_chat(None).await;
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub(in crate::account_qa) fn deliver_notification(&self, post: impl FnOnce() -> bool) {
+        let Some(chat) = &self.chat else { return };
+        if let Ok(Some(checkpoint)) = chat.messages.pending_notification()
+            && post()
+        {
+            let _ = chat.messages.handle_notification(checkpoint);
+        }
+    }
+
     pub(in crate::account_qa) fn chat_delay(&self) -> Option<Duration> {
         self.chat.as_ref().map(|chat| {
             if chat.failures == 0 {
-                Duration::from_secs(3)
+                if cfg!(target_os = "android") && !chat.ready {
+                    Duration::ZERO
+                } else {
+                    Duration::from_secs(3)
+                }
             } else {
                 Duration::from_secs(1 << (chat.failures - 1))
             }
@@ -893,7 +914,18 @@ impl<P: DeviceProtector> AccountClient<P> {
             ChatCommand::Retry => return self.chat_tick().await.ok_or(Failure::Chat),
             ChatCommand::Enable(password) => return self.open_chat(Some(&password)).await,
             ChatCommand::Close => {
-                self.chat = None;
+                #[cfg(windows)]
+                {
+                    self.chat = None;
+                }
+                #[cfg(target_os = "android")]
+                if let Some(chat) = self.chat.as_mut() {
+                    chat.selected = None;
+                    chat.before = None;
+                    chat.share.clear();
+                    chat.introduced = None;
+                    chat.recovery_notice = "";
+                }
                 return Ok(ChatView::Closed);
             }
             ChatCommand::Send(text) => self.chat_send(&text).await?,

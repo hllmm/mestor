@@ -3,7 +3,7 @@ import { RotationChallenge } from "rotation-challenge.slint";
 
 export enum Page { welcome, login, register, replace, settings, search, delete, chat, handoff }
 export enum Action {
-    retry, login, visual, operator, solve, register, replace, cancel, logout,
+    retry, notifications, login, visual, operator, solve, register, replace, cancel, logout,
     handoff-open, handoff-export, handoff-cancel, handoff-import, handoff-discard,
     search, refresh, update, rename, mailbox, read-mailbox, password, delete,
     chat-open, chat-from-search, chat-retry, chat-enable, chat-close, chat-select, chat-earlier, chat-latest,
@@ -80,6 +80,8 @@ export component AccountWindow inherits Window {
     in property <image> reference;
     in property <image> scrambled;
     in-out property <int> turn;
+    in property <bool> notifications-available;
+    in property <string> account-mailbox-status;
     in property <string> signed-name;
     in property <string> identity;
     in-out property <string> display-name;
@@ -269,7 +271,13 @@ export component AccountWindow inherits Window {
                     Heading { text: "Account settings"; }
                     Copy { text: "Signed in as @" + root.signed-name; color: AccountTheme.accent; }
                     Copy { text: "Account ID " + root.identity; }
+                    if !root.account-mailbox-status.is-empty: Copy { text: root.account-mailbox-status; }
                     AccountButton { text: "Conversations"; enabled: !root.busy; clicked => { root.action(Action.chat-open); } }
+                    if root.notifications-available: AccountButton {
+                        text: "Message notifications";
+                        enabled: !root.busy;
+                        clicked => { root.action(Action.notifications); }
+                    }
                     AccountButton { text: "Transfer conversations"; enabled: !root.busy; clicked => { root.action(Action.handoff-open); } }
                     AccountButton { text: "Find an account"; enabled: !root.busy; clicked => { root.page = Page.search; } }
                     Field { label: "Display name"; value <=> root.display-name; enabled: !root.busy; }

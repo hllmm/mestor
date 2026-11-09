@@ -376,6 +376,12 @@ impl Messaging {
                 params![staged.operation.as_bytes(), staged.archive_digest, wrapped],
             )?;
             tx.execute("DELETE FROM messaging_mailbox_access", [])?;
+            if exists(&tx, "messaging_notification_checkpoint")? {
+                tx.execute(
+                    "UPDATE messaging_notification_checkpoint SET handled = received WHERE id = 1",
+                    [],
+                )?;
+            }
             tx.commit()?;
         }
         persist(pending, path)?;
