@@ -125,3 +125,15 @@ API 35 after a guest network outage. Touch moved the angle from 0° to 5°.
 The injected Android left-arrow event left it at 5°. The server rejected
 a 50° offset and then accepted the expected turn, which came from the
 isolated test server. [Emulator and resource evidence](../qa/r4-resources.md#android-studio-api-35-recheck).
+
+### API 35 keyboard follow-up
+
+The same APK accepted both arrows in a later run. The Android virtual
+keyboard device delivered left and right key events and the visible angle
+changed from 15° to 10° and back to 15°. Standalone `adb shell input keyboard
+keyevent` calls with `KEYCODE_DPAD_LEFT` and `KEYCODE_DPAD_RIGHT` repeated
+that sequence. Android's input dispatcher showed both key codes from each
+input path. This run used the existing rotation implementation. The
+cause of the earlier input failure is unconfirmed.
+Physical keyboard and low-resource handset verification remain open.
+Local evidence is under `.validation/android-captcha-key/`.
