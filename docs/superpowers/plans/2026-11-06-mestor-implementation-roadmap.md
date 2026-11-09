@@ -306,6 +306,8 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   [Client packages](../../operations/r5-packaging.md) and
   [Linux operations](../../operations/r5-linux-operations.md).
 - [ ] **R6 — Run release acceptance.** Use `docs/qa/acceptance-matrix.md` to record command, commit/lockfile, OS/device, assertion, actual result, and evidence path. Repeat only affected checks after fixes. Distinguish automated host tests, emulator tests, real-device tests, and manual observations.
+  The [acceptance matrix](../../qa/acceptance-matrix.md) records the
+  qualification baseline and open release checks by target and test lane.
 
 **Exit:** Windows works without separate Tor; Android works without Orbot; cross-target identity replacement works; all first-alpha requirements have evidence or a clearly documented limitation; no blocking persistence, authentication, recovery, or network-bypass defect remains.
 
