@@ -1,0 +1,13 @@
+{
+  "tag": "0.153.3",
+  "archives": [
+    {
+      "file": "skia-binaries-b7f043e0b1e2a850e702-aarch64-linux-android-ganesh-gl-jpegd-jpege-pdf-vulkan.tar.gz",
+      "sha256": "0d917b608d03632fa8428e00ff715bbe5663f89618893a5e0265ffea3e6cf519"
+    },
+    {
+      "file": "skia-binaries-b7f043e0b1e2a850e702-x86_64-linux-android-ganesh-gl-jpegd-jpege-pdf-vulkan.tar.gz",
+      "sha256": "a424123841ff47e99270ac836e892686a95f27c814cd026a5bafc2e80df794b1"
+    }
+  ]
+}

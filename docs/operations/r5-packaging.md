@@ -46,6 +46,26 @@ $env:JAVA_OPTS = '-Xmx1g'
 $env:GRADLE_OPTS = '-Dorg.gradle.jvmargs= -Dorg.gradle.internal.instrumentation.agent=false'
 ```
 
+### Use prepared offline inputs
+
+Install the pinned toolchain and populate the required Gradle cache on
+the build machine first. Place the two verified Skia archives in the
+`0.153.3` subdirectory under the supplied archive directory, using the
+original filenames from the upstream release. The offline build checks
+both SHA-256 values against the checked-in manifest before rebuilding.
+[Android Skia inputs](android-native-provenance.md).
+
+```powershell
+tools/validation/package-qualification.ps1 -TrustRecord '<public QA record.json>' `
+    -Output '.validation/r5-packages/qualification-offline' `
+    -Offline -SkiaArchiveDirectory '<prepared Skia archive directory>'
+```
+
+The switch uses Cargo and Gradle offline mode. The build passes a local
+Skia archive template to the native build script. Retain the verified
+archive files and prepare Cargo sources through the existing cache or
+the vendored source staging procedure. [Offline source staging](distribution.md#offline-source-staging-rehearsal).
+
 ## Install for private QA
 
 On Windows x64, extract the verified ZIP into a fresh user-owned

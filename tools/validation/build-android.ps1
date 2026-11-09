@@ -3,7 +3,9 @@ param(
     [switch]$DeviceStorageQualification,
     [switch]$AccountQualification,
     [switch]$MessagingQualification,
-    [string]$TrustRecord
+    [string]$TrustRecord,
+    [switch]$Offline,
+    [string]$SkiaArchiveDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,6 +33,28 @@ if (-not (Test-Path -LiteralPath $ndkRoot)) {
 if (-not (Test-Path -LiteralPath (Join-Path $androidRoot 'gradlew.bat'))) {
     throw 'The checksum-pinned Gradle wrapper is missing.'
 }
+if ($Offline) {
+    if (!$SkiaArchiveDirectory) { throw 'Offline Android builds require a local SkiaArchiveDirectory.' }
+    foreach ($name in 'SKIA_SOURCE_DIR', 'FORCE_SKIA_BUILD', 'FORCE_SKIA_BINARIES_DOWNLOAD') {
+        if ($null -ne [Environment]::GetEnvironmentVariable($name)) {
+            throw "Clear $name for the pinned offline build."
+        }
+    }
+    $skiaRoot = (Resolve-Path -LiteralPath $SkiaArchiveDirectory).Path
+    if ($skiaRoot -notmatch '^[a-zA-Z]:[/\\]') {
+        throw 'The Skia archive directory must have an absolute Windows drive path.'
+    }
+    $skia = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'android-skia-inputs.json') -Raw | ConvertFrom-Json
+    foreach ($archive in $skia.archives) {
+        $path = Join-Path $skiaRoot "$($skia.tag)/$($archive.file)"
+        if (!(Test-Path -LiteralPath $path -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $archive.sha256) {
+            throw "Missing or mismatched Skia archive: $($archive.file)"
+        }
+    }
+} elseif ($SkiaArchiveDirectory) {
+    throw 'SkiaArchiveDirectory is used with Offline.'
+}
 
 $previousAndroidHome = $env:ANDROID_HOME
 $previousNdkHome = $env:ANDROID_NDK_HOME
@@ -38,6 +62,7 @@ $previousLegacyNdkHome = $env:NDK_HOME
 $previousAndroidJar = $env:ANDROID_JAR
 $previousRustFlags = $env:RUSTFLAGS
 $previousQaTrustRecord = $env:MESTOR_QA_TRUST_RECORD
+$previousSkiaBinariesUrl = $env:SKIA_BINARIES_URL
 Push-Location $repoRoot
 try {
     $env:ANDROID_HOME = $sdkRoot
@@ -49,6 +74,13 @@ try {
     $env:RUSTFLAGS = (@($previousRustFlags, '-C link-arg=-Wl,-z,max-page-size=16384') -join ' ').Trim()
     # Rebuild before packaging; a failed build must never package older libraries.
     $cargoArguments = @('ndk', '-t', 'arm64-v8a', '-t', 'x86_64', '--platform', '26', '-o', 'apps/android/android/src/main/jniLibs', 'build', '-p', 'mestor-platform-probe', '--lib', '--locked')
+    $gradleArguments = @('-p', $androidRoot, '--no-daemon')
+    if ($Offline) {
+        # skia-bindings strips the file:// prefix and opens the remaining path.
+        $env:SKIA_BINARIES_URL = 'file://' + $skiaRoot.Replace('\', '/') + '/{tag}/skia-binaries-{key}.tar.gz'
+        $cargoArguments += '--offline'
+        $gradleArguments += '--offline'
+    }
     if ($NetworkQualification -or $AccountQualification -or $MessagingQualification) {
         if (-not $TrustRecord) { throw 'Network qualification requires an explicitly trusted public TrustRecord.' }
         $env:MESTOR_QA_TRUST_RECORD = (Resolve-Path -LiteralPath $TrustRecord).Path
@@ -65,7 +97,7 @@ try {
     }
     & cargo @cargoArguments
     if ($LASTEXITCODE -ne 0) { throw "Android native build failed: $LASTEXITCODE" }
-    & (Join-Path $androidRoot 'gradlew.bat') -p $androidRoot --no-daemon assembleDebug
+    & (Join-Path $androidRoot 'gradlew.bat') @gradleArguments assembleDebug
     if ($LASTEXITCODE -ne 0) { throw "Android APK packaging failed: $LASTEXITCODE" }
 } finally {
     $env:ANDROID_HOME = $previousAndroidHome
@@ -74,5 +106,6 @@ try {
     $env:ANDROID_JAR = $previousAndroidJar
     $env:RUSTFLAGS = $previousRustFlags
     $env:MESTOR_QA_TRUST_RECORD = $previousQaTrustRecord
+    $env:SKIA_BINARIES_URL = $previousSkiaBinariesUrl
     Pop-Location
 }
