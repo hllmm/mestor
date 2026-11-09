@@ -35,7 +35,7 @@ public final class AccountAccessibilityQualification extends Instrumentation {
     private boolean r1Resume;
     private boolean notificationCheck;
     private boolean expectNotification;
-    private boolean r2Link, r2Import, r2Accept, r2Receive, r2Verify, r2Sync;
+    private boolean r2Link, r2Import, r2Accept, r2Receive, r2Verify, r2Sync, r2Replace;
     private String r2User;
 
     @Override
@@ -53,6 +53,7 @@ public final class AccountAccessibilityQualification extends Instrumentation {
         r2Receive = "r2-receive".equals(mode);
         r2Verify = "r2-verify".equals(mode);
         r2Sync = "r2-sync".equals(mode);
+        r2Replace = "r2-replace".equals(mode);
         r2User = args.getString("user");
         start();
     }
@@ -74,6 +75,7 @@ public final class AccountAccessibilityQualification extends Instrumentation {
             else if (r2Receive) verifyR2Receive();
             else if (r2Verify) verifyR2Verify();
             else if (r2Sync) verifyR2Sync();
+            else if (r2Replace) verifyR2Replace();
             else verify();
             report.putString("mestor_account_accessibility", "passed");
             finish(Activity.RESULT_OK, report);
@@ -371,6 +373,25 @@ public final class AccountAccessibilityQualification extends Instrumentation {
         click("Send message");
         waitText("R2 beta to alpha", 90000);
         Files.write(new File(r2Root(), "r2-receive-ok").toPath(),
+                "ok".getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private void verifyR2Replace() throws Exception {
+        require(r2User != null && r2User.matches("a9access_[0-9a-f]{8}"), "Missing synthetic user");
+        waitForChatConnection();
+        click("Sign in");
+        setText("Username", r2User);
+        setText("Password", PASSWORD);
+        click("Sign in to account");
+        waitForNode(node -> labeled(node, "Replace the active device")
+                && !node.isEditable(), "Device replacement screen did not appear");
+        click("Confirm device replacement");
+        waitFor("Device replaced. Sign in again to open the account.", true);
+        setText("Username", r2User);
+        setText("Password", PASSWORD);
+        click("Sign in to account");
+        waitFor("Account settings", true);
+        Files.write(new File(r2Root(), "r2-replace-ok").toPath(),
                 "ok".getBytes(StandardCharsets.US_ASCII));
     }
 

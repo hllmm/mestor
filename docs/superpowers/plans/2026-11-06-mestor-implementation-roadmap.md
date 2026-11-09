@@ -301,8 +301,10 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   bidirectional text between two synthetic accounts, with zero onion DNS
   questions and zero service-port SYNs in every stage. A third captured
   the mutual invitation exchange and acceptance with the same zero
-  counts. Per-process attribution and the recovery flows keep R2 open.
-  [R2 evidence and capture procedure](../../qa/r2-network-storage.md#android-invitation-capture).
+  counts. A fourth captured device replacement with recovery-scoped
+  ownership-backup retrieval, again with zero onion DNS and service-port
+  SYNs. Lost-password reset and per-process attribution keep R2 open.
+  [R2 evidence and capture procedure](../../qa/r2-network-storage.md#android-device-replacement-and-recovery-capture).
 - [x] **R3 — Abuse and malformed-input testing.** Add serialization/parser fuzz targets, registration/login/search/invitation/mailbox resource tests, bounded queue saturation, disk-full behavior, replay/downgrade tests, and concurrency/crash suites. Avoid IP-based identity assumptions over Tor.
   Both frame fuzz targets completed 100,000 AddressSanitizer iterations.
   The server and client preserved state when SQLite ran out of pages,

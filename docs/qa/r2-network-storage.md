@@ -341,6 +341,30 @@ zero service-port SYNs in the whole capture and in every stage.
 The Google destination is a platform service; the application and its
 trust record reference it nowhere. This capture is guest-wide and
 alternates the two accounts in one app, so per-process attribution
-remains open. Recovery traffic has not been captured. PCAP SHA-256
+remains open. PCAP SHA-256
 `4EBAA5355052C96FABD33E211758B9120B4C8FCC4AAB3391C88B58AC4E72C9CC`;
+reports and stage epochs are under `.validation/r2-android-flows/`.
+
+#### Android device replacement and recovery capture
+
+Clearing the app data removed the device vault. Signing in with the
+existing account and password then used a recovery-scoped session,
+retrieved the ownership backup, authorized a device replacement,
+committed the new generation, revoked the old device, and signed in
+again. The first cold attempt exceeded the Tor verification wait; the
+second completed the whole flow in 62 seconds.
+
+The capture recorded 4,269 packets and 3,230,574 bytes with zero socket
+drops and no size cap. Synthetic DNS and TCP controls passed before and
+after. The analyzer counted ten client SYNs: eight at
+cached-consensus relay endpoints and two controls. It counted zero
+unclassified SYNs, zero onion DNS questions and zero service-port SYNs
+in the whole capture and in the replacement window.
+
+This covers device replacement with recovery-scoped ownership-backup
+retrieval. The native client exposes change-password but no
+recovery-code reset screen, so that route is not reachable from this
+build. Lost-password reset, chat re-delivery and per-process attribution
+remain open. PCAP SHA-256
+`211DE5929B1139A47DCE5E076F4DD9966DDEED04D970DDDC93749A0F130D1F55`;
 reports and stage epochs are under `.validation/r2-android-flows/`.
