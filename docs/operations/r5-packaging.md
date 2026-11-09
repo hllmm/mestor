@@ -37,6 +37,23 @@ Build the matching private Linux account server with
 It uses the existing private account setup commands and needs a matching
 QA trust record. Keep this server and its credentials in the isolated
 qualification environment.
+
+The offline run from `166f394` built the Windows x64 client, Android
+ARM64 and x86-64 client libraries, and Linux x64 test server. The packaged
+Windows executable matched the binary that verified the onion service
+using the separate candidate state directory. The candidate APK passed
+signer, application ID, 16 KiB alignment and ABI checks. On the API 35
+x86-64 emulator it installed alongside the debug app, verified the
+optimized onion server and rendered both CAPTCHA images. The debug APK
+also rebuilt with its existing app ID. The production Gradle task was
+unavailable and the standard Rust release build rejected the synthetic
+registration feature.
+
+The optimized server passed 39 account integration tests with one
+opt-in load test ignored. The load test then ran separately in WSL on
+one logical CPU with two concurrent users and completed all 25 synthetic
+accounts over local TLS in 7.0 seconds. This is local workload evidence.
+The package hashes and logs are under `.validation/r5-private-candidate/`.
 [Dependency adoption and distribution record](../architecture/dependencies.md).
 
 ## Build and verify
@@ -170,7 +187,7 @@ alongside the signed APK hash. The signed APK is the final byte
 sequence for distribution. [Android APK signing](https://developer.android.com/tools/apksigner)
 and [16 KiB alignment](https://developer.android.com/tools/zipalign).
 
-After Windows loopback recovered, a fresh Gradle project assembled the
+Before the build variants were separated, a fresh Gradle project assembled the
 unsigned release APK with the existing qualification native libraries.
 The first offline run lacked `lint-gradle 31.7.3`. After it was fetched,
 `assembleRelease --offline --rerun-tasks` passed. Both packaged native
