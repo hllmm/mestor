@@ -105,3 +105,9 @@ signature and alignment passed. The packaging entry point at
 These checks cover artifact generation. Installation and live
 workflows on release candidates remain open.
 [Offline commands, artifact hashes and evidence](../operations/r5-packaging.md#offline-rebuild-evidence).
+
+At `7ab2d8f`, the default workspace suite and denied-warning Clippy
+passed, and the workspace suite with
+`mestor-platform-probe/messaging-qualification` passed. The
+account-qualification probe suite passed all 22 tests. These are
+QA-branch checks, not release-candidate acceptance.
