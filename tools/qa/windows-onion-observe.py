@@ -44,15 +44,20 @@ def sample(pid, service_port):
 def observe(args):
     with ExitStack() as resources:
         listeners = resources.enter_context(selectors.DefaultSelector())
+        addresses = [(socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")]
+        if args.canary_family == "ipv4":
+            addresses = addresses[:1]
+        elif args.canary_family == "ipv6":
+            addresses = addresses[1:]
         if args.canary:
-            for family, address in [(socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")]:
+            for family, address in addresses:
                 listener = resources.enter_context(socket.socket(family, socket.SOCK_STREAM))
                 listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-                listener.bind((address, args.port))
+                listener.bind((address, args.canary_port))
                 listener.listen(8)
                 listener.settimeout(2)
-                # Prove that both listening addresses accept a direct connection.
-                with socket.create_connection((address, args.port), timeout=2):
+                # Prove the selected listening address accepts a direct connection.
+                with socket.create_connection((address, args.canary_port), timeout=2):
                     accepted, _ = listener.accept()
                     accepted.close()
                 listener.setblocking(False)
@@ -83,11 +88,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pid", type=int)
     parser.add_argument("--port", type=int, default=9847)
+    parser.add_argument("--canary-port", type=int)
     parser.add_argument("--seconds", type=int, default=10)
     parser.add_argument("--canary", action="store_true")
+    parser.add_argument("--canary-family", choices=("both", "ipv4", "ipv6"), default="both")
     args = parser.parse_args()
-    if os.name != "nt" or args.pid <= 0 or not 1 <= args.seconds <= 240 or not 1 <= args.port <= 65535:
-        parser.error("Requires Windows, a positive PID, a valid port and 1–240 seconds")
+    if args.canary_port is None:
+        args.canary_port = args.port
+    if (os.name != "nt" or args.pid <= 0 or not 1 <= args.seconds <= 240
+            or not all(1 <= port <= 65535 for port in (args.port, args.canary_port))):
+        parser.error("Requires Windows, a positive PID, valid ports and 1–240 seconds")
     observe(args)
 
 

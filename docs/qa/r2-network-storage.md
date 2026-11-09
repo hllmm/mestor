@@ -73,3 +73,42 @@ PCAP verified that the tool accepts positive controls and independently
 rejects an injected onion DNS question or service-port connection.
 Raw captures and logs are in the ignored `.validation/r2-inspection`
 directory. The report emits aggregate counts.
+
+## 2026-11-09 continuation
+
+`tools/qa/capture-synthetic-traffic.py` now captures one selected Npcap
+interface, injects a plaintext DNS question for the `.invalid` control
+name, and sends a TCP connection attempt to a supplied test address. It
+records the capture window and refuses to overwrite artifacts. On the
+Windows QA host, run:
+
+```powershell
+python tools/qa/capture-synthetic-traffic.py <capture.pcap> --metadata <capture.json> --iface '<Npcap interface>' --seconds 120 --dns-server 1.1.1.1 --control-address 192.0.2.1
+python tools/qa/inspect-synthetic-traffic.py <capture.pcap> --client <host-ip> --control-address 192.0.2.1 --consensus <cached-microdesc-consensus> --require-controls
+python tools/qa/windows-onion-observe.py <pid> --port 9847 --seconds 60 --canary --canary-port <free-port> --canary-family ipv4
+```
+
+The control-only run captured 310 packets, one DNS control question and one
+control SYN, with no onion question or service-port SYN. Two live headless
+Arti runs completed both verified TLS Hello/Ping exchanges
+(`qoder-windows-onion-probe.log` and `qoder-windows-onion-ipv4-probe.log`).
+Their interface captures recorded zero onion DNS questions and zero
+service-port SYNs (`qoder-windows-onion-report.json` and
+`qoder-windows-onion-ipv4-report.json`). They also recorded 22 and 36
+unclassified SYNs at 9 and 10 distinct endpoints, so host traffic is not yet
+attributed to the application. A standalone IPv4 socket-observer self-check
+passed with ten samples; simultaneous observer attempts failed on the
+loopback connect, including a reproducible Python IPv6 timeout. A separate
+no-canary run sampled a failed onion retry for 87 intervals with at most two
+remote TCP sockets and zero sampled loopback, service-port or UDP bindings.
+That is bootstrap/outage evidence only. The WSL relay owns the actual service
+port, so `--canary-port` separates the control listener from the observed
+service port.
+
+The Windows account UI did not reach `Tor connected · service verified`
+after its initial attempt and an explicit Retry. Its capture therefore does
+not cover registration, login or search. Pixel 8 stalls before ADB with both
+WHPX and `-accel off`; the resulting 24-byte PCAP files are headers only and
+are not runtime evidence. R2 remains open for full-workflow attribution,
+onion DNS/no-fallback proof, and Android capture. The earlier storage scans
+are unchanged.

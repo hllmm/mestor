@@ -284,10 +284,12 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   and system-initiated low-memory killer evidence carry forward to release
   qualification. [Android lifecycle and alert evidence](../../qa/r1-android-lifecycle.md).
 - [ ] **R2 — Network and storage inspection.** Capture target traffic for registration, CAPTCHA, login, search, invitation, send, receive, and recovery. Separate expected Tor relay/bootstrap connections from application bypass. Assert no onion system-DNS lookups and no direct application fallback with Tor unavailable. Scan synthetic canaries in server data/logs and protected client artifacts.
-  The storage fixtures now inspect messages, invitation bearer grants,
-  and rotated ownership backups. Windows verified two live onion exchanges
-  under socket sampling. Target packet captures and DNS/outage attribution
-  remain open. [R2 evidence and capture procedure](../../qa/r2-network-storage.md).
+  The storage fixtures inspect messages, invitation bearer grants, and
+  rotated ownership backups. A repeatable Npcap harness passes DNS/TCP
+  controls and captured two live Hello/Ping runs with zero onion DNS and
+  service-port SYNs. Unclassified host endpoints, the failed full account
+  flow, observer self-check instability and stalled Android boot leave
+  attribution and no-fallback proof open. [R2 evidence and capture procedure](../../qa/r2-network-storage.md).
 - [x] **R3 — Abuse and malformed-input testing.** Add serialization/parser fuzz targets, registration/login/search/invitation/mailbox resource tests, bounded queue saturation, disk-full behavior, replay/downgrade tests, and concurrency/crash suites. Avoid IP-based identity assumptions over Tor.
   Both frame fuzz targets completed 100,000 AddressSanitizer iterations.
   The server and client preserved state when SQLite ran out of pages,
