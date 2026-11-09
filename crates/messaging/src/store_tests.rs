@@ -229,6 +229,68 @@ fn saved_session(store: &Messaging) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn disk_full_rolls_back_the_ratchet_and_allows_the_same_message_to_retry() {
+    let temp = tempfile::tempdir().unwrap();
+    let (a, b) = (Fixture::new(1), Fixture::new(2));
+    let (mut alice, mut bob) = (a.provision(temp.path(), &b), b.provision(temp.path(), &a));
+    let bundle = bob.reserve_publication(id(20), NOW).await.unwrap();
+    alice
+        .initiate(
+            &b.identity,
+            &crate::claimed_bundle(&bundle.bundle, &b.identity).unwrap(),
+            NOW,
+        )
+        .await
+        .unwrap();
+
+    let session = saved_session(&alice);
+    let previous_limit = alice
+        .db
+        .pragma_query_value(None, "max_page_count", |row| row.get::<_, i64>(0))
+        .unwrap();
+    let pages = alice
+        .db
+        .pragma_query_value(None, "page_count", |row| row.get::<_, i64>(0))
+        .unwrap();
+    let limit = alice
+        .db
+        .pragma_update_and_check(None, "max_page_count", pages, |row| row.get::<_, i64>(0))
+        .unwrap();
+    assert_eq!(limit, pages);
+
+    let message = id(31);
+    let text = "x".repeat(crate::MAX_TEXT_BYTES);
+    assert_eq!(
+        alice.queue_text(&b.identity, message, &text, NOW).await,
+        Err(Error::Storage)
+    );
+    assert_eq!(saved_session(&alice), session);
+    assert!(alice.pending_sends(&b.identity).unwrap().is_empty());
+    assert!(alice.text(id(2), message, true).unwrap().is_none());
+
+    alice
+        .db
+        .pragma_update(None, "max_page_count", previous_limit)
+        .unwrap();
+    assert_eq!(
+        alice.queue_text(&b.identity, message, &text, NOW).await,
+        Ok(SendState::Pending)
+    );
+    let sent = alice.pending_sends(&b.identity).unwrap().remove(0);
+    let packet = delivery(1, sent.envelope);
+    assert!(
+        bob.receive_at(&a.identity, &packet, NOW)
+            .await
+            .unwrap()
+            .inserted
+    );
+    assert_eq!(
+        bob.text(id(1), message, false).unwrap().unwrap().as_str(),
+        text
+    );
+}
+
+#[tokio::test]
 async fn process_exit_keeps_ratchet_prekeys_history_and_retry_records_atomic() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

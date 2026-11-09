@@ -1,0 +1,30 @@
+[package]
+name = "mestor-protocol-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+mestor-protocol = { path = ".." }
+
+[workspace]
+members = ["."]
+resolver = "3"
+
+[[bin]]
+name = "request_frames"
+path = "fuzz_targets/request_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "response_frames"
+path = "fuzz_targets/response_frames.rs"
+test = false
+doc = false
+bench = false

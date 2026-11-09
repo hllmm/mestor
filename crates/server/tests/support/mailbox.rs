@@ -636,6 +636,90 @@ async fn totals(server: &Running) -> (i64, i64) {
 }
 
 #[tokio::test]
+async fn disk_full_preserves_mailbox_and_allows_the_same_submission_to_retry() {
+    let server = Running::start().await;
+    let enrolled = enroll(&server).await;
+    let (_, seed) = enrolled.private_seeds();
+    let owner = login(&server, seed, SessionScope::Device).await;
+    let writer = capability(71);
+    let reader = capability(72);
+    install(&server, &owner, seed, Scope::Contact(id(1)), &writer).await;
+    install(&server, &owner, seed, Scope::Fetch, &reader).await;
+
+    let t = now();
+    let first = receipt(run(&server, submit(&writer, 1, t, vec![1])).await);
+    let before = page(run(&server, fetch(&reader, 0)).await);
+    let before_totals = totals(&server).await;
+    let previous_limit = server
+        .database
+        .transaction(|tx| {
+            tx.execute_batch("CREATE TABLE disk_full_probe (payload BLOB)")?;
+            let previous =
+                tx.pragma_query_value(None, "max_page_count", |row| row.get::<_, i64>(0))?;
+            let pages = tx.pragma_query_value(None, "page_count", |row| row.get::<_, i64>(0))?;
+            let limit = tx.pragma_update_and_check(None, "max_page_count", pages, |row| {
+                row.get::<_, i64>(0)
+            })?;
+            assert_eq!(limit, pages);
+            Ok(previous)
+        })
+        .await
+        .unwrap();
+    let probe = server
+        .database
+        .transaction(|tx| {
+            let error = tx
+                .execute(
+                    "INSERT INTO disk_full_probe VALUES (zeroblob(?1))",
+                    [MAX_ENVELOPE_BYTES as i64],
+                )
+                .unwrap_err();
+            assert_eq!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DiskFull)
+            );
+            Err::<(), _>(error.into())
+        })
+        .await;
+    assert_eq!(probe, Err(mestor_server::db::DbError::Storage));
+
+    let pending = submit(&writer, 2, t, vec![2; MAX_ENVELOPE_BYTES]);
+    assert_eq!(
+        run(&server, pending.clone()).await,
+        ResponseMessage::Error(ErrorCode::Internal)
+    );
+    assert_eq!(page(run(&server, fetch(&reader, 0)).await), before);
+    assert_eq!(totals(&server).await, before_totals);
+
+    server
+        .database
+        .transaction(move |tx| {
+            tx.pragma_update(None, "max_page_count", previous_limit)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let retried = receipt(run(&server, pending.clone()).await);
+    assert_eq!(retried.sequence, first.sequence + 1);
+    assert_eq!(receipt(run(&server, pending).await), retried);
+    let after = page(run(&server, fetch(&reader, first.sequence)).await);
+    assert_eq!(after.items().len(), 1);
+    assert_eq!(after.items()[0].receipt, retried);
+    assert_eq!(
+        after.items()[0].envelope.as_bytes(),
+        vec![2; MAX_ENVELOPE_BYTES]
+    );
+    assert_eq!(
+        totals(&server).await,
+        (
+            before_totals.0 + MAX_ENVELOPE_BYTES as i64,
+            before_totals.1 + 1
+        )
+    );
+    server.finish().await;
+}
+
+#[tokio::test]
 async fn account_deletion_revokes_mailbox_and_drains_its_bytes() {
     let server = Running::start().await;
     let enrolled = enroll(&server).await;

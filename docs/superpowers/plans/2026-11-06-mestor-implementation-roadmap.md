@@ -288,7 +288,11 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   and rotated ownership backups. Windows verified two live onion exchanges
   under socket sampling. Target packet captures and DNS/outage attribution
   remain open. [R2 evidence and capture procedure](../../qa/r2-network-storage.md).
-- [ ] **R3 — Abuse and malformed-input testing.** Add serialization/parser fuzz targets, registration/login/search/invitation/mailbox resource tests, bounded queue saturation, disk-full behavior, replay/downgrade tests, and concurrency/crash suites. Avoid IP-based identity assumptions over Tor.
+- [x] **R3 — Abuse and malformed-input testing.** Add serialization/parser fuzz targets, registration/login/search/invitation/mailbox resource tests, bounded queue saturation, disk-full behavior, replay/downgrade tests, and concurrency/crash suites. Avoid IP-based identity assumptions over Tor.
+  Both frame fuzz targets completed 100,000 AddressSanitizer iterations.
+  The server and client preserved state when SQLite ran out of pages,
+  and the original operations succeeded after capacity was restored.
+  [R3 test scope and reproduction commands](../../qa/r3-abuse.md).
 - [ ] **R4 — Measure resources.** Record idle and active RAM/CPU, APK/EXE size, Tor bootstrap/reconnect latency, battery-relevant wakeups, disk growth, and bandwidth on named target hardware. Load-test the Linux VPS target with 25 synthetic users and bounded concurrency, then increase load to identify limits. Report percentile latencies/error rates and settings; no invented thresholds or benchmark claims.
 - [ ] **R5 — Package and deploy.** Produce Windows installation/portable instructions, Android debug and signed-release APK instructions, checksums, dependency/license notices, pinned builds, SQLite migrations/backup/restore procedures, non-root systemd service, onion identity/key backup, disk quotas, rotation/redaction, and upgrade/rollback procedures. Keep application-signing and onion private keys out of source control.
 - [ ] **R6 — Run release acceptance.** Use `docs/qa/acceptance-matrix.md` to record command, commit/lockfile, OS/device, assertion, actual result, and evidence path. Repeat only affected checks after fixes. Distinguish automated host tests, emulator tests, real-device tests, and manual observations.
