@@ -250,3 +250,55 @@ async fn password_limits_count_scalars_and_preserve_utf8_bytes() {
         }
     }
 }
+
+#[tokio::test]
+async fn login_keeps_legacy_minimum_and_enforces_the_utf8_byte_ceiling() {
+    let setup = QualificationSetup::generate().unwrap();
+    for (password, allowed) in [
+        (String::new(), false),
+        ("é".to_owned(), true),
+        ("é".repeat(512), true),
+        (format!("{}x", "é".repeat(512)), false),
+    ] {
+        let (binding, _) = contexts(&setup).await;
+        let login = ClientLoginExchange::start(binding, Username::new("alice").unwrap(), &password);
+        if allowed {
+            assert!(login.is_ok());
+        } else {
+            assert!(matches!(login, Err(AuthError::PasswordPolicy)));
+        }
+    }
+}
+
+#[test]
+#[ignore = "opt-in timing for the qualification Argon2id profile"]
+fn qualification_ksf_measurement() {
+    use opaque_ke::{hybrid_array::ArrayN, ksf::Ksf};
+    use std::{hint::black_box, time::Instant};
+
+    const RUNS: usize = 30;
+    let profile = ksf().unwrap();
+    let sample = |value| {
+        let started = Instant::now();
+        let input = black_box(ArrayN::<u8, 64>::from([value; 64]));
+        black_box(profile.hash(input).unwrap());
+        started.elapsed()
+    };
+    let first = sample(0);
+    let mut repeated: [_; RUNS] = std::array::from_fn(|index| sample(index as u8 + 1));
+    repeated.sort_unstable();
+    let percentile = |rank: usize| repeated[(RUNS * rank).div_ceil(100) - 1].as_secs_f64() * 1000.0;
+    println!(
+        "MESTOR_KSF first_ms={:.3} runs={RUNS} p50_ms={:.3} p95_ms={:.3} p99_ms={:.3}",
+        first.as_secs_f64() * 1000.0,
+        percentile(50),
+        percentile(95),
+        percentile(99),
+    );
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status")
+        && let Some(peak) = status.lines().find_map(|line| line.strip_prefix("VmHWM:"))
+    {
+        println!("MESTOR_KSF peak_process_rss={}", peak.trim());
+    }
+}

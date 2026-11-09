@@ -682,6 +682,19 @@ async fn login_begin(
     (exchange, auth(channel, 2, begin).await)
 }
 
+async fn assert_password_rejected(server: &Running, name: &str, password: &str, seed: &[u8; 32]) {
+    let mut channel = server.connect().await;
+    let (exchange, challenge) = login_begin(&mut channel, name, password).await;
+    let ResponseMessage::Authentication(challenge) = challenge.message else {
+        panic!("expected OPAQUE challenge");
+    };
+    assert!(matches!(
+        exchange.finish(challenge, seed),
+        Err(AuthError::Opaque)
+    ));
+    channel.close().await.unwrap();
+}
+
 async fn login(server: &Running, seed: &[u8; 32], expected: SessionScope) -> ClientSession {
     login_as(server, "alice", seed, expected).await
 }
@@ -1001,6 +1014,58 @@ async fn expired_or_revoked_device_and_changed_credential_sessions_fail() {
         session(&server, SessionAction::Resume, &recovery, recovery_seed).await,
         AUTH_REJECTED
     );
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn enrollment_and_login_preserve_exact_utf8_at_the_byte_ceiling() {
+    let server = Running::start().await;
+    let prefix = "  a\u{0308}";
+    let suffix = "🦀  ";
+    let password = format!(
+        "{prefix}{}{suffix}",
+        "x".repeat(1024 - prefix.len() - suffix.len())
+    );
+    assert_eq!(password.len(), 1024);
+
+    let scope = scope(5);
+    let grant = server.grant(&scope).await;
+    let mut channel = server.connect().await;
+    let enrollment = ClientEnrollment::start(
+        channel.take_context().unwrap(),
+        scope,
+        grant,
+        Username::new("alice").unwrap(),
+        &password,
+    )
+    .unwrap();
+    let enrolled = prepare(&mut channel, enrollment).await;
+    assert_eq!(commit(&mut channel, &enrolled).await, committed(&enrolled));
+    channel.close().await.unwrap();
+    let (_, device) = enrolled.private_seeds();
+
+    for altered in [
+        password.trim().to_owned(),
+        password.replace("a\u{0308}", "ä"),
+        format!("{}!", password.strip_suffix(' ').unwrap()),
+    ] {
+        assert_password_rejected(&server, "alice", &altered, device).await;
+    }
+    let mut channel = server.connect().await;
+    let (exchange, challenge) = login_begin(&mut channel, "alice", &password).await;
+    let ResponseMessage::Authentication(challenge) = challenge.message else {
+        panic!("expected OPAQUE challenge");
+    };
+    let (finish, completion) = exchange.finish(challenge, device).unwrap();
+    let ResponseMessage::Authentication(accepted) = auth(&mut channel, 3, finish).await.message
+    else {
+        panic!("expected active device session");
+    };
+    assert_eq!(
+        completion.accept(accepted).unwrap().scope(),
+        SessionScope::Device
+    );
+    channel.close().await.unwrap();
     server.finish().await;
 }
 

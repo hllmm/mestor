@@ -109,6 +109,27 @@ are temporary and contain only synthetic test data. The adapter tests verify
 that a subsequent synthetic OPAQUE login recovers the ownership seed and that
 service, account, and backup tampering prevents decryption.
 
+The 2026-11-09 password-contract tests enrolled and authenticated with an
+exact 1,024-byte UTF-8 password containing leading and trailing spaces,
+a decomposed `a` plus combining diaeresis, and an emoji. They rejected
+trimmed, composed, and same-length altered variants. Password rotation and
+lost-password reset also rejected trimmed or normalized variants. Legacy
+login retains its nonempty-password rule rather than applying the new
+12-scalar enrollment minimum, while enforcing the same 1,024-byte ceiling.
+The focused WSL2 rerun passed 82 tests and denied-warning Clippy; the opt-in
+KSF and load fixtures remained ignored. It uses the commands in
+`.validation/a5-password-contract/linux.sh`; output is in `qoder-linux.log`
+in that directory.
+
+Three release-mode, single-CPU host runs measured 30 Argon2id samples each.
+They recorded p50 latencies of 18.529–20.336 ms, p95 latencies of
+23.285–26.548 ms, and maximum process RSS of 22,924–23,180 KiB. An ARM64
+Android release test executable also linked successfully. These are host
+and build observations only: no physical Android timing was collected, so
+they do not accept the KSF profile for the minimum device. Raw output is in
+`.validation/a5-password-contract/ksf-linux-final.log` and
+`ksf-android-final.log`.
+
 | Platform | Result |
 | --- | --- |
 | Windows | 90 default tests, 101 with registration and native network qualification, and Clippy for both configurations |

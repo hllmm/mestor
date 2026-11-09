@@ -2,7 +2,7 @@ use super::*;
 use mestor_authentication::opaque::{RecoveryKey, ResetReceipt};
 use mestor_protocol::recovery::{RecoveryRequest, RecoveryResponse};
 
-const NEW_PASSWORD: &str = "Synthetic lost-password replacement 2026";
+const NEW_PASSWORD: &str = "  Synthetic lost-password a\u{0308} replacement 2026  ";
 const CANDIDATE: &[u8; 32] = &[95; 32];
 
 pub(super) async fn installed_key(
@@ -218,6 +218,8 @@ async fn reset_is_atomic_single_use_and_retryable_after_the_response_is_lost() {
         exchange.finish(old, original),
         Err(AuthError::Opaque)
     ));
+    let normalized = NEW_PASSWORD.replace("a\u{0308}", "ä");
+    assert_password_rejected(&server, "alice", &normalized, CANDIDATE).await;
     let mut channel = server.connect().await;
     let (exchange, new) = login_begin(&mut channel, "alice", NEW_PASSWORD).await;
     let ResponseMessage::Authentication(new) = new.message else {

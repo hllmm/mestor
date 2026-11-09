@@ -193,7 +193,7 @@ async fn retry_password(
 
 #[tokio::test]
 async fn password_rotation_rolls_back_then_updates_the_password_and_same_identity() {
-    const NEW_PASSWORD: &str = "New synthetic a\u{0308} passphrase \0 2768";
+    const NEW_PASSWORD: &str = "  New synthetic a\u{0308} passphrase \0 2768  ";
     let server = Running::start().await;
     let enrolled = enroll(&server).await;
     let (_, device) = enrolled.private_seeds();
@@ -291,6 +291,7 @@ async fn password_rotation_rolls_back_then_updates_the_password_and_same_identit
         Err(AuthError::Opaque)
     ));
 
+    assert_password_rejected(&server, "alice", NEW_PASSWORD.trim(), device).await;
     let mut channel = server.connect().await;
     let (exchange, reply) = login_begin(&mut channel, "alice", NEW_PASSWORD).await;
     let ResponseMessage::Authentication(reply) = reply.message else {
