@@ -1,0 +1,32 @@
+[Unit]
+Description=Mestor TLS shell
+After=network.target
+
+[Service]
+Type=exec
+User=mestor
+Group=mestor
+StateDirectory=mestor
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/bin/mestor-server --bind 127.0.0.1:9847 --frame-timeout-ms 15000 --database /var/lib/mestor/accounts.sqlite --service-trust /etc/mestor/service.json --tls-cert-der /etc/mestor/leaf.der --tls-key-der /etc/mestor/leaf-key.der
+KillSignal=SIGINT
+TimeoutStopSec=10s
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LogNamespace=mestor
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

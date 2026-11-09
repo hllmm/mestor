@@ -300,6 +300,11 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   intended Linux VPS and device runtime measurements remain open.
   [R4 measurements](../../qa/r4-resources.md).
 - [ ] **R5 — Package and deploy.** Produce Windows installation/portable instructions, Android debug and signed-release APK instructions, checksums, dependency/license notices, pinned builds, SQLite migrations/backup/restore procedures, non-root systemd service, onion identity/key backup, disk quotas, rotation/redaction, and upgrade/rollback procedures. Keep application-signing and onion private keys out of source control.
+  Private debug packaging, signing-tool rehearsal, and local restore
+  checks are recorded. The production release profiles, complete
+  notices and installed VPS service remain open.
+  [Client packages](../../operations/r5-packaging.md) and
+  [Linux operations](../../operations/r5-linux-operations.md).
 - [ ] **R6 — Run release acceptance.** Use `docs/qa/acceptance-matrix.md` to record command, commit/lockfile, OS/device, assertion, actual result, and evidence path. Repeat only affected checks after fixes. Distinguish automated host tests, emulator tests, real-device tests, and manual observations.
 
 **Exit:** Windows works without separate Tor; Android works without Orbot; cross-target identity replacement works; all first-alpha requirements have evidence or a clearly documented limitation; no blocking persistence, authentication, recovery, or network-bypass defect remains.

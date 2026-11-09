@@ -1,0 +1,116 @@
+# Private qualification packages
+
+The current account and messaging applications build with the debug-only
+`messaging-qualification` feature. Use these packages with synthetic
+accounts and the explicitly trusted private QA service record. The
+record is public configuration embedded in both clients.
+
+The release profiles intentionally reject the qualification features.
+An account-enabled production build, the corresponding source and
+complete dependency notices, and target acceptance are release gates.
+[Dependency adoption and distribution record](../architecture/dependencies.md).
+
+## Build and verify
+
+Check out the intended revision with a clean working tree. Use the
+pinned Rust and Windows toolchain, JDK 17, Android SDK 35,
+Build Tools 35.0.0, NDK 27.0.12077973 and cargo-ndk 4.1.2. The
+checked-in Gradle wrapper pins Gradle 8.9 and its distribution hash.
+Enter the x64 MSVC developer shell and put LLVM and `protoc` on PATH.
+[Pinned build environment](../build/environment.md).
+
+```powershell
+tools/validation/package-qualification.ps1 -TrustRecord '<public QA record.json>' `
+    -Output '.validation/r5-packages/qualification'
+```
+
+The build creates a Windows ZIP, a debug APK containing ARM64 and
+x86-64 native libraries, `SHA256SUMS` and `artifacts.json`. The
+manifest identifies the commit, workspace lockfile and public trust
+record by hash. It describes the files produced by that invocation.
+An output directory is complete when both packages and their manifests
+are present. Check each package SHA-256 against the manifest obtained
+through the trusted operator channel.
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\mestor-windows-qualification.zip', '.\mestor-android-qualification.apk'
+```
+
+On the Windows qualification host, the Gradle daemon's loopback
+connection failed. The pinned Gradle 8.9 build completed in the client
+JVM with these process-local settings in a fresh PowerShell session.
+[Gradle daemon behavior](https://docs.gradle.org/current/userguide/gradle_daemon.html).
+
+```powershell
+$env:JAVA_OPTS = '-Xmx1g'
+$env:GRADLE_OPTS = '-Dorg.gradle.jvmargs= -Dorg.gradle.internal.instrumentation.agent=false'
+```
+
+## Install for private QA
+
+On Windows x64, extract the verified ZIP into a fresh user-owned
+directory, for example under `%LOCALAPPDATA%\Programs`, and run
+`mestor-platform-probe-ui.exe` as the current user. The executable can
+also run from an unpacked working folder. Device state stays under
+`%LOCALAPPDATA%\mestor-account-qa` and uses the current user's DPAPI.
+Close the executable before updating its folder. Keep the same
+Windows user and trusted service when testing an update.
+
+On an authorized Android test device or emulator, install the
+verified debug APK and open Mestor probe.
+
+```powershell
+adb devices -l
+adb -s '<test-device-serial>' install -r '.\mestor-android-qualification.apk'
+```
+
+The qualification application ID is `org.mestor.probe` and requires
+API 26 or later. Android checks the existing signing identity for
+an update. Use the same debug signer for an in-place QA update.
+Use a separate test device or profile when the signer differs so the
+existing protected state remains available.
+
+## Android release signing procedure
+
+Once the release account and messaging build is available, build the
+unsigned release APK from the pinned release revision. Confirm the
+release application ID, version, native ABIs and trusted configuration
+before signing. Use an operator-managed release key stored outside the
+checkout, supplied to the signing tool on the signing host.
+
+```powershell
+$tools = Join-Path $env:ANDROID_HOME 'build-tools/35.0.0'
+& "$tools/zipalign.exe" -P 16 4 '.\mestor-release-unsigned.apk' '.\mestor-release-aligned.apk'
+& "$tools/apksigner.bat" sign --ks '<operator release keystore>' --ks-key-alias '<alias>' `
+    --out '.\mestor-release.apk' '.\mestor-release-aligned.apk'
+& "$tools/apksigner.bat" verify --verbose --print-certs '.\mestor-release.apk'
+& "$tools/zipalign.exe" -c -P 16 4 '.\mestor-release.apk'
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\mestor-release.apk'
+```
+
+Stop if any command fails. Enter signing passwords through the signing
+tool's prompt. Compare the verified signer certificate fingerprint with
+the operator's pinned release fingerprint. Record that fingerprint
+alongside the signed APK hash. The signed APK is the final byte
+sequence for distribution. [Android APK signing](https://developer.android.com/tools/apksigner)
+and [16 KiB alignment](https://developer.android.com/tools/zipalign).
+
+The local rehearsal aligned and signed a disposable copy of the debug
+APK with a temporary test key stored outside the repository. Signature
+and alignment verification passed. The separate unsigned Gradle
+release assembly rehearsal reached the Java worker and timed out on
+Windows loopback. Production signing and release installation remain
+open. Raw logs are under `.validation/r5-packages`.
+
+## License and source inventory
+
+Run `tools/validation/collect-distribution-inventory.ps1` against the
+same checkout. It generates the package inventory, collected license
+texts and preliminary third-party notices keyed by the lockfile hash.
+The current run listed 649 packages and 101 without local top-level
+texts. Complete the missing and nested texts, the native Android Skia
+notices and exact binaries, and the corresponding source bundle before
+external distribution. [Tracked dependency decisions](../architecture/dependencies.md).
+
+The [Linux TLS shell runbook](r5-linux-operations.md) covers non-root
+systemd installation, storage, backups and rollback.

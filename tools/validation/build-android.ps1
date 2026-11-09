@@ -2,6 +2,7 @@ param(
     [switch]$NetworkQualification,
     [switch]$DeviceStorageQualification,
     [switch]$AccountQualification,
+    [switch]$MessagingQualification,
     [string]$TrustRecord
 )
 
@@ -48,7 +49,7 @@ try {
     $env:RUSTFLAGS = (@($previousRustFlags, '-C link-arg=-Wl,-z,max-page-size=16384') -join ' ').Trim()
     # Rebuild before packaging; a failed build must never package older libraries.
     $cargoArguments = @('ndk', '-t', 'arm64-v8a', '-t', 'x86_64', '--platform', '26', '-o', 'apps/android/android/src/main/jniLibs', 'build', '-p', 'mestor-platform-probe', '--lib', '--locked')
-    if ($NetworkQualification -or $AccountQualification) {
+    if ($NetworkQualification -or $AccountQualification -or $MessagingQualification) {
         if (-not $TrustRecord) { throw 'Network qualification requires an explicitly trusted public TrustRecord.' }
         $env:MESTOR_QA_TRUST_RECORD = (Resolve-Path -LiteralPath $TrustRecord).Path
         $cargoArguments += @('--features', 'network-qualification')
@@ -58,6 +59,9 @@ try {
     }
     if ($AccountQualification) {
         $cargoArguments += @('--features', 'account-qualification')
+    }
+    if ($MessagingQualification) {
+        $cargoArguments += @('--features', 'messaging-qualification')
     }
     & cargo @cargoArguments
     if ($LASTEXITCODE -ne 0) { throw "Android native build failed: $LASTEXITCODE" }
