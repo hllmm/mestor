@@ -308,8 +308,39 @@ stage window.
 The two Google destinations are platform services; the application and
 its trust record reference neither. The capture is guest-wide and runs
 the two accounts alternately in one app, so it adds no per-process
-attribution. It began after the invitation exchange; invitation
-submission and recovery traffic remain open. The PCAP SHA-256 is
+attribution. A separate capture below covers the invitation exchange;
+recovery traffic remains open. The PCAP SHA-256 is
 `920A57C01DE7942C7464903AC3E547360F0B14D4F16921FFD32B4691995D3699`;
 reports, stage epochs and the capture are under
 `.validation/r2-android-flows/`.
+
+#### Android invitation capture
+
+A separate capture used two fresh synthetic accounts on the same
+emulator. Each created a signed invitation link. The first account saved
+the second's link and submitted a contact request; the second saved the
+first's link and submitted a reciprocal request, then accepted. The
+accepting account then sent the first text message.
+
+The capture recorded 5,875 packets and 2,798,961 bytes with zero socket
+drops and no size cap. Synthetic DNS and TCP controls passed before and
+after. The analyzer counted 24 client SYNs: 21 at cached-consensus relay
+endpoints, two controls, and one TLS connection to
+`voilatile-pa.googleapis.com`. It counted zero onion DNS questions and
+zero service-port SYNs in the whole capture and in every stage.
+
+| Stage | Client SYNs | Relay | Control | Google platform | Onion DNS | Service-port SYNs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Create first link | 2 | 2 | 0 | 0 | 0 | 0 |
+| Create second link | 3 | 3 | 0 | 0 | 0 | 0 |
+| Submit first request | 4 | 3 | 0 | 1 | 0 | 0 |
+| Submit reciprocal request | 2 | 2 | 0 | 0 | 0 | 0 |
+| Accept | 3 | 3 | 0 | 0 | 0 | 0 |
+| Upload acceptance | 3 | 3 | 0 | 0 | 0 | 0 |
+
+The Google destination is a platform service; the application and its
+trust record reference it nowhere. This capture is guest-wide and
+alternates the two accounts in one app, so per-process attribution
+remains open. Recovery traffic has not been captured. PCAP SHA-256
+`4EBAA5355052C96FABD33E211758B9120B4C8FCC4AAB3391C88B58AC4E72C9CC`;
+reports and stage epochs are under `.validation/r2-android-flows/`.

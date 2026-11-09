@@ -299,9 +299,10 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   service-port SYNs. The previously unclassified connections resolve to
   Google platform services and loopback. A second Android capture covered
   bidirectional text between two synthetic accounts, with zero onion DNS
-  questions and zero service-port SYNs in every stage. Per-process
-  attribution, invitation submission and the recovery flows keep R2 open.
-  [R2 evidence and capture procedure](../../qa/r2-network-storage.md#android-messaging-capture).
+  questions and zero service-port SYNs in every stage. A third captured
+  the mutual invitation exchange and acceptance with the same zero
+  counts. Per-process attribution and the recovery flows keep R2 open.
+  [R2 evidence and capture procedure](../../qa/r2-network-storage.md#android-invitation-capture).
 - [x] **R3 — Abuse and malformed-input testing.** Add serialization/parser fuzz targets, registration/login/search/invitation/mailbox resource tests, bounded queue saturation, disk-full behavior, replay/downgrade tests, and concurrency/crash suites. Avoid IP-based identity assumptions over Tor.
   Both frame fuzz targets completed 100,000 AddressSanitizer iterations.
   The server and client preserved state when SQLite ran out of pages,
