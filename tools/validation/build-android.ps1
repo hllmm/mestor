@@ -4,13 +4,31 @@ param(
     [switch]$AccountQualification,
     [switch]$MessagingQualification,
     [switch]$OptimizedCandidate,
+    [switch]$ReleaseAccounts,
     [string]$TrustRecord,
+    [string]$TrustSha256,
     [switch]$Offline,
     [string]$SkiaArchiveDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+if ($ReleaseAccounts -and ($NetworkQualification -or $DeviceStorageQualification -or $AccountQualification -or $MessagingQualification -or $OptimizedCandidate)) {
+    throw 'Release accounts and qualification variants are mutually exclusive.'
+}
+if ($ReleaseAccounts -and (!$TrustRecord -or $TrustSha256 -notmatch '^[0-9a-fA-F]{64}$')) {
+    throw 'Release accounts require an explicit TrustRecord and its reviewed TrustSha256.'
+}
+if ($ReleaseAccounts) {
+    $TrustRecord = (Resolve-Path -LiteralPath $TrustRecord).Path
+    $TrustSha256 = $TrustSha256.ToLowerInvariant()
+    if ((Get-FileHash -LiteralPath $TrustRecord).Hash.ToLowerInvariant() -cne $TrustSha256) {
+        throw 'Release trust record SHA-256 mismatch.'
+    }
+}
+if (!$ReleaseAccounts -and $TrustSha256) {
+    throw 'TrustSha256 is used with ReleaseAccounts.'
+}
 if (-not $env:JAVA_HOME -or -not (Test-Path (Join-Path $env:JAVA_HOME 'bin/javac.exe'))) {
     throw 'Set JAVA_HOME to a JDK 17 installation before building.'
 }
@@ -63,9 +81,12 @@ $previousLegacyNdkHome = $env:NDK_HOME
 $previousAndroidJar = $env:ANDROID_JAR
 $previousRustFlags = $env:RUSTFLAGS
 $previousQaTrustRecord = $env:MESTOR_QA_TRUST_RECORD
+$previousReleaseTrustRecord = $env:MESTOR_RELEASE_TRUST_RECORD
+$previousReleaseTrustSha = $env:MESTOR_RELEASE_TRUST_SHA256
 $previousSkiaBinariesUrl = $env:SKIA_BINARIES_URL
-$variant = if ($OptimizedCandidate) { 'alphaCandidate' } else { 'debug' }
-$assembleTask = if ($OptimizedCandidate) { 'assembleAlphaCandidate' } else { 'assembleDebug' }
+$variant = if ($ReleaseAccounts) { 'release' } elseif ($OptimizedCandidate) { 'alphaCandidate' } else { 'debug' }
+$nativePath = if ($ReleaseAccounts) { "build/jniLibs/release/$TrustSha256" } else { "build/jniLibs/$variant" }
+$assembleTask = "assemble$($variant.Substring(0,1).ToUpperInvariant())$($variant.Substring(1))"
 Push-Location $repoRoot
 try {
     $env:ANDROID_HOME = $sdkRoot
@@ -76,7 +97,7 @@ try {
     $env:ANDROID_JAR = $androidJar
     $env:RUSTFLAGS = (@($previousRustFlags, '-C link-arg=-Wl,-z,max-page-size=16384') -join ' ').Trim()
     # Rebuild before packaging; a failed build must never package older libraries.
-    $cargoArguments = @('ndk', '-t', 'arm64-v8a', '-t', 'x86_64', '--platform', '26', '-o', (Join-Path $androidRoot "build/jniLibs/$variant"), 'build', '-p', 'mestor-platform-probe', '--lib', '--locked')
+    $cargoArguments = @('ndk', '-t', 'arm64-v8a', '-t', 'x86_64', '--platform', '26', '-o', (Join-Path $androidRoot $nativePath), 'build', '-p', 'mestor-platform-probe', '--lib', '--locked')
     $gradleArguments = @('-p', $androidRoot, '--no-daemon')
     if ($Offline) {
         # skia-bindings strips the file:// prefix and opens the remaining path.
@@ -96,7 +117,12 @@ try {
     if ($AccountQualification) {
         $cargoArguments += @('--features', 'account-qualification')
     }
-    if ($OptimizedCandidate) {
+    if ($ReleaseAccounts) {
+        $env:MESTOR_RELEASE_TRUST_RECORD = (Resolve-Path -LiteralPath $TrustRecord).Path
+        $env:MESTOR_RELEASE_TRUST_SHA256 = $TrustSha256
+        $cargoArguments += @('--features', 'release-accounts', '--release')
+        $gradleArguments += @('-PmestorReleaseAccounts=true', "-PmestorReleaseTrustSha256=$TrustSha256")
+    } elseif ($OptimizedCandidate) {
         $cargoArguments += @('--features', 'alpha-candidate', '--profile', 'alpha-candidate')
     } elseif ($MessagingQualification) {
         $cargoArguments += @('--features', 'messaging-qualification')
@@ -112,6 +138,8 @@ try {
     $env:ANDROID_JAR = $previousAndroidJar
     $env:RUSTFLAGS = $previousRustFlags
     $env:MESTOR_QA_TRUST_RECORD = $previousQaTrustRecord
+    $env:MESTOR_RELEASE_TRUST_RECORD = $previousReleaseTrustRecord
+    $env:MESTOR_RELEASE_TRUST_SHA256 = $previousReleaseTrustSha
     $env:SKIA_BINARIES_URL = $previousSkiaBinariesUrl
     Pop-Location
 }

@@ -39,6 +39,23 @@ Each evidence link includes the associated test or reproduction steps.
 | 28 | `f40a08d` Windows Npcap and Arti probe; `08b20f4` Windows headless outage recheck; `c74dbf1` Android x86-64 API 35 emulator | Attribute Tor traffic and verify no onion DNS or direct app fallback | Windows outage listeners on the actual service port accepted positive controls on IPv4 and IPv6 and saw zero outage accepts. Android guest DNS/TCP controls passed. Registration, login and exact search showed zero onion DNS questions and zero service-port SYNs; the previously unclassified SYNs resolve to Google platform services and loopback. Bidirectional synthetic text between two Android accounts also showed zero onion DNS questions and zero service-port SYNs in every stage. A third capture of the mutual invitation exchange and acceptance again showed zero onion DNS questions and zero service-port SYNs. A fourth capture of device replacement with recovery-scoped ownership-backup retrieval repeated the zero counts. A fifth run attributed the app UID's public TCP sockets to cached-consensus relays only and found no service-port socket. R2 evidence covers the captured build. A later API 35 UI run exercised native recovery-code reset. [R2](r2-network-storage.md) and [native reset](../protocol/recovery.md#native-account-screens). |
 | Deployment and recovery | `7c821da` Windows build and signing-tool rehearsal, WSL2 local operations | Produce approved signed packages and restore a deployed non-root onion service | Debug packages and disposable APK signing verified. SQLite migrated from 1 to 8 and restored a WAL snapshot. Systemd syntax and copied onion key files checked. Release profiles, full notices and live VPS recovery remain open. [Linux operations](../operations/r5-linux-operations.md) and [packaging](../operations/r5-packaging.md). |
 
+## Local release account rehearsal
+
+The 2026-11-10 rehearsal used the release account changes on top of
+`eea2310` and an isolated synthetic onion service. The checkout
+`Cargo.lock` SHA-256 was
+`d637ccc4faf790bd8107e9d02068b125ff678683d676b922b7b056d43a1e736f`.
+
+| Lane | Check | Observed result and local evidence |
+| --- | --- | --- |
+| Ubuntu WSL2, automated | `cargo test -p mestor-server --release --features release-accounts --locked --bin mestor-server --test registration` | Two provisioning tests and 39 integration tests passed. One integration test was ignored. The binary refused implicit shell startup, and systemd user-mode verification accepted the base unit with the release drop-in. Logs are under `.validation/r5-release-accounts/`. |
+| Windows x64, native UI | Build the release client with the synthetic record, wait for service verification, register using a fixture operator grant, sign in and delete the account | Passed after a Tor retry. The client created separate release state. Evidence is `.validation/r5-release-accounts/windows-smoke.json`. |
+| Android, package and API 35 x86-64 emulator | Build with `build-android.ps1 -ReleaseAccounts`, inspect both packaged ABIs, sign with a disposable key, install and open the rotation challenge | The unsigned package contained both ABIs and no debug flag or test instrumentation. The emulator verified the onion service and displayed both puzzle images. Evidence is `.validation/r5-release-accounts/android-smoke.json`. |
+
+The rehearsal uses disposable trust and a local test server. Repeat
+acceptance on the signed release candidate with approved trust and
+record the remaining physical-device and VPS results.
+
 ## Baseline commands
 
 On Ubuntu WSL2 x86-64, with the pinned `protoc` environment from the

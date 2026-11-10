@@ -1,16 +1,20 @@
-//! Android instrumentation entry point for synthetic Keystore evidence.
-#[cfg(not(debug_assertions))]
-compile_error!("device-storage qualification requires a debug build");
-
+//! Android Keystore integration and private qualification entry point.
+#[cfg(feature = "device-storage-qualification")]
 use jni::{
-    JNIEnv, JavaVM,
-    objects::{JClass, JObject, JString, JValue},
+    JNIEnv,
+    objects::JString,
     sys::{jboolean, jint},
 };
-use mestor_authentication::device_storage::{
-    AndroidProtector, DeviceSlot, DeviceVault, StoreError,
+use jni::{
+    JavaVM,
+    objects::{JClass, JObject, JValue},
 };
+use mestor_authentication::device_storage::{AndroidProtector, StoreError};
+#[cfg(feature = "device-storage-qualification")]
+use mestor_authentication::device_storage::{DeviceSlot, DeviceVault};
+#[cfg(feature = "device-storage-qualification")]
 use mestor_protocol::account::FlowId;
+#[cfg(feature = "device-storage-qualification")]
 use std::{fs, path::PathBuf};
 
 pub fn activity_protector(
@@ -47,6 +51,7 @@ pub fn activity_protector(
 }
 
 #[unsafe(no_mangle)]
+#[cfg(feature = "device-storage-qualification")]
 extern "system" fn Java_org_mestor_probe_DeviceStoreQualification_verifyNative(
     mut env: JNIEnv<'_>,
     _: JClass<'_>,
@@ -58,6 +63,7 @@ extern "system" fn Java_org_mestor_probe_DeviceStoreQualification_verifyNative(
     result.err().unwrap_or(0)
 }
 
+#[cfg(feature = "device-storage-qualification")]
 fn verify(
     env: &mut JNIEnv<'_>,
     bridge: &JClass<'_>,

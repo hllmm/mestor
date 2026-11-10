@@ -1,12 +1,12 @@
 use mestor_protocol::mailbox::{MAX_ENVELOPE_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, RETRY_SECONDS};
 
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 pub(super) const MAX_OWNER_RECEIPTS: i64 = 4096;
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 pub(super) const MAX_GLOBAL_RECEIPTS: i64 = 65_536;
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 pub(super) const MAX_OWNER_GRANTS: i64 = 256;
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 pub(super) const MAX_GLOBAL_GRANTS: i64 = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +73,7 @@ impl std::str::FromStr for Limits {
     }
 }
 
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 pub(super) fn available(
     tx: &rusqlite::Transaction<'_>,
     owner: &[u8; 16],

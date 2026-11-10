@@ -34,7 +34,7 @@ pub(crate) fn purge_owner(
     )?)
 }
 
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 pub(super) fn expire(tx: &Transaction<'_>, now: i64, limit: i64) -> Result<(), DbError> {
     let purged = tx.execute(
         "DELETE FROM mailbox_entries WHERE sequence IN (

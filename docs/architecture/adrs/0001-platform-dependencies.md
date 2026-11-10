@@ -22,7 +22,7 @@ The repository maintainer owns these follow-ups. No advisory ID was added to an 
 
 ## RSA exposure review
 
-[RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html) concerns private-key timing leakage; no patched version is listed. Moving blindly to another affected RSA version or enabling an unrelated TLS provider does not remediate it.
+[RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html) concerns private-key timing leakage. RustSec lists RSA 0.10.0 and later as patched. Arti 0.48.0's selected SSH key dependency still requires RSA 0.9 and resolves to 0.9.10.
 
 The inspected published Arti packages identify upstream source commit `7c038125baef924a4bf287429c192c5af606f79c`. The review used their installed source and actual per-target `cargo tree --format '{p}|{f}' -e normal,build` reports, rather than Cargo metadata's broader optional-feature view.
 

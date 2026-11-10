@@ -15,10 +15,17 @@ path = "src/main.rs"
 
 [features]
 alpha-candidate = ["messaging-qualification"]
+release-accounts = ["account-runtime"]
 messaging-qualification = ["account-qualification", "mestor-server/registration-qualification"]
-account-qualification = ["network-qualification", "device-storage-qualification", "dep:zeroize", "dep:mestor-contacts", "dep:mestor-messaging"]
-device-storage-qualification = ["dep:mestor-authentication", "dep:mestor-protocol", "dep:jni"]
-network-qualification = ["dep:getrandom", "dep:mestor-embedded-tor", "dep:mestor-service-channel", "dep:mestor-protocol", "dep:serde_json", "dep:windows-sys", "tokio/sync", "tokio/io-util", "tokio/macros"]
+account-qualification = ["account-runtime", "network-qualification", "device-storage-qualification"]
+account-runtime = ["network-runtime", "device-storage-runtime", "dep:zeroize", "dep:mestor-contacts", "dep:mestor-messaging"]
+device-storage-qualification = ["device-storage-runtime"]
+device-storage-runtime = ["dep:mestor-authentication", "dep:mestor-protocol", "dep:jni"]
+network-qualification = ["network-runtime"]
+network-runtime = ["dep:getrandom", "dep:mestor-embedded-tor", "dep:mestor-service-channel", "dep:mestor-protocol", "dep:serde_json", "dep:windows-sys", "tokio/sync", "tokio/io-util", "tokio/macros"]
+
+[build-dependencies]
+sha2 = "=0.11.1"
 
 [dependencies]
 getrandom = { version = "=0.4.3", optional = true }

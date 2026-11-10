@@ -332,8 +332,10 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   match across both revisions. A separate optimized private candidate
   builds for Windows, both Android ABIs and the Linux test server. Windows
   and Android x86-64 verified the test service with that candidate. The
-  production release profiles, complete notices and installed VPS service
-  remain open.
+  opt-in release account profiles require an explicit trust record and
+  Linux provisioning uses a separate setup and service-bound database.
+  Release dependency approval, production trust and signing, complete
+  notices and installed VPS service remain open.
   [Client packages](../../operations/r5-packaging.md) and
   [Linux operations](../../operations/r5-linux-operations.md).
 - [ ] **R6 — Run release acceptance.** Use `docs/qa/acceptance-matrix.md` to record command, commit/lockfile, OS/device, assertion, actual result, and evidence path. Repeat only affected checks after fixes. Distinguish automated host tests, emulator tests, real-device tests, and manual observations.

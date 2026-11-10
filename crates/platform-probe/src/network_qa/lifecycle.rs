@@ -1,10 +1,13 @@
+#[cfg(feature = "network-qualification")]
 use mestor_protocol::captcha::Turn;
 use tokio::sync::watch;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Check {
     Ping,
+    #[cfg(feature = "network-qualification")]
     Challenge,
+    #[cfg(feature = "network-qualification")]
     Solve(Turn),
 }
 
@@ -30,6 +33,7 @@ impl Activity {
 
 enum Intent {
     Active(bool),
+    #[cfg(any(windows, test, feature = "network-qualification"))]
     Check(Check),
     Stop,
     #[cfg(windows)]
@@ -57,10 +61,15 @@ impl Control {
                 return false;
             }
             let was_active = state.active();
+            #[cfg(any(windows, test, feature = "network-qualification"))]
             let requested_check = matches!(intent, Intent::Check(_));
+            #[cfg(not(any(windows, test, feature = "network-qualification")))]
+            let requested_check = false;
             match intent {
                 Intent::Active(active) => state.requested_active = active,
+                #[cfg(any(windows, test, feature = "network-qualification"))]
                 Intent::Check(check) if was_active => state.check = check,
+                #[cfg(any(windows, test, feature = "network-qualification"))]
                 Intent::Check(_) => return false,
                 Intent::Stop => state.stopped = true,
                 #[cfg(windows)]
@@ -87,9 +96,11 @@ impl Control {
     pub fn pause(&self) {
         self.change(Intent::Active(false));
     }
+    #[cfg(any(windows, test, feature = "network-qualification"))]
     pub fn retry(&self) {
         self.check(Check::Ping);
     }
+    #[cfg(any(windows, test, feature = "network-qualification"))]
     pub fn check(&self, request: Check) {
         self.change(Intent::Check(request));
     }

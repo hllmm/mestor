@@ -1,9 +1,10 @@
 # Linux TLS shell deployment and recovery
 
-The release-profile Linux server can host the TLS shell and initialize the
-SQLite schema. The account and messaging server remains behind the debug
-qualification feature. Use the [private onion test runbook](onion-test-deployment.md)
-for that lab deployment. The unit below targets the release TLS shell.
+The default release-profile Linux server can host the TLS shell and
+initialize the SQLite schema. For account and messaging service, build the
+opt-in release profile and install the drop-in described below. Use the
+[private onion test runbook](onion-test-deployment.md) for the separate debug
+qualification deployment.
 
 ## Install the shell under systemd
 
@@ -128,3 +129,26 @@ used local processes. Systemd parsed the unit in user-mode verification
 with the locally built executable path substituted. Starting the
 installed system unit and a VPS cutover remain open. Raw output is
 under `.validation/r5-packages`.
+
+## Release account service
+
+Build with `cargo build -p mestor-server --release --features release-accounts --locked`.
+From a private provisioning directory, run `mestor-server init-accounts`
+with an absolute path to a new setup file. The command writes the private
+record with mode `0600` and prints only the public OPAQUE pin. Supply that
+pin in the approved public trust record. Install the private setup file as
+`/etc/mestor/opaque.setup` readable only by the `mestor` service account.
+
+Install the [release account drop-in](../../deployment/systemd/mestor.service.d/release-accounts.conf)
+under `/etc/systemd/system/mestor.service.d/`. It starts `serve-accounts`
+on loopback with the private setup, TLS files and a separate database
+path. The server requires a matching OPAQUE pin before it opens the
+database. On startup it binds the database to the onion endpoint and
+OPAQUE key. An unbound database with existing accounts is rejected.
+Back up the release setup and the bound database with the same onion and
+TLS material. Use the existing restricted backup and restore procedure.
+
+The optimized Linux account server passed 39 integration tests with one
+ignored test, plus two provisioning and database-binding tests. Systemd
+verified the base unit and drop-in in user mode using the local release
+binary path. VPS installation and cutover remain open.

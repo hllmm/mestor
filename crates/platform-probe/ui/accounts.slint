@@ -60,7 +60,8 @@ component Field inherits VerticalLayout {
 }
 
 export component AccountWindow inherits Window {
-    title: "Mestor Accounts";
+    in property <bool> release-account-ui;
+    title: root.release-account-ui ? "Mestor" : "Mestor Accounts";
     preferred-width: 500px;
     preferred-height: 760px;
     min-width: 320px;
@@ -154,7 +155,7 @@ export component AccountWindow inherits Window {
                     alignment: center;
                     spacing: 2px;
                     Text { text: "Mestor"; font-size: 26px; color: AccountTheme.ink; font-weight: 700; }
-                    Text { text: "ACCOUNT QUALIFICATION"; font-size: 11px; letter-spacing: 1px; color: AccountTheme.accent; }
+                    Text { text: root.release-account-ui ? "ACCOUNT SERVICE" : "ACCOUNT QUALIFICATION"; font-size: 11px; letter-spacing: 1px; color: AccountTheme.accent; }
                 }
                 AccountButton {
                     text: AccountTheme.dark ? "Light" : "Dark";

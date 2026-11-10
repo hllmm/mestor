@@ -185,7 +185,7 @@ pub fn consume_grant(
     Ok(())
 }
 
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 pub(crate) async fn check_grant(
     database: &Database,
     scope: RegistrationScope,

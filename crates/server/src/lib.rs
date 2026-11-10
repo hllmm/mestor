@@ -1,20 +1,24 @@
 //! Bounded loopback dispatcher for the TLS shell and registration challenges.
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 mod account_changes;
 pub mod captcha;
 pub mod config;
 pub mod db;
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 mod directory;
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 mod login;
 pub mod mailbox;
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 pub mod registration;
 pub mod transport;
 
 #[cfg(all(feature = "registration-qualification", not(debug_assertions)))]
 compile_error!("synthetic registration qualification requires a debug build");
+#[cfg(all(feature = "release-accounts", any(debug_assertions, not(unix))))]
+compile_error!("release accounts require a Unix release build");
+#[cfg(all(feature = "release-accounts", feature = "registration-qualification"))]
+compile_error!("release accounts and synthetic account qualification are mutually exclusive");
 
 use captcha::{CONNECTION_CAPTCHA_BUDGET, CaptchaService};
 use config::Config;
@@ -22,7 +26,7 @@ use mestor_protocol::error::ErrorCode;
 use mestor_protocol::frame::{CURRENT_VERSION, Response, ResponseMessage};
 use mestor_protocol::session::{ConnectionSession, ConnectionState, Dispatch};
 use mestor_service_channel::{ChannelError, ServerEndpoint};
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 use registration::{QualificationSession, RegistrationService};
 use std::future::Future;
 use std::sync::Arc;
@@ -58,7 +62,7 @@ struct ConnectionReport {
 #[derive(Clone, Default)]
 struct Services {
     captcha: Option<Arc<CaptchaService>>,
-    #[cfg(feature = "registration-qualification")]
+    #[cfg(feature = "account-service")]
     registration: Option<Arc<RegistrationService>>,
 }
 impl ServerReport {
@@ -104,7 +108,7 @@ async fn connection(
                 };
             }
         };
-        #[cfg(feature = "registration-qualification")]
+        #[cfg(feature = "account-service")]
         let registration = match services.registration {
             Some(service) => match stream.take_context() {
                 Ok(binding) => Some(service.session(binding)),
@@ -122,7 +126,7 @@ async fn connection(
             config,
             stop,
             services.captcha,
-            #[cfg(feature = "registration-qualification")]
+            #[cfg(feature = "account-service")]
             registration,
         )
         .await;
@@ -134,7 +138,7 @@ async fn connection(
         config,
         stop,
         None,
-        #[cfg(feature = "registration-qualification")]
+        #[cfg(feature = "account-service")]
         None,
     )
     .await
@@ -145,7 +149,7 @@ async fn protocol_connection(
     config: Config,
     mut stop: watch::Receiver<bool>,
     captcha: Option<Arc<CaptchaService>>,
-    #[cfg(feature = "registration-qualification")] mut registration: Option<QualificationSession>,
+    #[cfg(feature = "account-service")] mut registration: Option<QualificationSession>,
 ) -> ConnectionReport {
     let mut report = ConnectionReport::default();
     let mut session = ConnectionSession::new(config.max_requests);
@@ -163,11 +167,11 @@ async fn protocol_connection(
                 Err(_) => (Dispatch::Reply(Response::error(0, ErrorCode::Timeout)), true),
             }
         };
-        #[cfg(feature = "registration-qualification")]
+        #[cfg(feature = "account-service")]
         let mut registration_done = false;
-        #[cfg(not(feature = "registration-qualification"))]
+        #[cfg(not(feature = "account-service"))]
         let registration_done = false;
-        #[cfg(feature = "registration-qualification")]
+        #[cfg(feature = "account-service")]
         let dispatch = if !read_failed
             && registration
                 .as_ref()
@@ -226,7 +230,7 @@ async fn protocol_connection(
                 request_id,
                 request,
             } => {
-                #[cfg(feature = "registration-qualification")]
+                #[cfg(feature = "account-service")]
                 if let Some(registration) = registration.as_mut() {
                     let result = tokio::select! {
                         biased;
@@ -246,7 +250,7 @@ async fn protocol_connection(
                 } else {
                     Response::error(request_id, ErrorCode::OperationUnavailable)
                 }
-                #[cfg(not(feature = "registration-qualification"))]
+                #[cfg(not(feature = "account-service"))]
                 {
                     drop(request);
                     Response::error(request_id, ErrorCode::OperationUnavailable)
@@ -256,7 +260,7 @@ async fn protocol_connection(
                 request_id,
                 request,
             } => {
-                #[cfg(feature = "registration-qualification")]
+                #[cfg(feature = "account-service")]
                 if let Some(qualification) = registration.as_mut() {
                     let result = tokio::select! {
                         biased;
@@ -276,7 +280,7 @@ async fn protocol_connection(
                 } else {
                     Response::error(request_id, ErrorCode::OperationUnavailable)
                 }
-                #[cfg(not(feature = "registration-qualification"))]
+                #[cfg(not(feature = "account-service"))]
                 {
                     drop(request);
                     Response::error(request_id, ErrorCode::OperationUnavailable)
@@ -286,7 +290,7 @@ async fn protocol_connection(
                 request_id,
                 request,
             } => {
-                #[cfg(feature = "registration-qualification")]
+                #[cfg(feature = "account-service")]
                 if let Some(qualification) = registration.as_mut() {
                     let result = tokio::select! {
                         biased;
@@ -306,7 +310,7 @@ async fn protocol_connection(
                 } else {
                     Response::error(request_id, ErrorCode::OperationUnavailable)
                 }
-                #[cfg(not(feature = "registration-qualification"))]
+                #[cfg(not(feature = "account-service"))]
                 {
                     drop(request);
                     Response::error(request_id, ErrorCode::OperationUnavailable)
@@ -399,7 +403,7 @@ pub async fn serve_tls_with_captcha(
         Some(endpoint),
         Services {
             captcha: Some(Arc::new(captcha)),
-            #[cfg(feature = "registration-qualification")]
+            #[cfg(feature = "account-service")]
             registration: None,
         },
         shutdown,
@@ -408,7 +412,7 @@ pub async fn serve_tls_with_captcha(
 }
 
 /// Private synthetic qualification entry point. The executable never calls it.
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 pub async fn serve_tls_with_registration(
     listener: TcpListener,
     config: Config,

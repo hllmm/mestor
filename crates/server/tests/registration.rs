@@ -1,4 +1,4 @@
-#![cfg(feature = "registration-qualification")]
+#![cfg(feature = "account-service")]
 
 #[path = "support/account_changes.rs"]
 mod account_changes;

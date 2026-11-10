@@ -7,7 +7,9 @@ license = "AGPL-3.0-only"
 publish = false
 
 [features]
-registration-qualification = ["dep:mestor-authentication"]
+account-service = ["dep:mestor-authentication"]
+registration-qualification = ["account-service"]
+release-accounts = ["account-service", "mestor-authentication/release-server", "dep:libc"]
 
 [dependencies]
 getrandom = "=0.4.3"
@@ -20,6 +22,9 @@ sha2 = "=0.11.1"
 tempfile = "=3.27.0"
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "macros", "net", "io-util", "time", "sync", "signal"] }
 tracing = "=0.1.44"
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "=0.2.191", optional = true }
 
 [dev-dependencies]
 serde_json = "=1.0.154"

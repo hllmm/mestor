@@ -5,9 +5,48 @@ The current account and messaging applications build with the debug-only
 accounts and the explicitly trusted private QA service record. The
 record is public configuration embedded in both clients.
 
-The release profiles intentionally reject the qualification features.
-An account-enabled production build, the corresponding source and
-complete dependency notices, and target acceptance are release gates.
+The release profiles reject the qualification features. Production
+dependency and trust approval, corresponding source, complete notices
+and target acceptance are release gates.
+
+## Release account build
+
+The opt-in `release-accounts` feature enables the account and messaging
+client in the Windows and Android release profiles. Obtain a reviewed
+public service trust record and its independently recorded SHA-256.
+Both client builders check the exact bytes against that digest before
+embedding the record. Windows uses `mestor-account-release` for state.
+Android uses `org.mestor.app`, builds an unsigned APK, and stages its
+native libraries in a directory keyed by the reviewed digest.
+
+```powershell
+$env:MESTOR_RELEASE_TRUST_RECORD = '<absolute path to reviewed public service record>'
+$env:MESTOR_RELEASE_TRUST_SHA256 = '<reviewed SHA-256>'
+cargo build -p mestor-platform-probe --bin mestor-platform-probe-ui `
+    --release --features release-accounts --locked
+tools/validation/build-android.ps1 -ReleaseAccounts `
+    -TrustRecord $env:MESTOR_RELEASE_TRUST_RECORD -TrustSha256 $env:MESTOR_RELEASE_TRUST_SHA256
+```
+
+Use `-Offline -SkiaArchiveDirectory <verified-directory>` for Android
+when the SDK, Gradle cache and pinned Skia archives are already staged.
+The default Android Studio session exposes the two qualification variants.
+The release invocation selects the separate release variant and trusts
+only native libraries staged for the explicit digest.
+
+For Linux provisioning and the service drop-in, see
+[release account service](r5-linux-operations.md#release-account-service).
+
+The 2026-11-10 RustSec lockfile audit reports three vulnerabilities.
+The Windows and Android client graphs contain `rsa 0.9.10`.
+Both clients and the Linux server contain `libsqlite3-sys 0.38.2`.
+Arti 0.48's SSH key dependency requires RSA 0.9 and its directory manager
+requires rusqlite below 0.41. The fixed versions fall outside those ranges.
+[RSA advisory](https://rustsec.org/advisories/RUSTSEC-2023-0071.html),
+[SQLite advisory](https://rustsec.org/advisories/RUSTSEC-2026-0459.html).
+The lockfile also contains `crypto-bigint 0.5.5`. It is absent from the
+Linux server and Windows and Android client release graphs checked here.
+[Bigint advisory](https://rustsec.org/advisories/RUSTSEC-2026-0387.html).
 
 ## Private optimized alpha candidate
 
@@ -28,8 +67,8 @@ The same `-Offline` and `-SkiaArchiveDirectory` parameters apply. Android
 Studio exposes `alphaCandidate` and `debug` as separate variants. The
 build helper stages native libraries under `build/jniLibs/alphaCandidate`
 or `build/jniLibs/debug`, and each variant checks its own two ABIs. The
-production `release` variant is disabled pending the account and
-distribution gates. [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html)
+production `release` variant uses a separate explicit invocation.
+[Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html)
 and [Android build variants](https://developer.android.com/build/build-variants).
 
 Build the matching private Linux account server with
@@ -164,8 +203,8 @@ existing protected state remains available.
 
 ## Android release signing procedure
 
-Once the release account and messaging build is available, build the
-unsigned release APK from the pinned release revision. Confirm the
+Build the unsigned release APK from the pinned release revision and
+approved production trust record. Confirm the
 release application ID, version, native ABIs and trusted configuration
 before signing. Use an operator-managed release key stored outside the
 checkout, supplied to the signing tool on the signing host.

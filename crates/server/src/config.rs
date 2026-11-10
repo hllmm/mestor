@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub const USAGE: &str = "mestor-server --service-trust <public-record.json> --tls-cert-der <leaf.der> --tls-key-der <key.der> [--database <absolute-path>] [--bind 127.0.0.1:9847] [--max-connections 64] [--frame-timeout-ms 5000] [--max-requests 256] [--shutdown-grace-ms 1000] [--mailbox-limits envelope,items,mailbox-bytes,global-bytes,page-items,page-bytes,ttl-seconds,batch]\nmestor-server backup <absolute-database-path> <absolute-new-output-path>\nmestor-server grant-registration <absolute-database-path> <operation-id-hex> <scope-commitment-hex>\nTLS 1.3 loopback protocol shell. Account operations are unavailable.";
+pub const USAGE: &str = "mestor-server --service-trust <public-record.json> --tls-cert-der <leaf.der> --tls-key-der <key.der> [--database <absolute-path>] [--bind 127.0.0.1:9847] [--max-connections 64] [--frame-timeout-ms 5000] [--max-requests 256] [--shutdown-grace-ms 1000] [--mailbox-limits envelope,items,mailbox-bytes,global-bytes,page-items,page-bytes,ttl-seconds,batch]\nmestor-server backup <absolute-database-path> <absolute-new-output-path>\nmestor-server grant-registration <absolute-database-path> <operation-id-hex> <scope-commitment-hex>\nThe default profile serves a TLS 1.3 loopback protocol shell.";
 
 #[derive(Clone)]
 pub struct TlsFiles {

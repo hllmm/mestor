@@ -124,7 +124,9 @@ impl<P: DeviceProtector> AccountClient<P> {
         let onion =
             OnionService::new(trust.hostname(), trust.port()).map_err(|_| Failure::Trust)?;
         let endpoint = ClientEndpoint::new(trust).map_err(|_| Failure::Trust)?;
-        let state_directory = if cfg!(feature = "alpha-candidate") {
+        let state_directory = if cfg!(feature = "release-accounts") {
+            "mestor-account-release"
+        } else if cfg!(feature = "alpha-candidate") {
             "mestor-account-candidate"
         } else {
             "mestor-account-qa"

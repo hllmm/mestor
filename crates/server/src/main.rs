@@ -7,17 +7,27 @@ fn main() -> ExitCode {
     run(std::env::args().skip(1).collect())
 }
 
-#[cfg(all(debug_assertions, feature = "registration-qualification", unix))]
-mod account_qa;
+#[cfg(all(
+    unix,
+    any(feature = "registration-qualification", feature = "release-accounts")
+))]
+mod account_setup;
 
 fn run(args: Vec<String>) -> ExitCode {
-    #[cfg(all(debug_assertions, feature = "registration-qualification", unix))]
-    let (args, account_setup) = match account_qa::parse(args) {
+    #[cfg(all(
+        unix,
+        any(feature = "registration-qualification", feature = "release-accounts")
+    ))]
+    let (args, account_setup) = match account_setup::parse(args) {
         Ok(value) => value,
         Err(exit) => return exit,
     };
     if args == ["--help"] {
         println!("{USAGE}");
+        #[cfg(feature = "release-accounts")]
+        println!(
+            "mestor-server init-accounts <absolute-setup-path>\nmestor-server serve-accounts <absolute-setup-path> <TLS and database arguments>"
+        );
         return std::process::ExitCode::SUCCESS;
     }
     if args.first().is_some_and(|arg| arg == "backup") {
@@ -38,6 +48,11 @@ fn run(args: Vec<String>) -> ExitCode {
     }
     if args.first().is_some_and(|arg| arg == "grant-registration") {
         return grant_registration(&args);
+    }
+    #[cfg(all(unix, feature = "release-accounts"))]
+    if account_setup.is_none() {
+        eprintln!("Use serve-accounts with an explicit release setup path");
+        return ExitCode::FAILURE;
     }
     let config = match Config::from_args(args) {
         Ok(config) => config,
@@ -64,6 +79,16 @@ fn run(args: Vec<String>) -> ExitCode {
                 return std::process::ExitCode::FAILURE;
             }
         };
+    #[cfg(all(
+        unix,
+        any(feature = "registration-qualification", feature = "release-accounts")
+    ))]
+    if account_setup.as_ref().is_some_and(|setup| {
+        config.database.is_none() || endpoint.trust().opaque_server_key() != &setup.public_key()
+    }) {
+        eprintln!("Account service requires a database and the matching trusted OPAQUE pin");
+        return ExitCode::FAILURE;
+    }
     let database = match config
         .database
         .as_ref()
@@ -76,19 +101,15 @@ fn run(args: Vec<String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    #[cfg(all(debug_assertions, feature = "registration-qualification", unix))]
-    let registration = match account_setup {
-        Some(setup) => match &database {
-            Some(database) if endpoint.trust().opaque_server_key() == &setup.public_key() => Some(
-                mestor_server::registration::RegistrationService::new(database.clone(), setup),
-            ),
-            _ => {
-                eprintln!("Account QA requires a database and the matching trusted OPAQUE pin");
-                return ExitCode::FAILURE;
-            }
-        },
-        None => None,
-    };
+    #[cfg(all(
+        unix,
+        any(feature = "registration-qualification", feature = "release-accounts")
+    ))]
+    let registration = account_setup
+        .zip(database.as_ref())
+        .map(|(setup, database)| {
+            mestor_server::registration::RegistrationService::new(database.clone(), setup)
+        });
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -103,12 +124,22 @@ fn run(args: Vec<String>) -> ExitCode {
         .as_ref()
         .map(|database| CaptchaService::new(database.clone()));
     let result = runtime.block_on(async {
+        #[cfg(all(unix, feature = "release-accounts"))]
+        {
+            let database = database.as_ref().ok_or(std::io::ErrorKind::InvalidInput)?;
+            account_setup::bind_database(database, endpoint.trust())
+                .await
+                .map_err(std::io::Error::other)?;
+        }
         let listener = TcpListener::bind(config.bind).await?;
         eprintln!("Mestor TLS shell listening on {}", listener.local_addr()?);
         let shutdown = async {
             let _ = tokio::signal::ctrl_c().await;
         };
-        #[cfg(all(debug_assertions, feature = "registration-qualification", unix))]
+        #[cfg(all(
+            unix,
+            any(feature = "registration-qualification", feature = "release-accounts")
+        ))]
         if let Some(registration) = registration {
             return mestor_server::serve_tls_with_registration(
                 listener,

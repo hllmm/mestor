@@ -65,6 +65,7 @@ fn run(
     #[cfg(target_os = "android")] app: slint::android::AndroidApp,
 ) -> AppResult {
     let window = AccountWindow::new()?;
+    window.set_release_account_ui(cfg!(feature = "release-accounts"));
     #[cfg(target_os = "android")]
     let _accessibility = accessibility::attach(&app, &window, control.clone())?;
     #[cfg(target_os = "android")]

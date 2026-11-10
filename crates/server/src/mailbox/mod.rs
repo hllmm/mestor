@@ -1,31 +1,31 @@
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 mod ack;
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 mod capability;
 mod expiry;
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 mod prekeys;
 mod quota;
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 mod store;
 
 pub(crate) use expiry::purge_owner;
 pub use quota::Limits;
 
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 use crate::{
     captcha::unix_seconds,
     db::{Database, DbError},
 };
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 use mestor_protocol::{
     error::ErrorCode,
     mailbox::{MailboxRequest, MailboxResponse},
 };
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 use mestor_service_channel::BoundContext;
 
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 pub(crate) async fn handle(
     database: &Database,
     limits: Limits,
@@ -84,7 +84,7 @@ pub(crate) async fn handle(
         })?
 }
 
-#[cfg(feature = "registration-qualification")]
+#[cfg(feature = "account-service")]
 pub(crate) async fn expire(database: &Database, limits: Limits) -> Result<(), DbError> {
     database
         .transaction(move |tx| {

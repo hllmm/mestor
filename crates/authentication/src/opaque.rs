@@ -83,7 +83,7 @@ impl QualificationSetup {
         self.0.keypair().public().serialize().into()
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "release-server"))]
     pub fn generate_record() -> Result<([u8; 32], Zeroizing<Vec<u8>>), AuthError> {
         let setup = ServerSetup::<Suite>::new(&mut rng()?);
         let serialized = Zeroizing::new(setup.serialize());
@@ -93,7 +93,7 @@ impl QualificationSetup {
         Ok((setup.keypair().public().serialize().into(), record))
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "release-server"))]
     fn from_record(record: &[u8]) -> Result<Self, AuthError> {
         let (secret, setup) = record.split_at_checked(32).ok_or(AuthError::Opaque)?;
         Ok(Self(
@@ -102,7 +102,7 @@ impl QualificationSetup {
         ))
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "release-server"))]
     pub fn read_record(mut input: impl std::io::Read) -> Result<Self, AuthError> {
         let mut record = Zeroizing::new([0; 257]);
         let mut len = 0;

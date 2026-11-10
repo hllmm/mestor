@@ -1,11 +1,31 @@
 use slint::ComponentHandle;
 use std::path::{Path, PathBuf};
 
-#[cfg(all(feature = "account-qualification", any(windows, target_os = "android")))]
+#[cfg(all(
+    any(feature = "account-qualification", feature = "release-accounts"),
+    any(windows, target_os = "android")
+))]
 mod account_qa;
 
-#[cfg(all(feature = "account-qualification", windows))]
+#[cfg(all(
+    any(feature = "account-qualification", feature = "release-accounts"),
+    windows
+))]
 pub use account_qa::run_windows as run_accounts;
+
+#[cfg(all(
+    feature = "release-accounts",
+    any(debug_assertions, not(any(windows, target_os = "android")))
+))]
+compile_error!("release accounts require a Windows or Android release build");
+#[cfg(all(
+    feature = "release-accounts",
+    any(
+        feature = "network-qualification",
+        feature = "device-storage-qualification"
+    )
+))]
+compile_error!("release accounts and qualification features are mutually exclusive");
 
 #[cfg(all(feature = "device-storage-qualification", not(debug_assertions)))]
 compile_error!("device-storage qualification requires a debug build");
@@ -29,7 +49,7 @@ struct VaultSetup {
 
 #[cfg(all(feature = "network-qualification", not(debug_assertions)))]
 compile_error!("network-qualification is debug-only");
-#[cfg(feature = "network-qualification")]
+#[cfg(any(feature = "network-qualification", feature = "release-accounts"))]
 mod network_qa;
 #[cfg(feature = "network-qualification")]
 struct NetworkSetup {
@@ -358,7 +378,7 @@ fn show_captcha_snapshot(window: &ProbeWindow, snapshot: network_qa::Snapshot) {
     }
 }
 
-#[cfg(feature = "network-qualification")]
+#[cfg(any(feature = "network-qualification", feature = "release-accounts"))]
 fn captcha_image(pixels: &[u8; mestor_protocol::captcha::IMAGE_BYTES]) -> slint::Image {
     let side = mestor_protocol::captcha::IMAGE_SIDE as u32;
     let mut rgb = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(side, side);
@@ -372,10 +392,16 @@ fn captcha_image(pixels: &[u8; mestor_protocol::captcha::IMAGE_BYTES]) -> slint:
     slint::Image::from_rgb8(rgb)
 }
 
-#[cfg(all(target_os = "android", feature = "device-storage-qualification"))]
+#[cfg(all(
+    target_os = "android",
+    any(feature = "device-storage-qualification", feature = "release-accounts")
+))]
 mod device_storage_qa;
 
-#[cfg(all(target_os = "android", not(feature = "account-qualification")))]
+#[cfg(all(
+    target_os = "android",
+    not(any(feature = "account-qualification", feature = "release-accounts"))
+))]
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
     let Some(data_path) = app.internal_data_path() else {
@@ -455,10 +481,13 @@ fn android_main(app: slint::android::AndroidApp) {
     }
 }
 
-#[cfg(all(target_os = "android", feature = "account-qualification"))]
+#[cfg(all(
+    target_os = "android",
+    any(feature = "account-qualification", feature = "release-accounts")
+))]
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
     if account_qa::run_android(app).is_err() {
-        eprintln!("Mestor account qualification could not start");
+        eprintln!("Mestor account client could not start");
     }
 }
