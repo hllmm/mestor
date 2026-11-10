@@ -1,7 +1,9 @@
-import { Button, CheckBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+import { CheckBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
 import { RotationChallenge } from "rotation-challenge.slint";
 
 export enum Page { welcome, login, register, replace, settings, search, delete, chat, handoff, recovery-setup, reset }
+enum SettingsSection { profile, security, service }
+enum ChatSection { messages, invitations, privacy }
 export enum Action {
     retry, notifications, login, visual, operator, solve, register, replace, cancel, logout,
     handoff-open, handoff-export, handoff-cancel, handoff-import, handoff-discard,
@@ -17,12 +19,14 @@ export struct ChatMessage { key: string, outgoing: bool, recoverable: bool, body
 
 global AccountTheme {
     in-out property <bool> dark: true;
-    out property <color> surface: dark ? #111a19 : #f3f6f2;
-    out property <color> header: dark ? #182522 : #e5ece5;
-    out property <color> ink: dark ? #f2f7f3 : #162820;
-    out property <color> muted: dark ? #b0c6bc : #445b50;
-    out property <color> accent: dark ? #a3e4bd : #17613c;
-    out property <color> rule: dark ? #344941 : #c5d2c8;
+    out property <color> surface: dark ? #10141f : #f6f7fb;
+    out property <color> header: dark ? #171c2a : #fff;
+    out property <color> ink: dark ? #f2f4ff : #172039;
+    out property <color> muted: dark ? #a8b2ce : #465571;
+    out property <color> accent: dark ? #acbfff : #344f9d;
+    out property <color> rule: dark ? #2d3853 : #d6deee;
+    out property <color> selected: dark ? #243350 : #e3eaff;
+    out property <color> accent-ink: dark ? #151e36 : #fff;
 }
 
 component Copy inherits Text {
@@ -33,12 +37,94 @@ component Copy inherits Text {
 
 component Heading inherits Copy {
     color: AccountTheme.ink;
-    font-size: 28px;
-    font-weight: 650;
+    font-size: 30px;
+    font-weight: 700;
 }
 
-component AccountButton inherits Button {
-    min-height: 48px;
+component AccountButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> quiet;
+    callback clicked;
+    min-width: 62px;
+    min-height: max(48px, label.preferred-height + 16px);
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: keys.has-focus ? AccountTheme.accent
+        : root.primary || root.quiet ? transparent : AccountTheme.rule;
+    background: !root.enabled ? (root.quiet ? transparent : AccountTheme.header)
+        : root.primary ? (pointer.pressed ? AccountTheme.accent.darker(0.15) : AccountTheme.accent)
+        : pointer.has-hover || keys.has-focus ? AccountTheme.selected
+        : root.quiet ? transparent : AccountTheme.header;
+    animate background, border-color { duration: 130ms; }
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    label := Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text: root.text;
+        color: !root.enabled || root.quiet ? AccountTheme.muted
+            : root.primary ? AccountTheme.accent-ink : AccountTheme.ink;
+        font-size: 14px;
+        font-weight: root.primary ? 650 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+    keys := FocusScope {
+        width: 0px;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    pointer := TouchArea {
+        enabled: root.enabled;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+}
+
+component SectionLabel inherits Copy {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: AccountTheme.accent;
+}
+
+component WelcomeActions inherits VerticalLayout {
+    in property <bool> busy;
+    callback sign-in;
+    callback create-account;
+    alignment: center;
+    spacing: 14px;
+    SectionLabel { text: "PRIVATE MESSAGING"; }
+    Heading { text: "Welcome to Mestor"; font-size: 36px; }
+    Copy { text: "Sign in or create an account to start a private conversation."; }
+    AccountButton { text: "Sign in"; primary: true; enabled: !root.busy; clicked => { root.sign-in(); } }
+    AccountButton { text: "Create an account"; enabled: !root.busy; clicked => { root.create-account(); } }
+}
+
+component WelcomeArt inherits Rectangle {
+    background: #151e36;
+    border-radius: 14px;
+    clip: true;
+    Image {
+        source: @image-url("relay.svg");
+        width: parent.width;
+        height: parent.height;
+        image-fit: cover;
+    }
 }
 
 component Field inherits VerticalLayout {
@@ -62,12 +148,16 @@ component Field inherits VerticalLayout {
 export component AccountWindow inherits Window {
     in property <bool> release-account-ui;
     title: root.release-account-ui ? "Mestor" : "Mestor Accounts";
-    preferred-width: 500px;
+    preferred-width: 920px;
     preferred-height: 760px;
     min-width: 320px;
     min-height: 350px;
     background: AccountTheme.surface;
     in-out property <Page> page: Page.welcome;
+    property <SettingsSection> settings-section: SettingsSection.profile;
+    property <ChatSection> chat-section: ChatSection.messages;
+    property <bool> show-contacts;
+    property <bool> wide: self.width >= 730px;
     in property <bool> busy: true;
     in property <bool> ready;
     in property <string> network: "Starting Tor…";
@@ -129,7 +219,15 @@ export component AccountWindow inherits Window {
     in-out property <string> chat-check;
     callback action(Action);
     init => { Palette.color-scheme = ColorScheme.dark; }
-    changed page => { scroll.content-y = 0px; }
+    changed page => {
+        scroll.content-y = 0px;
+        if root.page == Page.welcome {
+            root.settings-section = SettingsSection.profile;
+            root.chat-section = ChatSection.messages;
+        }
+    }
+    changed settings-section => { scroll.content-y = 0px; }
+    changed chat-section => { scroll.content-y = 0px; }
     changed notice => {
         if !root.notice.is-empty && (root.page == Page.reset || root.page == Page.recovery-setup) {
             scroll.content-y = 0px;
@@ -144,20 +242,42 @@ export component AccountWindow inherits Window {
         spacing: 0px;
         Rectangle {
             background: AccountTheme.header;
-            height: 82px;
+            height: 68px;
             HorizontalLayout {
-                padding-left: 24px;
-                padding-right: 24px;
+                width: min(parent.width, 1056px);
+                x: (parent.width - self.width) / 2;
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 10px;
+                padding-bottom: 10px;
                 spacing: 12px;
-                alignment: stretch;
-                Rectangle { width: 4px; height: 36px; border-radius: 2px; background: AccountTheme.accent; }
+                Rectangle {
+                    width: 34px;
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 34px;
+                        border-radius: 10px;
+                        background: AccountTheme.selected;
+                        Text {
+                            text: "M";
+                            color: AccountTheme.accent;
+                            font-size: 20px;
+                            font-weight: 750;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            accessible-role: none;
+                        }
+                    }
+                }
                 VerticalLayout {
                     alignment: center;
-                    spacing: 2px;
-                    Text { text: "Mestor"; font-size: 26px; color: AccountTheme.ink; font-weight: 700; }
-                    Text { text: root.release-account-ui ? "ACCOUNT SERVICE" : "ACCOUNT QUALIFICATION"; font-size: 11px; letter-spacing: 1px; color: AccountTheme.accent; }
+                    spacing: 1px;
+                    Text { text: "Mestor"; font-size: 24px; color: AccountTheme.ink; font-weight: 700; }
+                    if !root.release-account-ui: SectionLabel { text: "PRIVATE ALPHA"; font-size: 10px; }
                 }
+                Rectangle { horizontal-stretch: 1; }
                 AccountButton {
+                    width: 72px;
                     text: AccountTheme.dark ? "Light" : "Dark";
                     accessible-label: AccountTheme.dark ? "Switch to light theme" : "Switch to dark theme";
                     clicked => {
@@ -167,15 +287,25 @@ export component AccountWindow inherits Window {
                 }
             }
         }
+        Rectangle { height: 1px; background: AccountTheme.rule; }
         scroll := ScrollView {
             vertical-stretch: 1;
             content-width: self.visible-width;
             VerticalLayout {
                 alignment: start;
-                padding: 22px;
-                spacing: 12px;
+                width: min(parent.width, root.page == Page.welcome ? 1056px : 728px);
+                x: (parent.width - self.width) / 2;
+                padding: root.wide ? 28px : 16px;
+                spacing: 16px;
                 HorizontalLayout {
                     spacing: 10px;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: root.ready ? AccountTheme.accent : AccountTheme.muted;
+                        animate background { duration: 180ms; }
+                    }
                     Copy {
                         text: root.network;
                         color: root.ready ? AccountTheme.accent : AccountTheme.muted;
@@ -192,13 +322,25 @@ export component AccountWindow inherits Window {
                     color: AccountTheme.ink;
                     accessible-live-region: polite;
                 }
-                if root.page == Page.welcome: VerticalLayout {
-                    alignment: start;
-                    spacing: 12px;
-                    Heading { text: "Welcome to Mestor"; }
-                    Copy { text: "Create or open an account through the verified onion service."; }
-                    AccountButton { text: "Sign in"; enabled: !root.busy; clicked => { root.page = Page.login; } }
-                    AccountButton { text: "Create an account"; enabled: !root.busy; clicked => { root.page = Page.register; } }
+                if root.page == Page.welcome && root.wide: HorizontalLayout {
+                    padding-top: 26px;
+                    spacing: 36px;
+                    WelcomeActions {
+                        horizontal-stretch: 1;
+                        busy: root.busy;
+                        sign-in => { root.page = Page.login; }
+                        create-account => { root.page = Page.register; }
+                    }
+                    WelcomeArt { width: parent.width * 0.5; height: min(470px, max(340px, root.height - 240px)); }
+                }
+                if root.page == Page.welcome && !root.wide: VerticalLayout {
+                    spacing: 20px;
+                    WelcomeArt { height: 158px; }
+                    WelcomeActions {
+                        busy: root.busy;
+                        sign-in => { root.page = Page.login; }
+                        create-account => { root.page = Page.register; }
+                    }
                 }
                 if root.page == Page.login: VerticalLayout {
                     alignment: start;
@@ -210,7 +352,7 @@ export component AccountWindow inherits Window {
                         label: "Password"; value <=> root.password; secret: true; enabled: !root.busy;
                         submitted => { if root.ready && !root.busy { root.action(Action.login); } }
                     }
-                    AccountButton { text: "Sign in to account"; enabled: root.ready && !root.busy; clicked => { root.action(Action.login); } }
+                    AccountButton { text: "Sign in to account"; primary: true; enabled: root.ready && !root.busy; clicked => { root.action(Action.login); } }
                     AccountButton {
                         text: "Reset password with a recovery code";
                         enabled: !root.busy;
@@ -303,13 +445,31 @@ export component AccountWindow inherits Window {
                     spacing: 12px;
                     Heading { text: "Account settings"; }
                     Copy { text: "Signed in as @" + root.signed-name; color: AccountTheme.accent; }
-                    Copy { text: "Account ID " + root.identity; }
-                    if !root.account-mailbox-status.is-empty: Copy { text: root.account-mailbox-status; }
-                    AccountButton { text: "Conversations"; enabled: !root.busy; clicked => { root.action(Action.chat-open); } }
-                    if root.notifications-available: AccountButton {
-                        text: "Message notifications";
+                    AccountButton {
+                        text: "Conversations";
+                        primary: true;
                         enabled: !root.busy;
-                        clicked => { root.action(Action.notifications); }
+                        clicked => {
+                            root.chat-section = ChatSection.messages;
+                            root.show-contacts = false;
+                            root.action(Action.chat-open);
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        AccountButton { text: "Profile"; primary: root.settings-section == SettingsSection.profile; clicked => { root.settings-section = SettingsSection.profile; } }
+                        AccountButton { text: "Security"; primary: root.settings-section == SettingsSection.security; clicked => { root.settings-section = SettingsSection.security; } }
+                        AccountButton { text: "Service"; primary: root.settings-section == SettingsSection.service; clicked => { root.settings-section = SettingsSection.service; } }
+                    }
+                    Rectangle { height: 1px; background: AccountTheme.rule; }
+                    if root.settings-section == SettingsSection.profile: VerticalLayout {
+                        spacing: 12px;
+                        SectionLabel { text: "PUBLIC PROFILE"; }
+                        Copy { text: "Account ID " + root.identity; }
+                        if root.notifications-available: AccountButton {
+                            text: "Message notifications";
+                            enabled: !root.busy;
+                            clicked => { root.action(Action.notifications); }
                     }
                     AccountButton { text: "Transfer conversations"; enabled: !root.busy; clicked => { root.action(Action.handoff-open); } }
                     AccountButton { text: "Find an account"; enabled: !root.busy; clicked => { root.page = Page.search; } }
@@ -323,30 +483,36 @@ export component AccountWindow inherits Window {
                     AccountButton { text: "Save profile"; enabled: root.ready && !root.busy; clicked => { root.action(Action.update); } }
                     Field { label: "New username"; value <=> root.new-username; enabled: !root.busy; }
                     AccountButton { text: "Change username"; enabled: root.ready && !root.busy; clicked => { root.action(Action.rename); } }
-                    Rectangle { height: 1px; background: AccountTheme.rule; }
-                    Copy { text: "Mailbox provider preference"; color: AccountTheme.ink; font-weight: 600; }
-                    Copy { text: "Leave both fields empty to use the built-in mailbox."; }
-                    Field { label: "Onion hostname"; value <=> root.host; enabled: !root.busy; }
-                    Field { label: "Mailbox port"; value <=> root.port; enabled: !root.busy; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        AccountButton { text: "Load preference"; enabled: root.ready && !root.busy; clicked => { root.action(Action.read-mailbox); } }
-                        AccountButton { text: "Save preference"; enabled: root.ready && !root.busy; clicked => { root.action(Action.mailbox); } }
-                    }
-                    Rectangle { height: 1px; background: AccountTheme.rule; }
-                    Copy { text: "Password"; color: AccountTheme.ink; font-weight: 600; }
-                    Field { label: "Current password"; value <=> root.password; secret: true; enabled: !root.busy; }
-                    Field { label: "New password"; value <=> root.next-password; secret: true; enabled: !root.busy; }
-                    AccountButton { text: "Change password"; enabled: root.ready && !root.busy; clicked => { root.action(Action.password); } }
-                    AccountButton {
-                        text: "Set up a recovery code";
-                        enabled: !root.busy;
-                        clicked => { root.password = ""; root.next-password = ""; root.page = Page.recovery-setup; }
-                    }
-                    Rectangle { height: 1px; background: AccountTheme.rule; }
                     AccountButton { text: "Reload profile"; enabled: root.ready && !root.busy; clicked => { root.action(Action.refresh); } }
+                    }
+                    if root.settings-section == SettingsSection.service: VerticalLayout {
+                        spacing: 12px;
+                        SectionLabel { text: "MAILBOX PROVIDER"; }
+                        if !root.account-mailbox-status.is-empty: Copy { text: root.account-mailbox-status; }
+                        Copy { text: "Leave both fields empty to use the built-in mailbox."; }
+                        Field { label: "Onion hostname"; value <=> root.host; enabled: !root.busy; }
+                        Field { label: "Mailbox port"; value <=> root.port; enabled: !root.busy; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AccountButton { text: "Load preference"; enabled: root.ready && !root.busy; clicked => { root.action(Action.read-mailbox); } }
+                            AccountButton { text: "Save preference"; enabled: root.ready && !root.busy; clicked => { root.action(Action.mailbox); } }
+                    }
+                    }
+                    if root.settings-section == SettingsSection.security: VerticalLayout {
+                        spacing: 12px;
+                        SectionLabel { text: "PASSWORD & RECOVERY"; }
+                        Field { label: "Current password"; value <=> root.password; secret: true; enabled: !root.busy; }
+                        Field { label: "New password"; value <=> root.next-password; secret: true; enabled: !root.busy; }
+                        AccountButton { text: "Change password"; enabled: root.ready && !root.busy; clicked => { root.action(Action.password); } }
+                        AccountButton {
+                            text: "Set up a recovery code";
+                            enabled: !root.busy;
+                            clicked => { root.password = ""; root.next-password = ""; root.page = Page.recovery-setup; }
+                    }
+                    Rectangle { height: 1px; background: AccountTheme.rule; }
                     AccountButton { text: "Sign out"; enabled: !root.busy; clicked => { root.action(Action.logout); } }
                     AccountButton { text: "Delete account…"; enabled: !root.busy; clicked => { root.page = Page.delete; } }
+                    }
                 }
                 if root.page == Page.recovery-setup: VerticalLayout {
                     alignment: start;
@@ -410,7 +576,7 @@ export component AccountWindow inherits Window {
                     if !root.found.is-empty: AccountButton {
                         text: "Open conversation or exchange an invitation";
                         enabled: !root.busy;
-                        clicked => { root.action(Action.chat-from-search); }
+                        clicked => { root.chat-section = ChatSection.invitations; root.action(Action.chat-from-search); }
                     }
                     AccountButton { text: "Back to settings"; enabled: !root.busy; clicked => { root.page = Page.settings; } }
                 }
@@ -433,14 +599,23 @@ export component AccountWindow inherits Window {
                         }
                     }
                     if !root.chat-setup: VerticalLayout {
-                        spacing: 10px;
-                        AccountButton { text: "Retry mailbox sync"; enabled: !root.busy; clicked => { root.action(Action.chat-retry); } }
-                        Copy { text: "Exchange signed invitation links with your contact. Each device saves the other’s link before processing requests."; }
-                        Field { label: "Password to create a signed link"; value <=> root.password; secret: true; enabled: !root.busy; }
-                        AccountButton {
-                            text: "Create my invitation link";
-                            enabled: root.ready && !root.busy && !root.password.is-empty;
-                            clicked => { root.action(Action.chat-make-link); }
+                        spacing: 14px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AccountButton { text: "Messages"; primary: root.chat-section == ChatSection.messages; clicked => { root.chat-section = ChatSection.messages; } }
+                            AccountButton { text: "Invitations"; primary: root.chat-section == ChatSection.invitations; clicked => { root.chat-section = ChatSection.invitations; } }
+                            AccountButton { text: "Privacy"; primary: root.chat-section == ChatSection.privacy; clicked => { root.chat-section = ChatSection.privacy; } }
+                        }
+                        Rectangle { height: 1px; background: AccountTheme.rule; }
+                        if root.chat-section == ChatSection.invitations: VerticalLayout {
+                            spacing: 12px;
+                            SectionLabel { text: "CONNECT WITH A CONTACT"; }
+                            Copy { text: "Exchange signed invitation links with your contact. Each device saves the other’s link before processing requests."; }
+                            Field { label: "Password to create a signed link"; value <=> root.password; secret: true; enabled: !root.busy; }
+                            AccountButton {
+                                text: "Create my invitation link";
+                                enabled: root.ready && !root.busy && !root.password.is-empty;
+                                clicked => { root.action(Action.chat-make-link); }
                         }
                         if !root.chat-share.is-empty: LineEdit {
                             min-height: 48px;
@@ -459,23 +634,38 @@ export component AccountWindow inherits Window {
                             text: "Send contact request";
                             enabled: !root.busy;
                             clicked => { root.action(Action.chat-request); }
-                        }                        if root.chat-peers.length == 0: Copy {
-                            text: "No contacts saved on this device.";
                         }
+                        }
+                        if root.chat-section == ChatSection.messages && (!root.chat-selected || root.show-contacts): VerticalLayout {
+                            spacing: 12px;
+                            SectionLabel { text: "CONTACTS"; }
+                            if root.chat-peers.length == 0: VerticalLayout {
+                                spacing: 10px;
+                                Copy { text: "No contacts saved on this device."; }
+                                AccountButton { text: "Exchange an invitation"; clicked => { root.chat-section = ChatSection.invitations; } }
+                        }
+                        if root.chat-peers.length > 0 && !root.chat-selected: Copy { text: "Select a contact to open the conversation."; }
                         for peer in root.chat-peers: AccountButton {
                             text: peer.label;
+                            primary: root.chat-peer == peer.key;
                             enabled: !root.busy;
                             clicked => {
                                 if root.chat-peer != peer.key { root.chat-text = ""; root.chat-check = ""; }
                                 root.chat-peer = peer.key;
+                                root.show-contacts = false;
                                 root.action(Action.chat-select);
                             }
                         }
-                        CheckBox {
-                            text: "Send read receipts when I mark a message read";
-                            checked <=> root.chat-read-receipts;
-                            enabled: !root.busy;
-                            toggled => { root.action(Action.chat-read-preference); }
+                        if !root.chat-selected: AccountButton { text: "Retry mailbox sync"; enabled: !root.busy; clicked => { root.action(Action.chat-retry); } }
+                        }
+                        if root.chat-section == ChatSection.privacy: VerticalLayout {
+                            spacing: 12px;
+                            SectionLabel { text: "MESSAGING PREFERENCES"; }
+                            CheckBox {
+                                text: "Send read receipts when I mark a message read";
+                                checked <=> root.chat-read-receipts;
+                                enabled: !root.busy;
+                                toggled => { root.action(Action.chat-read-preference); }
                         }
                         CheckBox {
                             text: "Allow recovery checks and manual resends";
@@ -486,10 +676,14 @@ export component AccountWindow inherits Window {
                         if root.chat-replacement-device: Copy {
                             text: "Earlier messages are available only if a contact can resend a retained copy.";
                         }
-                        if root.chat-selected: VerticalLayout {
+                        }
+                        if root.chat-selected && !root.show-contacts && root.chat-section == ChatSection.messages: VerticalLayout {
                             spacing: 10px;
-                            Rectangle { height: 1px; background: AccountTheme.rule; }
-                            Heading { text: root.chat-title; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Heading { text: root.chat-title; }
+                                AccountButton { text: "Contacts"; clicked => { root.show-contacts = true; } }
+                            }
                             if !root.chat-recovery-notice.is-empty: Copy { text: root.chat-recovery-notice; }
                             if root.chat-replacement-device && root.chat-writable: VerticalLayout {
                                 spacing: 6px;
@@ -502,11 +696,6 @@ export component AccountWindow inherits Window {
                             }
                             if root.chat-reconnect-required: Copy {
                                 text: "This contact has a verified replacement device. Exchange fresh invitation links before sending.";
-                            }
-                            AccountButton {
-                                text: "Check for a device change";
-                                enabled: root.ready && !root.busy;
-                                clicked => { root.action(Action.chat-check-device); }
                             }
                             if root.chat-incoming: HorizontalLayout {
                                 spacing: 6px;
@@ -527,13 +716,23 @@ export component AccountWindow inherits Window {
                                 }
                             }
                             for row in root.chat-history: VerticalLayout {
-                                spacing: 3px;
-                                Rectangle { height: 1px; background: AccountTheme.rule; }
-                                Copy {
-                                    text: row.outgoing ? "You · " + row.state : root.chat-title;
-                                    color: AccountTheme.accent;
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    alignment: row.outgoing ? end : start;
+                                    Rectangle {
+                                        width: min(parent.width * 0.87, 460px);
+                                        border-radius: 12px;
+                                        background: row.outgoing ? AccountTheme.selected : AccountTheme.header;
+                                        border-width: 1px;
+                                        border-color: AccountTheme.rule;
+                                        VerticalLayout {
+                                            padding: 12px;
+                                            spacing: 4px;
+                                            SectionLabel { text: row.outgoing ? "You · " + row.state : root.chat-title; letter-spacing: 0px; }
+                                            Copy { text: row.body; color: AccountTheme.ink; }
+                                        }
+                                    }
                                 }
-                                Copy { text: row.body; color: AccountTheme.ink; }
                                 if row.recoverable: AccountButton {
                                     text: "Resend to replacement device";
                                     enabled: root.ready && !root.busy;
@@ -543,6 +742,7 @@ export component AccountWindow inherits Window {
                                     spacing: 6px;
                                     AccountButton {
                                         text: "Delete locally";
+                                        quiet: true;
                                         enabled: !root.busy;
                                         clicked => {
                                             root.chat-message = row.key;
@@ -552,6 +752,7 @@ export component AccountWindow inherits Window {
                                     }
                                     if !row.outgoing && root.chat-writable && root.chat-read-receipts: AccountButton {
                                         text: "Mark read";
+                                        quiet: true;
                                         enabled: !root.busy;
                                         clicked => { root.chat-message = row.key; root.action(Action.chat-read); }
                                     }
@@ -567,11 +768,22 @@ export component AccountWindow inherits Window {
                                 }
                                 AccountButton {
                                     text: "Send message";
+                                    primary: true;
                                     enabled: !root.busy && !root.chat-text.is-empty;
                                     clicked => { root.action(Action.chat-send); }
                                 }
                             }
+                            AccountButton { text: "Retry mailbox sync"; enabled: !root.busy; clicked => { root.action(Action.chat-retry); } }
+                        }
+                        if root.chat-selected && root.chat-section == ChatSection.privacy: VerticalLayout {
+                            spacing: 10px;
                             Rectangle { height: 1px; background: AccountTheme.rule; }
+                            SectionLabel { text: "CONTACT VERIFICATION"; }
+                            AccountButton {
+                                text: "Check for a device change";
+                                enabled: root.ready && !root.busy;
+                                clicked => { root.action(Action.chat-check-device); }
+                            }
                             Copy { text: root.chat-verified ? "Contact fingerprint verified" : "Compare the fingerprint with your contact"; }
                             Copy { text: root.chat-fingerprint; color: AccountTheme.ink; }
                             Field { label: "Contact’s fingerprint"; value <=> root.chat-check; enabled: !root.busy; }
@@ -584,7 +796,8 @@ export component AccountWindow inherits Window {
                                 text: "Remove contact";
                                 enabled: !root.busy;
                                 clicked => { root.action(Action.chat-remove); }
-                            }                            if root.chat-writable: AccountButton {
+                            }
+                            if root.chat-writable: AccountButton {
                                 text: "Block contact";
                                 enabled: !root.busy;
                                 clicked => { root.action(Action.chat-block); }
@@ -592,7 +805,8 @@ export component AccountWindow inherits Window {
                         }
                     }
                     AccountButton { text: "Back to account settings"; enabled: !root.busy; clicked => { root.action(Action.chat-close); } }
-                }                if root.page == Page.delete: VerticalLayout {
+                }
+                if root.page == Page.delete: VerticalLayout {
                     alignment: start;
                     spacing: 12px;
                     Heading { text: "Delete your account"; }

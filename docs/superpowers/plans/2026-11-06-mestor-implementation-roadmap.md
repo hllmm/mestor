@@ -248,6 +248,8 @@ Create folders only when a task first uses them. The `mestor-platform-probe` val
 
 **M4 qualification, 2026-11-08.** Windows and Android use the account worker for protected conversations, mutual-link invitations, text and receipt synchronization. The shared store tests cover encrypted requests through removal, replay and local deletion. The live TLS fixture restarts the server with both clients offline and verifies two-way encrypted text, stable upload retries and authenticated delivery receipts. The Android x86-64 emulator provisions chat, changes its read-receipt preference, force-stops, signs in again and reopens the saved preference. M4 is 4/4 in private qualification. [Native chat evidence](../../qa/m4-native-chat.md).
 
+**Native UI refresh, 2026-11-10.** The shared Slint client has a responsive welcome layout. Account settings group profile, security and service controls. Conversations separate messages, invitations and privacy, with incoming and outgoing message alignment. Windows accessibility automation exercised navigation at 390 px, and 23 host tests passed. Android packaged both ABIs. The API 35 x86-64 emulator verified the test onion service and opened the sign-in form and rotation challenge. Local evidence is under `.validation/ui-refresh/`. The release acceptance checks remain in R6.
+
 ### M5 — Device handoff and lost-device messaging recovery
 
 - [x] Healthy-device handoff: freeze outgoing work, export current protected contact/session/outbox/inbox state through a versioned encrypted transfer, install it durably on the destination, then fence the old generation before allowing destination sends. Define interruption rollback/resume and one-use transfer authorization.

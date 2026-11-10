@@ -170,6 +170,7 @@ public final class AccountAccessibilityQualification extends Instrumentation {
 
     private void verifyRecoveryReset(String username) {
         String nextPassword = "Recovery qualification 🔐 new password";
+        click("Security");
         scrollTo("Set up a recovery code");
         click("Set up a recovery code");
         waitForNode(node -> node.getText() != null
@@ -258,6 +259,7 @@ public final class AccountAccessibilityQualification extends Instrumentation {
         setText("Account password", PASSWORD);
         click("Enable chat on this device");
         waitFor("Retry mailbox sync", true);
+        click("Privacy");
         scrollTo("Send read receipts when I mark a message read");
         AccessibilityNodeInfo preference = waitFor("Send read receipts when I mark a message read", true);
         require(!preference.isChecked(), "Read receipts are enabled on first setup");
@@ -290,6 +292,7 @@ public final class AccountAccessibilityQualification extends Instrumentation {
     private void verifyReopenedConversation() {
         click("Conversations");
         waitFor("Retry mailbox sync", true);
+        click("Privacy");
         scrollTo("Send read receipts when I mark a message read");
         waitForNode(node -> labeled(node, "Send read receipts when I mark a message read") && node.isChecked(),
                 "Protected chat state did not survive process restart");
@@ -353,6 +356,9 @@ public final class AccountAccessibilityQualification extends Instrumentation {
     }
 
     private void clickPeer() {
+        if (find(node -> labeled(node, "Contacts") && node.isClickable()) != null) {
+            click("Contacts");
+        }
         long until = SystemClock.uptimeMillis() + 120000;
         while (SystemClock.uptimeMillis() < until) {
             AccessibilityNodeInfo peer = find(node -> {
@@ -396,6 +402,7 @@ public final class AccountAccessibilityQualification extends Instrumentation {
     private void verifyR2Link() throws Exception {
         r2SignIn();
         openChat();
+        click("Invitations");
         File marker = new File(r2Root(), "r2-export-invitation");
         File link = new File(r2Root(), "r2-invitation-link");
         Files.deleteIfExists(link.toPath());
@@ -418,6 +425,7 @@ public final class AccountAccessibilityQualification extends Instrumentation {
     private void verifyR2Import() throws Exception {
         r2SignIn();
         openChat();
+        click("Invitations");
         File peer = new File(r2Root(), "r2-peer-link");
         require(peer.isFile(), "Peer invitation link is missing");
         String link = new String(Files.readAllBytes(peer.toPath()), StandardCharsets.US_ASCII).trim();
@@ -426,6 +434,7 @@ public final class AccountAccessibilityQualification extends Instrumentation {
         click("Save contact link");
         waitFor("Send contact request", true);
         click("Send contact request");
+        click("Messages");
         waitForNode(node -> node.getText() != null
                 && node.getText().toString().startsWith("Contact "),
                 "Contact entry did not appear");
@@ -642,6 +651,7 @@ public final class AccountAccessibilityQualification extends Instrumentation {
     }
 
     private void deleteAccount() {
+        click("Security");
         scrollTo("Delete account…");
         click("Delete account…");
         waitFor("Delete your account", true);
