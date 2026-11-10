@@ -2,6 +2,7 @@ use sha2::{Digest, Sha256};
 use std::{fmt::Write, io::Read, path::PathBuf};
 
 fn main() {
+    embed_windows_icon();
     println!("cargo:rerun-if-env-changed=MESTOR_QA_TRUST_RECORD");
     println!("cargo:rerun-if-env-changed=MESTOR_RELEASE_TRUST_RECORD");
     println!("cargo:rerun-if-env-changed=MESTOR_RELEASE_TRUST_SHA256");
@@ -56,4 +57,28 @@ fn main() {
         bytes,
     )
     .expect("Could not embed public trust record");
+}
+
+fn embed_windows_icon() {
+    let target = std::env::var("TARGET").unwrap();
+    if !target.ends_with("-windows-msvc") {
+        return;
+    }
+    println!("cargo:rerun-if-changed=ui/mestor.ico");
+    println!("cargo:rerun-if-changed=ui/mestor.rc");
+    let output = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("mestor-icon.res");
+    let resource_compiler =
+        cc::windows_registry::find_tool(&target, "rc.exe").expect("Windows SDK resource compiler");
+    let status = resource_compiler
+        .to_command()
+        .args(["/nologo", "/fo"])
+        .arg(&output)
+        .arg("ui/mestor.rc")
+        .status()
+        .expect("Could not run the Windows SDK resource compiler");
+    assert!(status.success(), "Could not compile the Mestor icon");
+    println!(
+        "cargo:rustc-link-arg-bin=mestor-platform-probe-ui={}",
+        output.display()
+    );
 }

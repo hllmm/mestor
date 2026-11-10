@@ -96,6 +96,7 @@ slint::slint! {
     import { RotationChallenge } from "../ui/rotation-challenge.slint";
     export component ProbeWindow inherits Window {
         title: "Mestor platform validation";
+        icon: @image-url("../ui/mestor-logo.svg");
         width: 400px;
         height: (root.network-enabled ? 520px : 300px) + (root.vault-enabled ? 100px : 0px);
         in property <string> status: "Checking local persistence...";
@@ -124,7 +125,16 @@ slint::slint! {
             padding-left: 24px + root.safe-area-insets.left;
             padding-right: 24px + root.safe-area-insets.right;
             spacing: 16px;
-            Text { text: "Mestor"; font-size: 28px; }
+            HorizontalLayout {
+                spacing: 10px;
+                Image {
+                    source: @image-url("../ui/mestor-logo.svg");
+                    width: 38px;
+                    height: 38px;
+                    accessible-role: none;
+                }
+                Text { text: "Mestor"; font-size: 28px; vertical-alignment: center; }
+            }
             Text { text: root.status; wrap: word-wrap; }
             Button {
                 text: "Check input";

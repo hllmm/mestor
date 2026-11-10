@@ -116,14 +116,15 @@ component WelcomeActions inherits VerticalLayout {
 }
 
 component WelcomeArt inherits Rectangle {
-    background: #151e36;
+    background: AccountTheme.dark ? #221a32 : #efe7f7;
     border-radius: 14px;
-    clip: true;
     Image {
-        source: @image-url("relay.svg");
-        width: parent.width;
-        height: parent.height;
-        image-fit: cover;
+        source: @image-url("mestor-logo.svg");
+        width: min(parent.width - 24px, parent.height * 0.78);
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        accessible-role: none;
     }
 }
 
@@ -148,6 +149,7 @@ component Field inherits VerticalLayout {
 export component AccountWindow inherits Window {
     in property <bool> release-account-ui;
     title: root.release-account-ui ? "Mestor" : "Mestor Accounts";
+    icon: @image-url("mestor-logo.svg");
     preferred-width: 920px;
     preferred-height: 760px;
     min-width: 320px;
@@ -253,20 +255,12 @@ export component AccountWindow inherits Window {
                 spacing: 12px;
                 Rectangle {
                     width: 34px;
-                    Rectangle {
+                    Image {
+                        source: @image-url("mestor-logo.svg");
                         y: (parent.height - self.height) / 2;
+                        width: parent.width;
                         height: 34px;
-                        border-radius: 10px;
-                        background: AccountTheme.selected;
-                        Text {
-                            text: "M";
-                            color: AccountTheme.accent;
-                            font-size: 20px;
-                            font-weight: 750;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            accessible-role: none;
-                        }
+                        accessible-role: none;
                     }
                 }
                 VerticalLayout {

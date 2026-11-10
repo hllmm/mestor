@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1254" height="1254" viewBox="0 0 1254 1254" role="img" aria-labelledby="logoTitle logoDesc">
+<title id="logoTitle">MesTor shield and onion icon</title>
+<desc id="logoDesc">Purple shield with a white layered onion emblem and vivid green sprout, set against a lavender gradient rounded square.</desc>
+<defs>
+ <linearGradient id="bgLeft" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox">
+  <stop offset="0%" stop-color="#C47DF6"/><stop offset="45%" stop-color="#C48FDE"/><stop offset="79%" stop-color="#D0AACD"/><stop offset="100%" stop-color="#E6D8BD"/>
+ </linearGradient>
+ <linearGradient id="bgRight" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox">
+  <stop offset="0%" stop-color="#C597E0"/><stop offset="48%" stop-color="#BF99CE"/><stop offset="82%" stop-color="#C9ACC2"/><stop offset="100%" stop-color="#DDCAD0"/>
+ </linearGradient>
+ <linearGradient id="rightBlend" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="white" stop-opacity="0"/><stop offset="100%" stop-color="white" stop-opacity="1"/></linearGradient>
+ <mask id="rightFade" maskContentUnits="objectBoundingBox"><rect width="1" height="1" fill="url(#rightBlend)"/></mask>
+ <linearGradient id="purpleShield" x1="0.15" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#8734D8"/><stop offset="48%" stop-color="#782AC9"/><stop offset="100%" stop-color="#5F17B2"/></linearGradient>
+ <linearGradient id="greenSprout" x1="1" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#C3FB2B"/><stop offset="45%" stop-color="#B5F10A"/><stop offset="100%" stop-color="#90DB05"/></linearGradient>
+ <linearGradient id="whiteOnion" x1="0" y1="0" x2="0.84" y2="1"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="44%" stop-color="#F9F6FA"/><stop offset="100%" stop-color="#EFEBF7"/></linearGradient>
+ <linearGradient id="separations" x1="0" y1="0" x2="0.2" y2="1"><stop offset="0%" stop-color="#B6ADCA"/><stop offset="100%" stop-color="#AEA4C7"/></linearGradient>
+ <linearGradient id="shadow" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7D5B91" stop-opacity=".14"/><stop offset="100%" stop-color="#896D91" stop-opacity=".04"/></linearGradient>
+ <clipPath id="iconRadius"><rect x="0" y="0" width="1254" height="1254" rx="175" ry="175"/></clipPath>
+</defs>
+<g clip-path="url(#iconRadius)">
+ <!-- Two intersecting gradients replicate the icon background while remaining resolution independent. -->
+ <rect width="1254" height="1254" fill="url(#bgLeft)"/>
+ <rect width="1254" height="1254" fill="url(#bgRight)" mask="url(#rightFade)"/>
+ <!-- Stylized long diagonal cast shadow -->
+ <path d="M708 145 L1254 641 1254 785 624 281Z" fill="url(#shadow)" opacity=".5"/>
+ <path d="M625 1082 L799 1254 1183 1254 653 1066Z" fill="#856F98" opacity=".095"/>
+ <!-- Right, purple segment of shield -->
+ <path id="shield-purple" fill="url(#purpleShield)" d="M685,312 L663,325 L649,341 L643,354 L640,368 L641,397 L649,426 L662,454 L715,538 L731,569 L741,593 L753,631 L760,666 L763,692 L763,742 L755,798 L746,833 L736,863 L709,925 L659,1018 L628,1083 L627,1089 L700,1035 L761,983 L807,934 L846,881 L866,847 L883,813 L906,752 L918,703 L924,667 L928,628 L929,555 L923,495 L876,487 L838,477 L805,466 L752,442 L723,423 L711,413 L697,398 L683,374 L678,356 L678,336Z"/>
+ <!-- Green, three-bladed onion sprout -->
+ <path id="onion-sprout" fill="url(#greenSprout)" d="M 591,306 C 586,272 589,231 604,191 C 618,155 643,123 657,110 C 639,150 626,194 619,240 C 651,152 725,77 795,54 C 731,109 684,166 657,225 C 709,166 773,126 842,110 C 757,158 686,225 641,317 C 625,318 607,313 591,306 Z"/>
+ <!-- Underpainted grooves between the onion layers -->
+ <path id="groove-color" fill="url(#separations)" d="M545,290 L549,295 L561,322 L564,335 L564,358 L560,373 L553,387 L545,398 L528,415 L485,443 L445,461 L391,479 L326,494 L320,537 L318,568 L318,603 L321,645 L333,717 L351,776 L377,834 L411,890 L453,943 L496,987 L548,1031 L624,1087 L622,1075 L625,1063 L631,1057 L639,1056 L714,911 L738,852 L748,819 L757,777 L761,743 L761,691 L753,639 L733,578 L709,531 L663,459 L650,433 L641,406 L638,388 L638,370 L642,352 L653,333 L663,323 L677,315 L646,320 L624,319 L605,314 L576,300Z"/>
+ <!-- Onion layers: precision-traced vector path with the internal cuts and tapered filaments -->
+ <path id="onion-layers" fill="url(#whiteOnion)" fill-rule="evenodd" d="M545,290 L549,295 L561,322 L564,335 L564,358 L560,373 L553,387 L545,398 L528,415 L501,434 L485,443 L445,461 L391,479 L326,494 L320,537 L318,568 L318,603 L321,645 L333,717 L351,776 L377,834 L411,890 L453,943 L496,987 L548,1031 L624,1087 L620,1079 L604,1057 L529,978 L502,947 L467,898 L444,855 L433,825 L428,798 L428,772 L432,749 L441,724 L453,702 L465,686 L493,659 L533,631 L557,612 L577,591 L592,570 L603,549 L613,521 L618,497 L621,462 L622,486 L618,520 L610,548 L598,575 L584,597 L570,614 L550,633 L495,677 L470,706 L456,731 L449,750 L444,778 L444,797 L448,822 L454,841 L471,878 L485,902 L527,959 L579,1018 L609,1056 L615,1060 L614,1062 L613,1061 L616,1062 L615,1064 L620,1072 L612,1051 L562,958 L547,926 L532,881 L529,864 L528,842 L531,820 L540,794 L554,770 L590,728 L603,709 L615,680 L618,666 L619,650 L621,650 L619,678 L610,708 L596,733 L563,778 L551,803 L544,829 L543,864 L548,892 L560,928 L572,956 L611,1035 L624,1071 L627,507 L626,403 L628,392 L631,544 L631,739 L633,873 L632,1045 L641,1000 L664,911 L670,879 L675,834 L675,794 L673,774 L667,741 L650,681 L642,644 L638,611 L637,582 L639,580 L642,615 L649,652 L656,677 L677,736 L683,759 L687,783 L689,813 L687,851 L678,903 L665,952 L641,1029 L636,1051 L650,1011 L688,918 L705,866 L713,834 L719,799 L722,746 L718,703 L708,660 L695,624 L659,545 L645,504 L636,460 L634,434 L635,415 L637,421 L637,435 L641,460 L652,499 L668,537 L706,611 L724,658 L733,698 L737,739 L736,771 L733,798 L727,829 L719,858 L697,919 L650,1025 L640,1054 L661,1011 L714,911 L738,852 L748,819 L757,777 L761,743 L761,691 L753,639 L747,617 L733,578 L709,531 L663,459 L650,433 L641,406 L638,388 L638,370 L642,352 L653,333 L663,323 L677,315 L646,320 L618,318 L600,312 L561,294Z M612,329 L614,333 L615,345 L615,381 L612,402 L607,423 L599,445 L583,473 L576,482 L553,504 L524,524 L470,557 L433,586 L409,613 L399,628 L388,649 L380,671 L375,694 L374,734 L381,774 L391,804 L402,828 L401,830 L393,817 L375,779 L368,759 L361,728 L361,684 L366,661 L372,644 L384,620 L396,602 L427,569 L464,542 L519,511 L547,493 L556,486 L576,465 L586,450 L594,434 L606,399 L611,370Z"/>
+</g>
+</svg>

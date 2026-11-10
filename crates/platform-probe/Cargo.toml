@@ -25,6 +25,7 @@ network-qualification = ["network-runtime"]
 network-runtime = ["dep:getrandom", "dep:mestor-embedded-tor", "dep:mestor-service-channel", "dep:mestor-protocol", "dep:serde_json", "dep:windows-sys", "tokio/sync", "tokio/io-util", "tokio/macros"]
 
 [build-dependencies]
+cc = "=1.11.1"
 sha2 = "=0.11.1"
 
 [dependencies]

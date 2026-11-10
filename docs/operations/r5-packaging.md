@@ -11,6 +11,13 @@ and target acceptance are release gates.
 
 ## Release account build
 
+The shared brand source is
+[mestor-logo.svg](../../crates/platform-probe/ui/mestor-logo.svg).
+After editing the vector, run
+`python3 tools/validation/render-brand-assets.py` with `rsvg-convert`
+available. Commit the regenerated Windows ICO and Android drawables
+alongside the vector.
+
 The opt-in `release-accounts` feature enables the account and messaging
 client in the Windows and Android release profiles. Obtain a reviewed
 public service trust record and its independently recorded SHA-256.

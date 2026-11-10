@@ -80,7 +80,7 @@ public final class MessageNotifications {
         Intent launch = activity.getPackageManager().getLaunchIntentForPackage(
                 activity.getPackageName());
         Notification.Builder alert = new Notification.Builder(activity, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setSmallIcon(R.drawable.mestor_notification)
                 .setContentTitle("Mestor")
                 .setContentText("New messages are available.")
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
