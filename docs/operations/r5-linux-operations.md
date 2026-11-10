@@ -132,7 +132,21 @@ under `.validation/r5-packages`.
 
 ## Release account service
 
-Build with `cargo build -p mestor-server --release --features release-accounts --locked`.
+Stage the official `sqlite-amalgamation-3540100.zip` from the
+[SQLite download archive](https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip).
+On the target Linux distribution, build with the pinned Rust toolchain,
+Python 3, a C compiler and `ar`.
+
+```sh
+bash tools/validation/build-linux-release-accounts.sh /path/to/sqlite-amalgamation-3540100.zip build
+```
+
+The builder verifies the archive SHA3-256 and links SQLite 3.54.1
+statically. The release account CLI refuses to run with a linked engine
+older than 3.54.0, including for backup and registration grants. Preserve
+the verified archive with the build inputs and record the resulting binary
+hash. [SQLite advisory](https://rustsec.org/advisories/RUSTSEC-2026-0459.html).
+
 From a private provisioning directory, run `mestor-server init-accounts`
 with an absolute path to a new setup file. The command writes the private
 record with mode `0600` and prints only the public OPAQUE pin. Supply that
@@ -148,7 +162,11 @@ OPAQUE key. An unbound database with existing accounts is rejected.
 Back up the release setup and the bound database with the same onion and
 TLS material. Use the existing restricted backup and restore procedure.
 
-The optimized Linux account server passed 39 integration tests with one
-ignored test, plus two provisioning and database-binding tests. Systemd
-verified the base unit and drop-in in user mode using the local release
-binary path. VPS installation and cutover remain open.
+In WSL2, the SQLite 3.54.1 release build passed 78 tests with one ignored.
+It opened a loopback listener, took a live snapshot and preserved the
+service binding in the verified snapshot. An executable linked against
+SQLite 3.53.2 refused the backup command. Evidence is under
+`.validation/r5-release-sqlite/`.
+
+Systemd verified the base unit and drop-in in user mode using the local
+release binary path. VPS installation and cutover remain open.

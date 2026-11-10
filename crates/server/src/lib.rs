@@ -15,7 +15,11 @@ pub mod transport;
 
 #[cfg(all(feature = "registration-qualification", not(debug_assertions)))]
 compile_error!("synthetic registration qualification requires a debug build");
-#[cfg(all(feature = "release-accounts", any(debug_assertions, not(unix))))]
+// Rustdoc parses the library with debug assertions even for release doctests.
+#[cfg(all(
+    feature = "release-accounts",
+    any(all(debug_assertions, not(doctest)), not(unix))
+))]
 compile_error!("release accounts require a Unix release build");
 #[cfg(all(feature = "release-accounts", feature = "registration-qualification"))]
 compile_error!("release accounts and synthetic account qualification are mutually exclusive");

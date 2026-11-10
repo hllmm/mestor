@@ -4,7 +4,16 @@ use std::{path::Path, process::ExitCode, sync::Arc};
 use tokio::net::TcpListener;
 
 fn main() -> ExitCode {
-    run(std::env::args().skip(1).collect())
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    #[cfg(feature = "release-accounts")]
+    if args != ["--help"] && rusqlite::version_number() < 3_054_000 {
+        eprintln!(
+            "Release account service requires SQLite 3.54.0 or newer. Linked version is {}.",
+            rusqlite::version()
+        );
+        return ExitCode::FAILURE;
+    }
+    run(args)
 }
 
 #[cfg(all(

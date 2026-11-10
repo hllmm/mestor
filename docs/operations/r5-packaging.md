@@ -38,12 +38,17 @@ For Linux provisioning and the service drop-in, see
 [release account service](r5-linux-operations.md#release-account-service).
 
 The 2026-11-10 RustSec lockfile audit reports three vulnerabilities.
-The Windows and Android client graphs contain `rsa 0.9.10`.
-Both clients and the Linux server contain `libsqlite3-sys 0.38.2`.
-Arti 0.48's SSH key dependency requires RSA 0.9 and its directory manager
-requires rusqlite below 0.41. The fixed versions fall outside those ranges.
+The Windows and Android client builds still contain `rsa 0.9.10` and
+the SQLite engine bundled by `libsqlite3-sys 0.38.2`. Arti 0.48's SSH
+key dependency requires RSA 0.9 and its directory manager requires
+rusqlite below 0.41. The fixed versions fall outside those ranges.
 [RSA advisory](https://rustsec.org/advisories/RUSTSEC-2023-0071.html),
 [SQLite advisory](https://rustsec.org/advisories/RUSTSEC-2026-0459.html).
+The Linux release account build uses the existing Rust bindings with a
+verified, statically linked SQLite 3.54.1 engine. The older binding
+package still appears in the lockfile audit.
+[Linux build procedure](r5-linux-operations.md#release-account-service).
+
 The lockfile also contains `crypto-bigint 0.5.5`. It is absent from the
 Linux server and Windows and Android client release graphs checked here.
 [Bigint advisory](https://rustsec.org/advisories/RUSTSEC-2026-0387.html).
