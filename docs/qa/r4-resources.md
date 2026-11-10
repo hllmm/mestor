@@ -141,6 +141,28 @@ verified zero remaining fixture units and directories. Raw per-stage
 counts, cgroup counters and host snapshots are under
 `.validation/r4-vps/`.
 
+### Target VPS onion transport
+
+The same ARM64 VPS ran the release account service with Tor 0.4.9.16
+from the signed Tor Project repository. Tor and the server shared an
+unprivileged transient systemd unit with half a vCPU and a 256 MiB
+memory limit. The server listened on `127.0.0.1:9847`. At the end of
+the transport and account rehearsal the unit had used 4.41 CPU
+seconds and had a peak memory charge of 54.0 MiB.
+
+A Windows x64 probe used a fresh Arti cache and one client instance.
+It bootstrapped in 8.78 s and completed all 25 sequential authenticated
+TLS Hello/Ping exchanges. The connection and exchange latency
+p50/p95/p99 was 1,496/3,463/45,423 ms. The first connection was the
+45,423 ms sample. A wrong CA was rejected before application traffic.
+The native Windows release client also registered and signed in with
+a synthetic account on that service. After the VPS restart, the first
+warm Arti attempt hit its 60-second connect timeout. A later run
+completed two verified exchanges in 13.28 s. This run measures an onion
+transport sample and one account workflow. The concurrent account
+capacity results above apply to loopback TLS. Evidence is under
+`.validation/vps-onion/`.
+
 ## Windows headless Arti measurements
 
 The debug `onion_probe.exe` used the Windows host above and a temporary
@@ -201,7 +223,6 @@ is under `.validation/android-studio-recheck/`.
 - Record idle and active UI RAM and CPU, wakeups, disk growth,
   bandwidth, and verified end-to-end reconnect latency on Windows and
   Android. Record Android emulator and physical-device runs separately.
-- Measure the deployed Linux Tor sidecar and account service together.
-  The ARM64 VPS loopback run above records the server workload under
-  a shared client and server CPU cap. An installed onion deployment
-  and end-to-end bandwidth measurements remain open.
+- Record end-to-end bandwidth and run a sustained workload through
+  the production onion deployment. The VPS rehearsal above measures
+  the temporary Tor and server stack.

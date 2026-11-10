@@ -324,7 +324,9 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   recovery after guest network loss. The ARM64 VPS completed the
   25-account loopback TLS baseline. A 128-account run passed at 24
   concurrent users and hit five wire deadlines at 32.
-  Physical device and deployed Tor stack measurements remain open.
+  The temporary VPS Tor stack served 25 verified Windows exchanges and
+  one synthetic registration and login. Physical device, sustained
+  production workload and bandwidth measurements remain open.
   [R4 measurements](../../qa/r4-resources.md).
 - [ ] **R5 — Package and deploy.** Produce Windows installation/portable instructions, Android debug and signed-release APK instructions, checksums, dependency/license notices, pinned builds, SQLite migrations/backup/restore procedures, non-root systemd service, onion identity/key backup, disk quotas, rotation/redaction, and upgrade/rollback procedures. Keep application-signing and onion private keys out of source control.
   Private debug packaging, signing-tool rehearsal, and local restore
@@ -338,8 +340,10 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   and Android x86-64 verified the test service with that candidate. The
   opt-in release account profiles require an explicit trust record and
   Linux provisioning uses a separate setup and service-bound database.
-  Release dependency approval, production trust and signing, complete
-  notices and installed VPS service remain open.
+  The ARM64 VPS rehearsal exercised a temporary non-root systemd unit
+  and SQLite snapshot restore over the same onion identity. Release
+  dependency approval, production trust and signing, complete notices
+  and permanent VPS installation remain open.
   [Client packages](../../operations/r5-packaging.md) and
   [Linux operations](../../operations/r5-linux-operations.md).
 - [ ] **R6 — Run release acceptance.** Use `docs/qa/acceptance-matrix.md` to record command, commit/lockfile, OS/device, assertion, actual result, and evidence path. Repeat only affected checks after fixes. Distinguish automated host tests, emulator tests, real-device tests, and manual observations.

@@ -169,4 +169,20 @@ SQLite 3.53.2 refused the backup command. Evidence is under
 `.validation/r5-release-sqlite/`.
 
 Systemd verified the base unit and drop-in in user mode using the local
-release binary path. VPS installation and cutover remain open.
+release binary path.
+
+### Target ARM64 VPS rehearsal
+
+On 2026-11-10, the cross-built release account server ran on Ubuntu
+26.04.1 ARM64 with Tor 0.4.9.16 from the signed Tor Project repository.
+Both processes shared a bounded, unprivileged transient systemd unit.
+The Windows release client registered and signed into a synthetic
+account over the authenticated onion service. A live SQLite snapshot
+passed integrity and foreign-key checks and retained the service binding.
+The restored database reopened with the same onion identity and trust
+record. The Windows release client signed into the restored synthetic
+account after an initial transport timeout. The account deletion
+control was unavailable to Windows UI automation in this VPS run.
+Cleanup released the loopback listener and removed the transient
+service state. WireGuard was active during the rehearsal. The
+production service installation and cutover remain open.
