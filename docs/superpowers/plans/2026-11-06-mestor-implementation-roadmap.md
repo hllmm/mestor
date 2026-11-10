@@ -321,8 +321,10 @@ qualification work. [Healthy-device conversation handoff](../../protocol/messagi
   loopback TLS tests cover 25, 50 and 75 synthetic accounts with
   stage latency, error rates, CPU, memory, and SQLite growth. The API 35
   emulator recheck records app memory, CPU snapshots and same-process
-  recovery after guest network loss. The intended Linux VPS and physical
-  device measurements remain open.
+  recovery after guest network loss. The ARM64 VPS completed the
+  25-account loopback TLS baseline. A 128-account run passed at 24
+  concurrent users and hit five wire deadlines at 32.
+  Physical device and deployed Tor stack measurements remain open.
   [R4 measurements](../../qa/r4-resources.md).
 - [ ] **R5 — Package and deploy.** Produce Windows installation/portable instructions, Android debug and signed-release APK instructions, checksums, dependency/license notices, pinned builds, SQLite migrations/backup/restore procedures, non-root systemd service, onion identity/key backup, disk quotas, rotation/redaction, and upgrade/rollback procedures. Keep application-signing and onion private keys out of source control.
   Private debug packaging, signing-tool rehearsal, and local restore

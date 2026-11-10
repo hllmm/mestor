@@ -90,6 +90,57 @@ smaller set of successful stages. Raw results are under
 `.validation/r4-resources/load-*-final.log`. The regular registration
 suite passed 38 tests, and Clippy passed with warnings denied.
 
+### Target ARM64 VPS results
+
+On 2026-11-10, the 2-vCPU Ubuntu 26.04.1 ARM64 VPS had 903 MiB of RAM
+and no swap. The test executable was built from `b70b7b5` in the
+optimized `release-accounts` profile for `aarch64-unknown-linux-gnu`,
+with verified SQLite 3.54.1 linked statically. The executable SHA-256
+was `9a0e4589987b579984201b317f233d0031f653c68569ac269f4dd833df825dc2`.
+The checkout lockfile SHA-256 was
+`d637ccc4faf790bd8107e9d02068b125ff678683d676b922b7b056d43a1e736f`.
+
+Each run executed `registration-arm64 --ignored --exact load::local_tls_load --nocapture`
+in a fresh systemd user unit with a 256 MiB memory limit, a quota of
+half a vCPU, a 32-task limit and a five-minute runtime limit. The
+workload shared a process between the synthetic client and loopback TLS
+server. Each run used a fresh database with 204,800 bytes and an empty
+WAL at startup. Peak memory is for the entire cgroup. WireGuard was
+active before and after the runs.
+
+| Accounts / concurrency | Completed | Flow error rate | Elapsed s | Workload CPU s | Cgroup peak MiB | Final DB / WAL bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 / 2 | 25 / 25 | 0% | 8.88 | 2.73 | 33.2 | 245,760 / 4,120,032 |
+| 50 / 4 | 50 / 50 | 0% | 12.98 | 5.38 | 34.2 | 307,200 / 4,144,752 |
+| 75 / 8 | 75 / 75 | 0% | 16.59 | 8.01 | 34.1 | 352,256 / 4,165,352 |
+| 100 / 16 | 100 / 100 | 0% | 21.38 | 10.60 | 35.1 | 499,712 / 4,140,632 |
+| 128 / 16 | 128 / 128 | 0% | 27.27 | 13.58 | 34.3 | 577,536 / 4,165,352 |
+| 128 / 24 | 128 / 128 | 0% | 27.21 | 13.57 | 35.6 | 634,880 / 4,181,832 |
+| 128 / 32 | 123 / 128 | 3.9% | 26.70 | 13.33 | 36.9 | 581,632 / 4,161,232 |
+
+Each cell gives p50 / p95 / p99 in milliseconds for completed
+operations.
+
+| Accounts / concurrency | Registration | Login | Directory publish and lookup | Mailbox round trip |
+| --- | ---: | ---: | ---: | ---: |
+| 25 / 2 | 98 / 155 / 193 | 180 / 194 / 194 | 99 / 179 / 180 | 274 / 284 / 316 |
+| 50 / 4 | 252 / 379 / 426 | 317 / 402 / 416 | 106 / 385 / 445 | 279 / 477 / 710 |
+| 75 / 8 | 596 / 709 / 840 | 604 / 703 / 918 | 178 / 902 / 1,106 | 337 / 491 / 935 |
+| 100 / 16 | 1,027 / 1,408 / 1,425 | 920 / 1,464 / 1,619 | 406 / 1,515 / 1,520 | 715 / 1,422 / 1,622 |
+| 128 / 16 | 1,141 / 1,405 / 1,431 | 1,312 / 1,449 / 1,804 | 371 / 1,399 / 1,409 | 442 / 1,314 / 2,141 |
+| 128 / 24 | 1,491 / 2,613 / 2,633 | 1,803 / 2,783 / 2,789 | 741 / 2,312 / 2,421 | 629 / 1,289 / 1,502 |
+| 128 / 32 | 2,156 / 3,709 / 4,002 | 2,460 / 3,754 / 3,775 | 847 / 2,589 / 2,808 | 885 / 1,391 / 1,965 |
+
+At 32 concurrent users, four login stages and one directory stage
+hit a client wire deadline. The server reported five transport errors
+and zero connection admission rejections. The memory controller
+recorded zero OOM events. CPU throttling was recorded in every run.
+All 128 accounts completed at 24 concurrent users, with a login p95
+of 2,783 ms. At 16 concurrent users the login p95 was 1,449 ms. Cleanup
+verified zero remaining fixture units and directories. Raw per-stage
+counts, cgroup counters and host snapshots are under
+`.validation/r4-vps/`.
+
 ## Windows headless Arti measurements
 
 The debug `onion_probe.exe` used the Windows host above and a temporary
@@ -150,9 +201,7 @@ is under `.validation/android-studio-recheck/`.
 - Record idle and active UI RAM and CPU, wakeups, disk growth,
   bandwidth, and verified end-to-end reconnect latency on Windows and
   Android. Record Android emulator and physical-device runs separately.
-- On the intended Linux VPS, measure the service with 25 synthetic
-  accounts under bounded concurrency, then raise the load. Record
-  CPU and memory limits, Tor and server settings, the operation mix,
-  request counts, error rates, and p50/p95/p99 by operation.
-  The available WSL functional qualification is tracked separately.
-  [Local Linux environment and earlier observations](networking/a2-linux-server.md).
+- Measure the deployed Linux Tor sidecar and account service together.
+  The ARM64 VPS loopback run above records the server workload under
+  a shared client and server CPU cap. An installed onion deployment
+  and end-to-end bandwidth measurements remain open.
